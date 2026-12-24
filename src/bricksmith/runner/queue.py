@@ -397,6 +397,9 @@ class WorkerSummary:
     the worker's code-revision decision (:mod:`bricksmith.runner.queue_revision`); it is a record of the run, not one of
     the tallies, so two summaries compare equal whatever it holds. ``startup`` is the worker's startup record
     (:class:`~bricksmith.runner.startup.WorkerStartup`) once it made its first claim, when it was given one.
+    ``sink_failures`` counts the events that could not be built or that the event sink raised on while the worker ran
+    (workers that share one :class:`~bricksmith.ops.events.RunEvents` share its count); above zero, the run log may
+    lack part of the run. ``startup`` and ``sink_failures`` are not compared either.
     """
 
     worker_id: str
@@ -407,6 +410,7 @@ class WorkerSummary:
     revision: RevisionDecision | None = field(default=None, compare=False)
     stopped: str = ""
     startup: WorkerStartup | None = field(default=None, compare=False)
+    sink_failures: int = field(default=0, compare=False)
 
 
 def default_worker_id() -> str:
@@ -481,7 +485,8 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     Without it the worker claims any row and returns when every row is finished.
 
     ``options['events']`` is a sink, or a :class:`~bricksmith.ops.events.RunEvents` made for this run and for the plan
-    the worker runs; one made for another is refused before any claim. Every event of the worker goes through it.
+    the worker runs; one made for another is refused before any claim. Every event of the worker goes through it. An
+    event that cannot be built or delivered never fails a claim: it is counted on ``WorkerSummary.sink_failures``.
 
     With ``startup`` (the instants a submitter and the entrypoint knew, see :mod:`bricksmith.runner.startup`) the worker
     stamps its first successful claim, emits one ``worker_started`` event with the record through ``options['events']``
@@ -534,6 +539,7 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
                 revision=setup.decision,
                 stopped=why,
                 startup=stamp.record,
+                sink_failures=stamp.sink_failures(),
             )
         claimed = lease.claim(rows, mine)
         if claimed is None:
@@ -557,7 +563,7 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
 
 @dataclass
 class _StartupStamp:
-    """A worker's startup record: stamped at its first successful claim and emitted into the run log once."""
+    """A worker's startup record, stamped at its first claim and emitted once, and the failures of its events."""
 
     given: WorkerStartup | None
     owner: str
@@ -565,6 +571,15 @@ class _StartupStamp:
     clock: Callable[[], float]
     events: RunEvents | None
     record: WorkerStartup | None = None
+    failed_before: int = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Keep the failures the events already had: a given ``RunEvents`` may have been used before this worker."""
+        self.failed_before = self.events.sink_failures if self.events is not None else 0
+
+    def sink_failures(self) -> int:
+        """Return how many events were not fully delivered since the worker started."""
+        return self.events.sink_failures - self.failed_before if self.events is not None else 0
 
     def claimed(self) -> None:
         """Stamp the first claim now, on the first call only; without a given record nothing is stamped."""

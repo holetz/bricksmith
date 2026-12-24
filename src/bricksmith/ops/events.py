@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import threading
@@ -15,6 +16,9 @@ from bricksmith.ops.redact import redact_text, redact_value
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
+
+#: Not a child of ``bricksmith.ops``, the logger of :class:`LoggingSink`, whose handlers expect one event per record.
+_LOG = logging.getLogger("bricksmith.events")
 
 EVENT_VERSION = 1
 TASK_FAILURE = "task_failure"
@@ -187,7 +191,11 @@ class ListSink:
 
 
 class RunEvents:
-    """Builds and emits the events of one run; a failing sink never affects the run."""
+    """Builds and emits the events of one run; a failing sink never affects the run.
+
+    ``sink_failures`` counts the events that could not be built or that the sink raised on; the first one is logged as
+    a warning with its reason on the ``bricksmith.events`` logger, the others are only counted.
+    """
 
     def __init__(  # noqa: PLR0913 - one keyword per run-identity part
         self,
@@ -207,13 +215,27 @@ class RunEvents:
         self.secrets = tuple(secrets)
         self._clock = clock or (lambda: datetime.now(UTC))
         self.sink_failures = 0
+        self._lock = threading.Lock()
 
     def emit(self, kind: str, **values: Any) -> None:  # noqa: ANN401 - Event keyword values
         """Emit one event; extras go to redacted ``fields``. An error, building or delivering it, is never raised."""
         try:
             self.sink.emit(self._event(kind, **values))
-        except Exception:  # noqa: BLE001 - observability must not fail the run
+        except Exception as error:  # noqa: BLE001 - observability must not fail the run
+            self._failed(kind, error)
+
+    def _failed(self, kind: str, error: Exception) -> None:
+        """Count an event that was not delivered, and warn with the reason of the first."""
+        with self._lock:
             self.sink_failures += 1
+            first = self.sink_failures == 1
+        if first:
+            with contextlib.suppress(Exception):  # an error whose text cannot be read
+                _LOG.warning(
+                    "run %s: a %s event was not fully delivered, so the run log may be incomplete: %s: %s"
+                    " (further failures are counted, not logged)",
+                    self.run_id, kind, type(error).__name__, redact_text(str(error), self.secrets),
+                )  # fmt: skip
 
     def _event(self, kind: str, **values: Any) -> Event:  # noqa: ANN401 - Event keyword values
         extras = values.pop("fields", {})

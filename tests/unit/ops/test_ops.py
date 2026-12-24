@@ -160,8 +160,10 @@ def test_sinks_json_lines_logging_and_a_broken_sink_never_fails_the_run(
         def emit(self, event: object) -> None:
             raise OSError(str(event))
 
+    caplog.clear()
     report = run_plan(plan, project_root=tmp_path, execution=CTX, table_io=InMemoryTableIO(), events=Broken())
     assert report.ok
+    assert len([r for r in caplog.records if r.name == "bricksmith.events"]) == 1
 
 
 def test_run_plan_uses_the_run_events_it_is_given(tmp_path: Path) -> None:
