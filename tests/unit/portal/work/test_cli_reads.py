@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -10,6 +10,7 @@ from bricksmith.portal.work.cli import QuenchingCliSource, resolve_launcher
 from bricksmith.portal.work.source import WorkError
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
     from tests.fixtures.portal_work import FakeCq
@@ -364,3 +365,25 @@ def test_cache_invalidates_when_the_store_ref_moves(
     ref[0] = "b"
     src.specs()
     assert len(fake_cq.calls()) == 8
+
+
+def test_an_answer_asked_before_the_cache_was_dropped_is_not_kept(fake_cq: FakeCq, tmp_path: Path) -> None:
+    fake_cq.reply("rank", RANK)
+    fake_cq.reply("list --lean", LIST)
+    fake_cq.reply("status", COUNTS)
+    work = source(fake_cq, tmp_path, clock=lambda: 0.0)
+    run = work._run  # noqa: SLF001
+
+    def slow(args: Sequence[str], stdin: str | None = None) -> tuple[int, Any]:
+        found = run(args, stdin)
+        work.forget()  # a person reads again while the launcher still answers
+        return found
+
+    work._run = slow  # type: ignore[method-assign]  # noqa: SLF001
+    work.specs()
+    work._run = run  # type: ignore[method-assign]  # noqa: SLF001
+    before = len(fake_cq.calls())
+    work.specs()
+    assert len(fake_cq.calls()) == before + 4
+    work.specs()
+    assert len(fake_cq.calls()) == before + 4

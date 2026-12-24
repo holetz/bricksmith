@@ -12,10 +12,12 @@
     .state { display: flex; align-items: center; gap: .5rem; padding: .8rem 1rem; font-weight: 600; }
     .badge { display: inline-block; min-width: 1.4em; padding: 0 .4em; border-radius: 4px; text-align: center;
              font-size: .75rem; font-weight: 700; color: #FFFFFF; }
-    .s-ok, .s-unknown, .s-clear { background: #0F766E; }
+    .s-ok, .s-clear { background: #0F766E; }
+    .s-unknown { background: #57534E; }
     .s-attention { background: #B45309; }
     .s-critical { background: #B91C1C; }
     .s-running { background: #1D4ED8; }
+    .s-unset { background: #E7E5E4; color: #44403C; }
     .s-offline { background: #78716C; }
     ul { list-style: none; margin: 0; padding: 0 .5rem; }
     li button { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: auto 1fr auto;
@@ -57,7 +59,8 @@
     // The compact summary window: a local page reading the tray's last reading through the shell.
     const invoke = window.__TAURI__.core.invoke;
     const $ = (id) => document.getElementById(id);
-    const WORDS = { ok: "ok", unknown: "unknown", running: "running", attention: "attention", critical: "critical" };
+    const WORDS = { ok: "ok", unknown: "not known", running: "running", attention: "attention", critical: "critical",
+                    unset: "not set up" };
 
     window.showView = (view) => {
       $("summary").hidden = view === "about";
@@ -66,14 +69,14 @@
 
     function badge(el, state, count) {
       el.className = `badge s-${state}`;
-      el.textContent = count ? String(count) : (state === "critical" ? "!" : "·");
+      el.textContent = count || ({ critical: "!", unknown: "?", unset: "–" }[state] || "·");
     }
 
     async function render() {
       const snap = await invoke("tray_snapshot");
       $("project").textContent = snap.project;
       $("version").textContent = snap.version;
-      badge($("state-badge"), snap.state.tray, snap.state.count);
+      badge($("state-badge"), snap.state.tray, snap.title);
       $("state-label").textContent = snap.label;
       $("muted").hidden = !snap.muted;
       $("error").hidden = !snap.error;
@@ -83,9 +86,10 @@
       for (const panel of (snap.summary && snap.summary.panels) || []) {
         const button = document.createElement("button");
         const mark = document.createElement("span");
-        badge(mark, panel.state, panel.waiting);
+        const state = panel.unset ? "unset" : panel.state; // nothing to judge: neither known nor not known
+        badge(mark, state, panel.waiting ? `${panel.waiting}${panel.partial ? "+" : ""}` : "");
         const title = document.createElement("span");
-        title.textContent = `${panel.title || panel.id} — ${WORDS[panel.state] || panel.state}`;
+        title.textContent = `${panel.title || panel.id} — ${WORDS[state] || state}`;
         const text = document.createElement("span");
         text.className = "text";
         text.textContent = panel.text || panel.reason || "";

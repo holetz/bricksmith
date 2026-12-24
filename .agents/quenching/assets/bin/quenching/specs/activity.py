@@ -27,7 +27,8 @@ VERBS = ("create", "section", "record", "field", "link", "archive", "restore", "
 # Frontmatter keys stamped as records (the schema's `records`, plus the verification policy).
 RECORD_KEYS = frozenset({"priority", "refined", "approved", "branch", "pr", "reviewed", "merge",
                          "buildCost", "run", "swept", "released", "outcome", "verification",
-                         "costOfDelay", "testCost", "integrationDecision"})
+                         "costOfDelay", "testCost", "integrationDecision", "okr",
+                         "agentTime", "agentEffort", "humanEffort"})
 LINK_KEYS = frozenset({"epic", "dependsOn"})
 DEFAULT_SINCE = "7d"
 _RELATIVE = re.compile(r"^(\d+)([dw])$")

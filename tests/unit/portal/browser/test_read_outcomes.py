@@ -13,6 +13,7 @@ import pytest
 import uvicorn
 from playwright.sync_api import expect
 
+from bricksmith.portal.agent_sessions import claude, opencode
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import InboxItem, Panel, PortalContext, Summary
 from bricksmith.portal.panels.home import PANEL as HOME
@@ -21,6 +22,7 @@ from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
 from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.harness import TOKEN, Harness, Point, Warehouse
+from tests.unit.portal.test_portal_sessions_adapters import write_claude
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -61,6 +63,33 @@ class Down(Bench):
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         msg = "timed out"
         raise TimeoutError(msg)
+
+
+class Mute(Bench):
+    """A panel whose summary answers while its inbox, read from another source, does not."""
+
+    broken = True
+
+    def inbox(self, ctx: PortalContext) -> list[InboxItem]:
+        if self.broken:
+            msg = "timed out"
+            raise TimeoutError(msg)
+        return super().inbox(ctx)
+
+
+class Half(Bench):
+    """A panel that read a part: its summary says so, and one item when ``named``."""
+
+    def __init__(self, panel_id: str, items: int = 0, *, named: bool = True) -> None:
+        super().__init__(panel_id, "attention" if items else "unknown", items)
+        self.named = named
+
+    def summary(self, ctx: PortalContext) -> Summary:
+        return Summary(self.state, self.items + self.named, "read in part", self.source, partial=True)
+
+    def inbox(self, ctx: PortalContext) -> list[InboxItem]:
+        missing = InboxItem(self.id, "unread:vents", f"{self.title}: vents not read", "unknown", "", "", "unread")
+        return [*super().inbox(ctx), *([missing] if self.named else [])]
 
 
 class Greenhouse(Harness):
@@ -197,3 +226,184 @@ def test_an_unread_panel_left_out_of_the_figures_is_counted_as_unknown(page: Pag
     others = page.page.locator("[data-test=others]")
     expect(others.locator("[data-others=unknown] a")).to_have_text("Zone5")
     expect(others.locator("[data-others=ok] a")).to_have_text("Seeds")
+
+
+#: What the shell does when its timer fires: the same event a tab that becomes visible sends.
+PERIODIC = "() => document.dispatchEvent(new Event('visibilitychange'))"
+
+
+@pytest.mark.parametrize("greenhouse", [lambda: [Bench("seeds"), Mute("climate")]], indirect=True)
+def test_a_panel_whose_inbox_alone_fails_is_said_everywhere(page: Page) -> None:
+    page.sign_in()
+    bell, count = page.page.locator("[data-test=notices]"), page.page.locator("[data-test=notices] .top-count")
+    said = "Notices: 1 panel could not be read"
+    expect(page.page.locator("[data-test=queue] [data-test=unread]")).to_contain_text(f"Climate: {REASON}")
+    expect(bell).to_have_attribute("aria-label", said)
+    expect(count).to_have_text("?")
+    expect(page.page.locator("[data-test=greeting-line]")).to_contain_text("could not be read in full")
+    footer = page.page.locator("[data-test=screen-footer] [data-state]")
+    expect(footer).to_have_attribute("data-state", "unknown")
+    page.shot("home-inbox-unread")
+    page.page.click(".nav-group a[data-panel=seeds]")  # what is known to be missing is not forgotten on another screen
+    expect(footer).to_have_attribute("data-state", "ok")
+    expect(bell).to_have_attribute("aria-label", said)
+    with page.page.expect_response("**/api/inbox"):
+        page.page.evaluate(PERIODIC)
+    expect(bell).to_have_attribute("aria-label", said)
+    Mute.broken = False
+    try:
+        page.page.evaluate(PERIODIC)
+        expect(bell).to_have_attribute("aria-label", "Notices: nothing waits in the panels' summaries")
+        expect(count).to_have_count(0)
+    finally:
+        Mute.broken = True
+
+
+@pytest.mark.parametrize("greenhouse", [lambda: [Bench("seeds"), Mute("climate")]], indirect=True)
+def test_the_bell_says_no_more_than_the_summaries_until_the_inbox_is_read(page: Page) -> None:
+    asked: list[str] = []
+    page.page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/api/inbox") else None)
+    page.sign_in()
+    page.page.goto(f"{page.portal.url}/#/seeds")
+    page.page.reload()  # a page opened on another screen
+    page.ready()
+    asked.clear()
+    bell = page.page.locator("[data-test=notices]")
+    expect(bell).to_have_attribute("aria-label", "Notices: nothing waits in the panels' summaries")
+    with page.page.expect_response("**/api/panels"):
+        page.page.evaluate(PERIODIC)
+    assert asked == []  # no screen but Home reads the inbox by itself
+    bell.click()
+    expect(page.page.locator("[data-test=notices-menu]")).to_contain_text(f"Climate could not be read: {REASON}")
+    expect(bell).to_have_attribute("aria-label", "Notices: 1 panel could not be read")
+    page.page.keyboard.press("Escape")
+    expect(bell).to_have_attribute("aria-label", "Notices: 1 panel could not be read")
+
+
+@pytest.mark.parametrize("greenhouse", [lambda: [Bench("seeds", "attention", 2), Half("climate", 1)]], indirect=True)
+def test_an_item_that_says_not_read_makes_every_count_a_floor(page: Page) -> None:
+    page.sign_in()
+    said = "Notices: at least 4 items waiting, 1 panel read in part"
+    bell = page.page.locator("[data-test=notices]")
+    expect(page.page.locator("[data-test=greeting-line]")).to_contain_text("at least 4 items wait for you")
+    expect(bell).to_have_attribute("aria-label", said)
+    expect(bell.locator(".top-count")).to_have_text("4+")
+    expect(page.page.locator("[data-test=queue-count]")).to_have_text("4 of 4 read")
+    expect(page.page.locator("[data-test=queue] [data-test=read-in-part]")).to_have_text(
+        "Read in part, so more may wait: Climate."
+    )
+    expect(page.page.locator("[data-card=climate]")).to_contain_text("at least 2")
+    expect(page.page.locator("[data-card=seeds] [data-test=waiting]")).to_have_text("2")
+    badge = page.page.locator(".nav-group a[data-panel=climate] .count")
+    expect(badge).to_have_text("2+")
+    expect(badge).to_have_attribute("aria-label", "at least 2 waiting for a person")
+    expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "unknown")
+    menu = _open_bell(page, said)
+    assert "Read in part, so more may wait: Climate." in menu
+    assert "See everything that was read (4)" in menu
+    assert violations(page.page) == []
+    page.shot("home-read-in-part")
+    page.page.keyboard.press("Escape")
+    page.page.click(".nav-group a[data-panel=seeds]")
+    expect(bell).to_have_attribute("aria-label", said)
+    assert page.console == []
+
+
+@pytest.mark.parametrize("greenhouse", [lambda: [Bench("seeds"), Half("climate", named=False)]], indirect=True)
+def test_nothing_found_in_a_part_is_never_nothing_waits(page: Page) -> None:
+    page.sign_in()
+    queue = page.page.locator("[data-test=queue]")
+    expect(queue).to_contain_text("No item was read.")
+    expect(queue).to_contain_text("Read in part, so more may wait: Climate.")
+    menu = _open_bell(page, "Notices: 1 panel read in part")
+    expect(page.page.locator("[data-test=notices] .top-count")).to_have_text("?")
+    assert "Read in part, so more may wait: Climate." in menu
+    assert not re.search(r"nothing waits", page.page.locator("body").inner_text(), re.IGNORECASE)
+
+
+@pytest.mark.parametrize("greenhouse", [lambda: [Bench("seeds", "attention", 1)]], indirect=True)
+def test_a_list_that_fails_after_a_good_one_is_said_in_the_menu_too(page: Page) -> None:
+    page.sign_in()
+    expect(page.page.locator("[data-test=notices]")).to_have_attribute("aria-label", "Notices: 1 item waiting")
+    page.page.route("**/api/inbox", lambda route: route.fulfill(status=503, body='{"error": "the read failed"}'))
+    page.page.click("[data-test=refresh]")
+    menu = _open_bell(page, "Notices: at least 1 item waiting, the last read failed")
+    assert "Water bench 0" in menu
+    assert "The last read failed, so this list may be out of date." in menu
+    assert "See everything that was read (1)" in menu
+    expect(page.page.locator("[data-test=greeting-line]")).to_contain_text("at least 1 item waits for you")
+
+
+@pytest.mark.parametrize("greenhouse", [lambda: [Bench("seeds", "attention", 1)]], indirect=True)
+def test_a_list_that_never_answered_leaves_the_count_of_the_summaries_as_a_floor(page: Page) -> None:
+    page.page.route("**/api/inbox", lambda route: route.fulfill(status=503, body='{"error": "the read failed"}'))
+    page.sign_in()
+    expect(page.page.locator("[data-test=queue]")).to_contain_text("the read failed")
+    expect(page.page.locator("[data-test=greeting-line]")).to_contain_text("at least 1 item waits for you")
+    expect(page.page.locator("[data-test=notices]")).to_have_attribute(
+        "aria-label", "Notices: at least 1 item waiting, the last read failed"
+    )
+    expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "unknown")
+
+
+class Slow(Bench):
+    """A panel whose first summary does not end until ``gate`` opens."""
+
+    gate = threading.Event()
+
+    def summary(self, ctx: PortalContext) -> Summary:
+        self.gate.wait(30)
+        return super().summary(ctx)
+
+
+@pytest.mark.parametrize("greenhouse", [lambda: [Bench("seeds", "attention", 3), Slow("climate")]], indirect=True)
+def test_the_badge_is_a_floor_while_a_panel_loads(page: Page) -> None:
+    Slow.gate.clear()
+    try:
+        page.sign_in("#/seeds")
+        bell = page.page.locator("[data-test=notices]")
+        expect(bell).to_have_attribute("aria-label", "Notices: at least 3 items waiting, 1 panel still loading")
+        expect(bell.locator(".top-count")).to_have_text("3+")
+        Slow.gate.set()
+        expect(bell).to_have_attribute("aria-label", "Notices: 3 items waiting", timeout=15_000)
+        expect(bell.locator(".top-count")).to_have_text("3")
+    finally:
+        Slow.gate.set()
+
+
+@pytest.mark.parametrize("greenhouse", [lambda: [Bench("seeds", "attention", 1), Warehouse()]], indirect=True)
+def test_a_panel_that_is_not_set_up_changes_neither_the_bell_nor_home(page: Page) -> None:
+    page.sign_in()
+    bell = page.page.locator("[data-test=notices]")
+    expect(bell).to_have_attribute("aria-label", "Notices: 1 item waiting")
+    expect(bell.locator(".top-count")).to_have_text("1")
+    expect(page.page.locator("[data-test=greeting-line]")).to_contain_text("· 1 item waits for you")
+    expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "ok")
+    found = page.page.evaluate("async () => (await fetch('/api/summary')).json()")
+    assert (found["state"], found["set_up"]) == ("attention", 1)
+
+
+def _default() -> list[Panel]:
+    """Every built-in panel but Home, which the portal here adds itself."""
+    return [panel for panel in Registry.load(plugins=[]).panels if panel.id != "home"]
+
+
+@pytest.mark.parametrize("greenhouse", [_default], indirect=True)
+def test_a_project_with_nothing_configured_says_so_and_keeps_its_screens(
+    page: Page, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_claude(tmp_path / "home", tmp_path / "bakery", "c1")  # only another project's session
+    monkeypatch.setattr(claude, "DEFAULT_HOME", tmp_path / "home")
+    monkeypatch.setattr(opencode, "DEFAULT_DB", tmp_path / "none.db")
+    page.sign_in()
+    expect(page.page.locator("[data-test=greeting-line]")).to_contain_text("nothing waits for you")
+    expect(page.page.locator("[data-test=notices]")).to_have_attribute("aria-label", "Notices: nothing waits")
+    expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "ok")
+    found = page.page.evaluate("async () => (await fetch('/api/summary')).json()")
+    assert found["set_up"] == 0
+    for panel, said in (("runs", "No run recorded yet"), ("sessions", "No agent sessions found")):
+        page.page.goto(f"{page.portal.url}/#/{panel}")
+        screen = page.page.locator(f"[data-test=screen][data-panel={panel}]")
+        expect(screen).to_contain_text(said)
+        expect(screen.locator("[data-test=unavailable]")).to_have_count(0)
+    assert page.console == []

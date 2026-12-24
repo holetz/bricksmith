@@ -7,6 +7,7 @@ import {
 } from "/static/vendor/htm-preact-standalone.module.js";
 
 export { html, render, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo };
+export { formatNumber, parseNumber, understood, whyNoBar } from "/static/js/numbers.js";
 
 // O conjunto de ícones, por nome: um traço de 24x24 cada um, escrito para este portal.
 export const ICONS = {
@@ -14,6 +15,8 @@ export const ICONS = {
   portfolio: "M3 8h18v12H3zM9 8V4h6v4M3 13h18",
   gantt: "M4 3v17h17M8 7h7M10 12h9M8 16h5",
   board: "M4 4h4v16H4zM10 4h4v9h-4zM16 4h4v6h-4z",
+  marcos: "M12 3l5 6-5 6-5-6zM12 15v6M7 21h10",
+  okr: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12h.01",
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4",
   deploy: "M12 16V4M8 8l4-4 4 4M4 15v5h16v-5",
   help: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8v.01",
@@ -24,6 +27,7 @@ export const ICONS = {
   moon: "M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z",
   plus: "M12 5v14M5 12h14",
   chevron: "M6 9l6 6 6-6",
+  notes: "M4 5h16v11H9l-5 4zM8 9h8M8 12h5",
 };
 
 export function Icon({ name, size = 16, width = 1.8 }) {
@@ -44,6 +48,40 @@ export class ApiError extends Error {
     this.body = body;
   }
 }
+
+// As recusas dos verbos em português, pelo `code`; um código fora da lista mostra o texto que veio.
+export const REFUSALS = {
+  "sp-email-in-text": "O texto tem um e-mail. O store pode ser público: escreva sem e-mail.",
+  "sp-directory-email": "O cadastro de pessoas não aceita e-mail aqui.",
+  "sp-leak": "O texto parece ter um segredo, um dado pessoal ou um caractere invisível, e nada foi gravado.",
+  "sp-write-unclosed-fence": "O texto abre um bloco de código e não fecha: feche o bloco.",
+  "sp-write-mojibake": "O texto tem `?` no meio de palavras, sinal de acento perdido ao colar: confira.",
+  "sp-bad-title": "O título tem um caractere de controle: digite-o de novo.",
+  "sp-store-secret": "O texto parece ter um segredo (senha, chave ou token), e nada foi gravado.",
+  "sp-sync-secret": "O texto parece ter um segredo (senha, chave ou token), e nada foi enviado.",
+  "sp-identity-not-allowed": "O e-mail do seu git não está entre os permitidos para este store.",
+  "sp-identity-allowlist-invalid": "A lista de e-mails permitidos deste projeto está inválida.",
+  "sp-role-forbidden": "O seu papel não permite esta ação.",
+  "sp-role-policy-malformed": "A política de papéis deste projeto está inválida.",
+  "sp-unknown-milestone": "Este marco não existe no store.",
+  "sp-unknown-project": "Este projeto não existe no store.",
+  "sp-milestone-gone": "Uma spec pendente cita um marco que já não existe: tire a citação antes de enviar.",
+  "sp-unknown-id": "Esta spec não existe no store.",
+  "sp-note-no-reader": "A sua identidade do git não está em specs.people: nada pode ser marcado como lido.",
+  "sp-note-unknown": "Esta nota não existe no store.",
+  "sp-write-nested-heading": "O texto tem uma linha que abriria outra seção: use `###` ou tire os `#`.",
+  "sp-read-only": "As escritas estão desligadas neste portal.",
+  "sp-git-read-only": "O store é só leitura aqui.",
+  "sp-git-stale-write": "O store mudou depois da leitura: recarregue e tente de novo.",
+  "sp-git-cas-exhausted": "O store mudou várias vezes durante a escrita: tente de novo.",
+  "sp-git-pending-unclosed": "O remoto recebeu o envio, mas o git não fechou o registro local das escritas pendentes. Rode `cq specs push` no terminal: ele diz o motivo; um `.lock` antigo se apaga quando nenhum git está rodando.",
+  "sp-git-fetch-failed": "O remoto não respondeu.",
+  "sp-git-push-failed": "O remoto recusou o envio ou não respondeu; veja o motivo com `cq specs push` no terminal.",
+  "sp-git-push-transport-retried": "A conexão com o remoto caiu durante o envio.",
+  "sp-portal-auth": "O remoto pede uma credencial, e o envio em segundo plano não pergunta: guarde-a num credential helper ou no agente ssh, ou envie com `cq specs push`.",
+  "sp-portal-refused": "Um hook do remoto recusou o envio.",
+};
+export const refusalText = (code, message) => (Object.hasOwn(REFUSALS, code || "") ? REFUSALS[code] : message || "");
 
 // O último ETag e o dado de cada GET: um 304 do servidor devolve o dado guardado, e o polling não transfere nada
 // quando nada mudou.
@@ -66,12 +104,14 @@ export async function api(path, { method = "GET", body } = {}) {
     throw new ApiError("O servidor do portal não responde.", 0, true);
   }
   if (reply.status === 304 && held) return held.data;
+  if (method !== "GET") changed();   // uma escrita muda o que o shell conta e o que falta enviar
   const text = await reply.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
   if (!reply.ok) {
     const message = reply.status === 401 ? "A sessão terminou: abra o portal de novo pelo link que `cq portal serve` imprimiu."
-      : (data && (data.message || data.error)) || `O servidor respondeu ${reply.status}.`;
+      : (data && data.created ? data.message : refusalText(data && data.code, data && (data.message || data.error)))
+        || `O servidor respondeu ${reply.status}.`;
     throw new ApiError(message, reply.status, false, (data && data.code) || "", data);
   }
   const etag = reply.headers.get("etag");
@@ -109,6 +149,13 @@ export function shortDate(iso) {
   if (!found) return iso || "";
   const year = Number(found[1]) === new Date().getFullYear() ? "" : `.${found[1]}`;
   return `${found[3]}.${found[2]}${year}`;
+}
+// "18.12" de uma data a menos de um ano de hoje (a data de um marco), com o ano quando está mais longe.
+export function dayMonth(iso) {
+  const found = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
+  if (!found) return iso || "";
+  const far = Math.abs(new Date(+found[1], found[2] - 1, +found[3]) - Date.now()) > 300 * 86_400_000;
+  return `${found[3]}.${found[2]}${far ? "." + found[1] : ""}`;
 }
 export function longDate(when) { return `${two(when.getDate())}.${two(when.getMonth() + 1)}.${when.getFullYear()}`; }
 export function clock(iso) {
@@ -194,6 +241,91 @@ export function Tag({ tone = "neutral", children, ...rest }) {
   return html`<span class=${"tag tone-" + tone} ...${rest}>${children}</span>`;
 }
 
+// O selo do tipo: hotfix cheio, defeito contornado em vermelho, os outros neutros. O nome é sempre escrito.
+export function TypeTag({ id, name }) {
+  if (!name) return null;
+  const tone = id === "hotfix" ? "hotfix" : id === "defect" || id === "bug" ? "bug" : "outline";
+  return html`<span class=${"tag type-" + tone} data-test="type" title="tipo">${name}</span>`;
+}
+
+export const LEVEL_WORD = { story: "Story", feature: "Feature", release: "Release", epic: "Épico" };
+export function LevelTag({ level }) {
+  if (!LEVEL_WORD[level]) return null;
+  return html`<span class=${"tag level-" + level} data-test="level">${LEVEL_WORD[level]}</span>`;
+}
+
+export const milestoneText = (m) => (m.due ? `${m.name} · ${dayMonth(m.due)}` : m.name);
+export function MilestoneChip({ milestone }) {
+  return html`<span class="chip-marco" data-test="milestone">${milestoneText(milestone)}</span>`;
+}
+
+// Um modal; Escape ou clique fora fecha sem escrever e o foco fica preso nele.
+export function Dialog({ title, children, onClose, test = "dialog" }) {
+  const box = useRef(null);
+  useEffect(() => {
+    const before = document.activeElement;
+    const first = box.current && box.current.querySelector("input, textarea, select, button.primary");
+    if (first) first.focus();
+    const keys = (event) => {
+      if (event.key === "Escape") { onClose(); return; }
+      if (event.key !== "Tab" || !box.current) return;
+      const stops = [...box.current.querySelectorAll("input, textarea, select, button")].filter((el) => !el.disabled);
+      const edge = event.shiftKey ? stops[0] : stops[stops.length - 1];
+      if (document.activeElement === edge) { event.preventDefault(); stops[event.shiftKey ? stops.length - 1 : 0].focus(); }
+    };
+    window.addEventListener("keydown", keys);
+    return () => {
+      window.removeEventListener("keydown", keys);
+      if (before && before.isConnected && typeof before.focus === "function") before.focus();
+    };
+  }, []);
+  return html`<div class="dialog-backdrop" onClick=${(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div class="dialog" role="dialog" aria-modal="true" aria-label=${title} data-test=${test} ref=${box}>
+      <h2>${title}</h2>${children}</div></div>`;
+}
+
+// Um formulário curto em diálogo. `fields`: `[{name, label, type?, options?, value?, optional?, hint?}]`, onde `options`
+// é `[[valor, texto]]`, `type` é o do `<input>` ou `textarea` e `hint(valor)` devolve `{text, invalid}` (ou null), escrito
+// junto ao campo; um `invalid` segura o botão. `onSubmit(valores)` grava: se lançar, a mensagem fica no
+// diálogo; senão ele chama `onClose`. O botão espera todo campo que não é `optional`.
+export function FormDialog({ title, fields, action, onClose, onSubmit, note }) {
+  const [values, setValues] = useState(Object.fromEntries(fields.map((f) => [f.name, f.value || ""])));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const set = (name) => (event) => setValues({ ...values, [name]: event.target.value });
+  const save = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await onSubmit(values);
+      onClose();
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  };
+  return html`<${Dialog} title=${title} onClose=${onClose} test="form">
+    <form class="form" onSubmit=${save}>
+      ${fields.map((f) => {
+        const hint = f.hint ? f.hint(values[f.name]) : null;
+        const about = f.hint ? "hint-" + f.name : undefined;
+        const label = html`<label key=${f.name}>${f.label}${f.optional ? " (opcional)" : ""}${f.options
+          ? html`<select value=${values[f.name]} name=${f.name} onChange=${set(f.name)} required=${!f.optional}>
+              <option value="">${f.optional ? "—" : "Escolha…"}</option>
+              ${f.options.map(([id, text]) => html`<option value=${id} selected=${values[f.name] === id}>${text}</option>`)}</select>`
+          : f.type === "textarea" ? html`<textarea rows="3" name=${f.name} value=${values[f.name]} onInput=${set(f.name)} required=${!f.optional}></textarea>`
+          : html`<input type=${f.type || "text"} name=${f.name} value=${values[f.name]} onInput=${set(f.name)} required=${!f.optional}
+              aria-describedby=${about} aria-invalid=${hint && hint.invalid ? "true" : undefined} />`}</label>`;
+        return f.hint ? html`<div class="field-hinted" key=${f.name}>${label}
+          <span class=${"note" + (hint && hint.invalid ? " field-invalid" : "")} id=${about} aria-live="polite">${hint ? hint.text : ""}</span></div>` : label;
+      })}
+      ${note ? html`<p class="note">${note}</p>` : null}
+      ${error ? html`<p class="notice notice-error" role="alert">${error}</p>` : null}
+      <div class="dialog-actions"><button type="button" class="btn" onClick=${onClose}>Cancelar</button>
+        <button type="submit" class="btn primary" disabled=${busy || fields.some((f) => (!f.optional && !values[f.name]) || (f.hint && (f.hint(values[f.name]) || {}).invalid))}>${action}</button></div>
+    </form><//>`;
+}
+
 // Alternar entre poucas opções: `[[valor, texto, contagem?]]`.
 export function Segmented({ label, options, value, onPick, test }) {
   return html`<span class="segmented" role="group" aria-label=${label} data-test=${test}>${options.map(([id, text, n]) => html`<button
@@ -213,9 +345,10 @@ export function SearchField({ label, value, onInput, test }) {
 }
 
 export const STEP_WORD = {
-  triage: "Triagem", design: "Desenho", build: "Execução", review: "Revisão", done: "Concluída", blocked: "Bloqueada",
+  triage: "Triagem", design: "Desenho", build: "Execução", review: "Revisão", done: "Concluída", blocked: "Bloqueada", unread: "Não lida",
+  dropped: "Abandonada",
 };
-const STEP_TONE = { build: "accent", review: "accent", done: "ok", blocked: "critical" };
+const STEP_TONE = { build: "accent", review: "accent", done: "ok", blocked: "critical", unread: "attention" };
 export function StepPill({ step, prefix = "" }) {
   return html`<${Pill} tone=${STEP_TONE[step] || "neutral"} data-step=${step}>${prefix}${STEP_WORD[step] || "Sem spec"}<//>`;
 }
@@ -261,6 +394,46 @@ export function Offline({ retry }) {
     ${retry ? html`<button type="button" class="btn" onClick=${retry}>Tentar de novo</button>` : null}</div>`;
 }
 
+// ---- esforço (spec 2803) -------------------------------------------------------------------------------------
+
+export const NO_BASIS = "sem base";
+// Minutos como o verbo os responde; sem base é uma palavra, nunca zero.
+export const minutesText = (n) => (n === null || n === undefined ? NO_BASIS : `${n.toLocaleString("pt-BR")} min`);
+
+// Agente e você lado a lado, nunca somados. Cada lado: `{minutes, kind?, lines, warnings?}`; `kind` diz o que o número
+// é ("medido", "registrado"…) quando há um.
+export function Effort({ agent, human }) {
+  return html`<div class="effort" data-test="effort">${[["agent", "Agente", agent], ["human", "Você", human]].map(([key, name, side]) => html`
+    <div class="effort-side" data-side=${key} key=${key}>
+      <span class="kicker">${name}</span>
+      <span class="effort-value"><strong class="num">${minutesText(side.minutes)}</strong>${side.kind && side.minutes !== null ? html` <span class="note">${side.kind}</span>` : null}</span>
+      ${side.lines.filter(Boolean).map((line) => html`<span class="note">${line}</span>`)}
+      ${(side.warnings || []).map((w) => html`<span class="effort-warning" data-test="effort-warning"><strong>Aviso:</strong> ${w}</span>`)}
+    </div>`)}</div>`;
+}
+
+const scopeLines = (side, total, done, ahead) => [
+  side.minutes === null ? "" : `concluídas: ${minutesText(side.done)}${side.done === null ? "" : " " + done}`,
+  side.minutes === null ? "" : `a fazer: ${minutesText(side.ahead)}${side.ahead === null ? "" : " " + ahead}`,
+  `${NO_BASIS} em ${side.noBasis} de ${plural(total, "story", "stories")}`,
+];
+
+// Os totais de um épico, marco ou projeto, lidos depois da tela: `path` responde `{effort}`, como o verbo do escopo.
+export function EffortTotals({ path, tick }) {
+  const res = useResource(path, tick);
+  return html`<${Card} title="Esforço" data-test="effort-totals">
+    <${ResourceView} resource=${res} isEmpty=${(d) => !d.effort || !d.effort.specs} empty="Nenhuma story neste escopo: não há esforço para somar.">${(d) => {
+      const { specs, agent, human } = d.effort;
+      const wide = agent.largestRange;
+      return html`<${Effort}
+          agent=${{ minutes: agent.minutes, lines: [...scopeLines(agent, specs, "medidos", "previstos (fixados ou p50 do histórico)"),
+            wide ? `maior faixa: p50 ${wide.p50} · p85 ${wide.p85} min (#${wide.id}), método ${agent.method}; os p85 não se somam` : ""],
+            warnings: agent.warnings }}
+          human=${{ minutes: human.minutes, lines: scopeLines(human, specs, "registrados", "registrados") }} />
+        <p class="note sub-head">Agente e atenção humana são recursos diferentes e não se somam.</p>`;
+    }}<//><//>`;
+}
+
 // Escolhe o estado de um recurso: carregando, offline, erro, vazio, ou os filhos (uma função do dado).
 export function ResourceView({ resource, isEmpty, empty, children }) {
   if (resource.loading && !resource.data) return html`<${Loading} />`;
@@ -278,4 +451,111 @@ export function ScreenFooter({ panel }) {
     <span>Fonte: <strong data-test="source">${panel.source || "não declarada"}</strong></span>
     ${panel.cli ? html`<span>CLI: <code data-test="cli">${panel.cli}</code></span>` : null}
   </footer>`;
+}
+
+// ---- seleção múltipla -----------------------------------------------------------------------------------------
+
+// Uma seleção que sobrevive a recargas: `picked` é `{id: rótulo}`, até `limit` itens.
+export function useSelection(limit) {
+  const [picked, setPicked] = useState({});
+  const count = Object.keys(picked).length;
+  return {
+    picked, count, ids: Object.keys(picked), full: count >= limit,
+    has: (id) => Object.hasOwn(picked, id),
+    toggle: (id, label) => setPicked((old) => {
+      const next = { ...old };
+      if (Object.hasOwn(next, id)) delete next[id];
+      else if (Object.keys(next).length < limit) next[id] = label;
+      return next;
+    }),
+    all: (items) => setPicked(Object.fromEntries(items.slice(0, limit))),
+    clear: () => setPicked({}),
+  };
+}
+
+// ---- notas ----------------------------------------------------------------------------------------------------
+
+// Avisa o shell que uma escrita mudou o que ele conta: o menu, o sino e o Início são lidos de novo na hora.
+export const changed = () => window.dispatchEvent(new Event("portal:changed"));
+
+const NOTES = "/api/panels/revisao";
+export const writeNote = (name, body) => api(`${NOTES}/${name}`, { method: "POST", body });
+export const AGENT_WARNING = "O portal roda dentro de um agente: o que você escrever aqui conta como nota de agente e não encerra pergunta nem decisão.";
+
+const dayTime = (iso) => `${shortDate(iso)} ${clock(iso)}`;
+
+// O item que uma nota cita, lido quando é aberto ao lado dela.
+function Cited({ item, tick }) {
+  const query = new URLSearchParams({ kind: item.kind, id: item.id }).toString();
+  const res = useResource(item.missing || !item.kind ? "" : `${NOTES}/cited?${query}`, tick);
+  if (item.missing || !item.kind) {
+    return html`<p class="note">${item.label}: ${item.missing ? "não está mais no store." : "item sem página no portal."}</p>`;
+  }
+  return html`<${ResourceView} resource=${res}>${(d) => html`<div class="cited-body">
+    <strong>${d.word} · ${d.title}</strong>
+    <span class="note">${d.facts.join(" · ")}</span>
+    ${d.text ? html`<p>${d.text.length > 600 ? d.text.slice(0, 600) + "…" : d.text}</p>` : null}
+    <a href=${d.href}>Abrir a tela do item</a></div>`}<//>`;
+}
+
+// Uma nota com o que ela cita. Abrir um item não marca nada como lido. `onDone` recarrega quem a mostra.
+export function NoteItem({ note, writable, readable, agent, onDone, tick, showTarget = true }) {
+  const [open, setOpen] = useState(null);
+  const [replying, setReplying] = useState(false);
+  const [error, setError] = useState("");
+  const items = [...(showTarget ? [note.target] : []), ...note.refs];
+  const mark = async () => {
+    setError("");
+    try {
+      await writeNote("read", { ids: [note.id] });
+      onDone();
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+  const who = note.author ? note.author + (note.agent ? " (agente)" : "") : note.agent ? "Agente" : "Sem autor";
+  return html`<li class=${"note-item" + (note.unread ? " note-unread" : "") + (open ? " note-split" : "")} data-note=${note.id}>
+    <div class="note-main">
+      <div class="note-tags">
+        ${note.unread ? html`<${Tag} tone="accent">Não lida<//>` : null}
+        <${Tag} tone="outline">${note.subject_word}<//>
+        ${note.open ? html`<${Pill} tone="attention">Aberta<//>` : null}
+        <span class="note">${who} · <time datetime=${note.at}>${dayTime(note.at)}</time>${note.spoken ? " · resposta dada no chat" : ""}</span>
+      </div>
+      ${note.parent ? html`<p class="note note-quote">Em resposta a: ${note.parent}</p>` : null}
+      <p class="note-text">${note.text}</p>
+      ${items.length ? html`<div class="note-cites">${items.map((i) => {
+        const key = i.kind + ":" + i.id;
+        const shown = open && open.key === key;
+        return html`<button type="button" class="chip-cite" key=${key} aria-expanded=${Boolean(shown)}
+          onClick=${() => setOpen(shown ? null : { key, item: i })}>${i.word}: ${i.label}${i.missing ? " (removido)" : ""}</button>`;
+      })}</div>` : null}
+      <div class="note-actions">
+        ${writable ? html`<button type="button" class="btn btn-small" data-test="note-reply" onClick=${() => setReplying(true)}>Responder</button>` : null}
+        ${writable && readable && note.unread ? html`<button type="button" class="btn btn-small" data-test="note-mark" onClick=${mark}>Marcar como lida</button>` : null}
+        ${error ? html`<span class="action-error" role="alert">Não feito: ${error}</span>` : null}
+      </div>
+    </div>
+    ${open ? html`<aside class="cited" aria-label="Item citado" data-test="cited"><${Cited} item=${open.item} tick=${tick} key=${open.key} /></aside>` : null}
+    ${replying ? html`<${FormDialog} title="Responder" action="Enviar" onClose=${() => setReplying(false)} note=${agent ? AGENT_WARNING : "Até 600 caracteres, sem e-mail. A resposta é pública onde o store é."}
+      fields=${[{ name: "text", label: "Resposta", type: "textarea" }]}
+      onSubmit=${async (v) => {
+        const sent = await writeNote("message", { kind: note.target.kind, id: note.target.id, subject: note.subject, text: v.text, reply: note.id });
+        onDone(sent.agent ? "Resposta gravada como nota de agente: nada foi encerrado." : "Resposta gravada.");
+      }} />` : null}
+  </li>`;
+}
+
+// As notas de uma spec, de um marco ou de um projeto, dentro da tela dele. Sem notas, ou sem o painel Revisão neste
+// store, não há cartão.
+export function NotesCard({ kind, id, tick }) {
+  const res = useResource(`${NOTES}/notes?${new URLSearchParams({ [kind]: id })}`, tick);
+  const [all, setAll] = useState(false);
+  const data = res.data;
+  if (!data || !data.notes.length) return null;
+  const shown = all ? data.notes : data.notes.slice(0, 10);
+  return html`<${Card} title="Notas" flush data-test="notes-card">
+    <ul class="note-list">${shown.map((n) => html`<${NoteItem} key=${n.id} note=${n} showTarget=${false} tick=${tick}
+      writable=${data.writable} readable=${data.reader.known} agent=${data.agent} onDone=${res.reload} />`)}</ul>
+    ${shown.length < data.notes.length ? html`<button type="button" class="more" onClick=${() => setAll(true)}>Mostrar as ${data.notes.length}</button>` : null}<//>`;
 }

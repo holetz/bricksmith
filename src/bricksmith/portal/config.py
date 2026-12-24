@@ -7,12 +7,14 @@ An unknown key is refused so a typo is not silently ignored. Command-line flags 
 
 from __future__ import annotations
 
+import os
 import tomllib
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import ConfigError
 from bricksmith.portal import brand as brands
+from bricksmith.portal.panel import WrongSetting
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -146,4 +148,28 @@ def with_flags(
     return replace(config, **changes) if changes else config
 
 
-__all__ = ["DEFAULT_REFRESH_SECONDS", "PROJECT_FILE", "PortalConfig", "from_data", "load", "with_flags"]
+def wrong_profile(config: PortalConfig) -> WrongSetting | None:
+    """Return why the declared profile is wrong (no such profile on this machine), or ``None``; it asks no workspace.
+
+    For a panel that would answer without the profile, or name another setting as missing and hide the wrong one.
+    """
+    from bricksmith.env import require_profile_defined  # noqa: PLC0415 - loaded where used
+
+    if not config.profile:
+        return None
+    try:
+        require_profile_defined(config.profile, os.environ)
+    except ConfigError as error:
+        return WrongSetting(f"[portal] {error}")
+    return None
+
+
+__all__ = [
+    "DEFAULT_REFRESH_SECONDS",
+    "PROJECT_FILE",
+    "PortalConfig",
+    "from_data",
+    "load",
+    "with_flags",
+    "wrong_profile",
+]

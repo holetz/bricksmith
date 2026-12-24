@@ -1,9 +1,10 @@
 """The names a spec's work branch may carry, read in one place.
 
-`plan/<id>-<handle>` is the default; a repository whose `shared.gitConventions` declares the semantic
-commit names it `<type>/<id>-<handle>` and writes `<type>(<scope>): <text>`. A name led by a date
-(`docs/2026-12-17-note`) is no spec's. The `spec-pointer` hook, which imports nothing of `cq`,
-repeats `BRANCH`'s prefix; a test holds the two equal."""
+`plan/<id>-<handle>` is the default; a repository that declares `shared.git.branchNaming: semantic`,
+or the same in `shared.gitConventions`, names it `<type>/<id>-<handle>` and writes
+`<type>(<scope>): <text>`. A name led by a date (`docs/2026-12-17-note`) is no spec's. The
+`spec-pointer` hook and the OpenCode guard, which import nothing of `cq`, repeat `BRANCH`'s prefix; a
+test holds each equal."""
 from __future__ import annotations
 
 import re
@@ -20,6 +21,9 @@ _BRANCH_ID = re.compile(rf"({_PREFIX})/{_NOT_DATE}(\d+)-.+")
 # `<type>(<scope>): `, the scope and the breaking mark optional.
 SEMANTIC = rf"(?:{_TYPES})(?:\([^)]*\))?!?: "
 _SEMANTIC_OWN = re.compile(SEMANTIC + r"(?:\d+(?:\.\d+)+ |conclude |record |merge \()")
+# The merge subjects a provider or git writes, which name the branch merged.
+PR_FROM_RE = re.compile(r"^Merge pull request #?(\d+) from (\S+?)(?: into \S+)?\s*$")
+_MERGE_BRANCH_RE = re.compile(r"^Merge (?:remote-tracking )?branch '([^']+)'")
 
 
 def branch_spec(branch: str | None) -> str | None:
@@ -33,6 +37,24 @@ def branch_type(branch: str | None) -> str | None:
     branch that is no spec's. `hotfix` is the one cut from the primary under the integration flow."""
     found = _BRANCH_ID.fullmatch(branch or "")
     return found[1] if found else None
+
+
+def _branch_of(subject: str) -> str:
+    """The branch a merge's subject names; the text before `: ` for any other, which
+    `branch_spec` reads as a spec's only when it is a work branch."""
+    found = PR_FROM_RE.match(subject)
+    if found:
+        return found[2]
+    found = _MERGE_BRANCH_RE.match(subject)
+    return found[1] if found else subject.partition(": ")[0]
+
+
+def merged_spec(subject: str) -> str | None:
+    """The spec whose branch a merge's subject names: the inventory, the changelog draft and
+    `cq specs find` read it here."""
+    branch = _branch_of(subject)
+    # GitHub writes `owner/branch`; a branch name may itself hold a slash.
+    return branch_spec(branch) or branch_spec(branch.partition("/")[2])
 
 
 def is_own_subject(subject: str, spec: str) -> bool:

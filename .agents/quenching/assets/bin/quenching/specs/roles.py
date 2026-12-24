@@ -7,16 +7,17 @@ own routes. The actor is `resolve_actor`'s.
 
 The policy degrades to allow: with no person in the directory nothing is checked and nothing is
 added to a payload; an actor who is unknown, ambiguous or holds no role writes with a warning; an
-agent run (`is_agent_run`) out of role writes with a warning unless `agents` is `enforce`.
+agent run (`is_agent_run`) out of role writes with a warning unless `agents` is `enforce`. A run
+only an MCP tool call marks as an agent's gets that warning where `agents: allow` is declared.
 `--as-role <role> --reason <text>` overrides a refusal, and the feed keeps the role and the reason.
 
 Stdlib only; the config and the actor are imported where a guarded write needs them."""
 from __future__ import annotations
 
 import os
-import re
 
 from quenching.specs.directory import ROLES
+from quenching.specs.parse.fields import has_email
 
 ACTIONS = ("capture", "prioritize", "approve", "plan", "scope", "assign")
 MODES = ("enforce", "warn", "off")
@@ -31,24 +32,36 @@ AGENT_ENVS = ("CLAUDECODE", "AI_AGENT", "OPENCODE_SESSION_ID")
 RECORD_ACTIONS = {"priority": "prioritize", "costOfDelay": "prioritize", "approved": "approve"}
 SETTER_ACTIONS = {"service": "prioritize", "due": "prioritize",
                   "milestone": "plan", "milestone-set": "prioritize", "level": "plan",
+                  "milestone-order": "prioritize",
                   "team": "scope", "area": "scope", "owner": "scope",
-                  "assignees": "assign"}
+                  "assignees": "assign", "effort": "assign", "type": "capture",
+                  "okr-set": "prioritize", "project-set": "plan", "place": "plan",
+                  "okr-link": "assign", "step-set": "capture"}
 PORTAL_ACTIONS = {"capture": "capture", "approve": "approve", "reorder": "prioritize",
-                  "rank": "prioritize", "note": "capture"}
+                  "rank": "prioritize", "note": "capture",
+                  "milestone-new": "prioritize", "milestone-date": "prioritize", "milestone-link": "plan",
+                  "milestone-order": "prioritize",
+                  "epic-link": "plan",
+                  "child-new": "capture", "epic-new": "capture", "epic-team": "scope",
+                  "objective": "prioritize", "result": "prioritize", "contribution": "assign",
+                  "message": "capture", "place": "plan",
+                  "effort": "assign"}
 # The `cq specs` verbs that carry `--as-role`/`--reason`: every verb `action_of` can guard.
-OVERRIDE_VERBS = ("new", "record", *SETTER_ACTIONS)
+OVERRIDE_VERBS = ("new", "note", "record", *SETTER_ACTIONS)
 # What each action covers, as `roles` shows it.
-COVERS = {"capture": ["new", "portal capture", "portal note"],
+COVERS = {"capture": ["new", "note", "step-set", "type", "portal capture", "portal note", "portal child-new", "portal epic-new",
+                      "portal message"],
           "prioritize": ["record priority", "record costOfDelay", "service", "due",
-                         "milestone-set",
-                         "portal reorder", "portal rank"],
+                         "milestone-set", "milestone-order", "okr-set",
+                         "portal reorder", "portal rank", "portal milestone-new", "portal milestone-date",
+                         "portal milestone-order", "portal objective", "portal result"],
           "approve": ["record approved", "portal approve"],
-          "plan": ["milestone", "level"],
-          "scope": ["team", "area", "owner"],
-          "assign": ["assignees"]}
+          "plan": ["milestone", "level", "project-set", "place", "portal milestone-link", "portal epic-link",
+                   "portal place"],
+          "scope": ["team", "area", "owner", "portal epic-team"],
+          "assign": ["assignees", "effort", "okr-link", "portal contribution", "portal effort"]}
 MAX_REASON = 200
 OVERRIDE_HINT = "--as-role <role> --reason <text>"
-_EMAIL = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+")
 _TRUE, _FALSE = ("1", "true", "yes"), ("0", "false", "no")
 
 
@@ -75,6 +88,8 @@ def read_role_policy(values: dict) -> tuple[dict, list[dict]]:
             continue
         if raw[key] in allowed:
             policy[key] = raw[key]
+            if raw[key] == "allow":
+                policy["agentsDeclared"] = True
         else:
             issues.append(_issue(f"`rolePolicy.{key}` must be one of {', '.join(allowed)}; the "
                                  f"default {policy[key]} applies", field=key))
@@ -108,15 +123,36 @@ def read_role_policy(values: dict) -> tuple[dict, list[dict]]:
 
 def action_of(cmd: str | None, args) -> str | None:
     """The action one `cq specs` invocation takes, or None when it reads or is not guarded."""
-    if cmd == "new":
+    if cmd in ("new", "note"):
         return "capture"
+    if cmd in ("milestone-order", "place", "okr-link"):   # no `value`: they always write
+        return SETTER_ACTIONS[cmd]
     if cmd == "record":
         writes = getattr(args, "set", None) or getattr(args, "supersede", None)
         return RECORD_ACTIONS.get(getattr(args, "name", None)) if writes else None
     if cmd == "milestone-set":
         writes = getattr(args, "remove", False) or any(
             getattr(args, k, None) is not None
-            for k in ("name", "due", "owner", "done_when", "delivered"))
+            for k in ("name", "due", "owner", "done_when", "delivered", "motive", "text", "why"))
+        return SETTER_ACTIONS[cmd] if writes else None
+    if cmd == "effort":
+        writes = getattr(args, "clear", False) or any(
+            getattr(args, k, None) is not None for k in ("agent", "decide", "review", "act"))
+        return SETTER_ACTIONS[cmd] if writes else None
+    if cmd == "project-set":
+        writes = any(getattr(args, k, None) is not None
+                     for k in ("name", "goal", "owner", "state", "text", "why", "add", "remove",
+                               "add_milestones", "remove_milestones"))
+        return SETTER_ACTIONS[cmd] if writes else None
+    if cmd == "step-set":
+        writes = any(getattr(args, k, None) not in (None, False)
+                     for k in ("name", "owner", "due", "add", "remove", "add_milestones",
+                               "remove_milestones", "add_projects", "remove_projects", "confirm",
+                               "done", "drop", "reopen"))
+        return SETTER_ACTIONS[cmd] if writes else None
+    if cmd == "okr-set":
+        writes = any(getattr(args, k, None) is not None
+                     for k in ("name", "start", "end", "owner", "state", "text", "kr", "why"))
         return SETTER_ACTIONS[cmd] if writes else None
     if cmd in SETTER_ACTIONS:
         writes = getattr(args, "value", None) is not None or getattr(args, "clear", False) \
@@ -127,6 +163,13 @@ def action_of(cmd: str | None, args) -> str | None:
 
 
 def is_agent_run(env=None) -> bool:
+    """The one answer to "is this call an agent's?", for every authorship stamp and for the role
+    check: an MCP tool call is, whatever the server's environment says; else `env_agent`."""
+    from quenching.mcp import server
+    return server.in_tool_call() or env_agent(env)
+
+
+def env_agent(env=None) -> bool:
     """`QUENCHING_AGENT` true or false decides; without it, any of `AGENT_ENVS` set is an agent."""
     env = os.environ if env is None else env
     declared = str(env.get(AGENT_ENV) or "").strip().lower()
@@ -157,13 +200,19 @@ def check_override(role, reason, action: str, policy: dict) -> dict | None:
                    f"override it")
     if "\n" in reason or len(reason) > MAX_REASON:
         return bad(f"the reason is one line of at most {MAX_REASON} characters")
-    if _EMAIL.search(reason):
+    if has_email(reason):
         return bad("the reason goes to the activity feed, which never carries an e-mail")
     return None
 
 
+def _lenient(policy: dict, agent: bool) -> bool:
+    """Whether an agent run is one the policy may let write out of role: the environment says so,
+    or the repository declares `agents: allow`. The default never widens to a tool call alone."""
+    return env_agent() or (agent and bool(policy.get("agentsDeclared")))
+
+
 def decide(action: str, policy: dict, people: list, found: dict, *, agent: bool,
-           override: dict | None = None) -> dict:
+           override: dict | None = None, lenient: bool | None = None) -> dict:
     """`{decision: allow|refuse, why, action, actor, actorRoles, allowed, agent}` — pure. `why`
     is None for a silent allow (in role, or no directory) and names the warning otherwise:
     `override`, `ambiguous-actor`, `unknown-actor`, `no-roles`, `agent`, `warn`."""
@@ -184,7 +233,7 @@ def decide(action: str, policy: dict, people: list, found: dict, *, agent: bool,
         return {**out, "why": "no-roles"}
     if set(roles) & set(allowed):
         return out
-    if agent and policy["agents"] == "allow":
+    if (agent if lenient is None else lenient) and policy["agents"] == "allow":
         return {**out, "why": "agent"}
     if policy["mode"] == "warn":
         return {**out, "why": "warn"}
@@ -208,6 +257,8 @@ def guard_action(action: str, root: str, *, role=None, reason=None, agent: bool 
     if cfg is None:
         from quenching.specs.config import load_config
         cfg = load_config(root)
+    if cfg.get("configUnread"):     # an unread policy is not the default one
+        return None, cfg["configUnread"]
     policy = cfg.get("rolePolicy") or read_role_policy({})[0]
     if policy["mode"] == "off":
         return None, None
@@ -224,8 +275,12 @@ def guard_action(action: str, root: str, *, role=None, reason=None, agent: bool 
     if people:
         from quenching.specs.directory import resolve_actor
         found = resolve_actor(root, cfg)
-    verdict = decide(action, policy, people, found,
-                     agent=is_agent_run() if agent is None else agent, override=override)
+    lenient = None
+    if agent is None:
+        agent = is_agent_run()
+        lenient = _lenient(policy, agent)
+    verdict = decide(action, policy, people, found, agent=agent, override=override,
+                     lenient=lenient)
     if verdict["decision"] == "refuse":
         return None, refusal_of(verdict)
     return (verdict if verdict["why"] else None), None
@@ -266,7 +321,8 @@ def role_report(root: str, action: str | None = None, cfg: dict | None = None) -
         if policy["mode"] == "off":
             verdict = {"decision": "allow", "why": "off"}
         else:
-            verdict = decide(name, policy, people, found, agent=agent)
+            verdict = decide(name, policy, people, found, agent=agent,
+                             lenient=_lenient(policy, agent))
         rows.append({"action": name, "roles": list(policy["actions"].get(name, [])),
                      "verbs": list(COVERS[name]), "allowed": verdict["decision"] == "allow",
                      "why": verdict["why"]})

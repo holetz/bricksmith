@@ -25,5 +25,11 @@ test whose diff the task produces goes in its `files:`
 ([artifacts.md](.agents/quenching/references/specs-develop/artifacts.md) §Execution metadata): left
 out, the verifier fails the branch for scope.
 
+**Human attention.** The `effort` read shows a default. Record nothing, except when the tasks name
+an action outside the system (a credential, an account, a purchase, a manual deploy: `act` above 0)
+or the spec shows a written reason to pass the default. Then give all three parts, each one of
+`0, 5, 15, 30, 60, 120` minutes (`decide` and `review` from the default), with a one-line reason;
+step 7 records them. Never ask an agent how long the work takes: its time comes from the history.
+
 Keep a running list of `(question or drafted answer, its source, target section)`.
 **Done when:** the ready set is closed in the draft, or the user called it.

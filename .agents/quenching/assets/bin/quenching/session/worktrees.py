@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 
 from quenching.common.paths import claude_project_name
+from quenching.common.slot_paths import slot_number
 
 
 def _read_path(path: str) -> str | None:
@@ -74,6 +75,22 @@ def same_repository(where, cwd) -> bool:
         return True
     common = _common_dir(os.fspath(cwd))
     return common is not None and common == _common_dir(os.fspath(where))
+
+
+def removed_slot(where, cwd) -> bool:
+    """Whether `where` is, or sits in, a `<main>-slot-N` of `cwd`'s repository that is gone from
+    disk: the name is all that still ties it to the repository once git has forgotten it."""
+    checkout = _common_dir(os.fspath(cwd))
+    main = checkout and _main_path(checkout, os.fspath(cwd))
+    if not main:
+        return False
+    main = os.path.realpath(main)
+    path = os.path.realpath(where)
+    while path != os.path.dirname(path):
+        if slot_number(main, path) is not None:
+            return not os.path.exists(path)
+        path = os.path.dirname(path)
+    return False
 
 
 def foreign_to(asked):

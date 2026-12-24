@@ -15,8 +15,12 @@ screen module). The vendored libraries are the
 monitoring app's own files (decision 0028), served under ``/static/vendor``.
 
 A person's "Read again" sends one id in the header :data:`READ_AGAIN`: the first request that carries an id a panel has
-not seen from this caller drops the caller's cached reads of that panel, and on ``/api/panels`` it computes the caller's
-summaries again. The parallel reads of one screen share the id and so one bypass; the periodic refresh sends none.
+not seen from this caller drops the caller's cached reads of that panel and what the panel itself keeps
+(:meth:`bricksmith.portal.panel.Panel.renew`). On ``/api/panels`` and ``/api/inbox`` it does so for every panel and
+computes the caller's summaries again; a panel drops what it keeps once per id, on whichever route comes first. Costs
+keeps its billing figures: a press renews them only on its own screen. The parallel reads of one screen share the
+id and so one bypass; the periodic refresh sends none. A mounted application reads the same header for the cache of its
+own.
 
 FastAPI is imported inside :func:`create_portal`, so the module imports without the ``portal`` extra.
 """
@@ -24,7 +28,6 @@ FastAPI is imported inside :func:`create_portal`, so the module imports without 
 import getpass
 import json
 import logging
-import threading
 import traceback
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -32,7 +35,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.access import Access, Identity, audit, require
-from bricksmith.app.cache import Key, ReadCache
+from bricksmith.app.cache import READ_AGAIN, Key, Presses, ReadCache
 from bricksmith.app.guards import Guards, Refused, reply
 from bricksmith.portal import brand
 from bricksmith.portal.panel import SECTIONS, Partial, PortalContext
@@ -52,7 +55,6 @@ if TYPE_CHECKING:
 
 TOKEN_HEADER = "x-forwarded-access-token"  # noqa: S105 - the header's name, not a secret
 EMAIL_HEADER = "x-forwarded-email"
-READ_AGAIN = "x-read-again"
 STATIC = Path(__file__).parent / "static"
 VENDOR = Path(__file__).parent.parent / "app" / "static" / "vendor"
 #: The monitoring app's page modules, which the monitoring screens import as they are.
@@ -101,9 +103,7 @@ class Portal:
         self.shared: dict[str, Any] = {}
         #: Every panel's summary, computed concurrently under a deadline and cached per identity.
         self.summaries = Summaries(registry)
-        #: The last "Read again" each caller sent to each panel (``""`` for the panel list).
-        self._again: dict[tuple[str, str], str] = {}
-        self._again_lock = threading.Lock()
+        self._presses = Presses()
 
     def caller(self, request: "Request", role: str = "viewer") -> PortalContext:
         """Authorize the request for ``role`` and return the panels' context for this caller."""
@@ -129,25 +129,29 @@ class Portal:
             extras={"read_only": self.read_only},
         )
 
-    def _asked_again(self, request: "Request", identity: str, panel_id: str) -> bool:
+    def _asked_again(self, request: "Request", ctx: PortalContext, panel_id: str) -> bool:
         """Drop the caller's cache of ``panel_id`` when the request carries a "Read again" not seen there; say so.
 
-        The drop happens under the lock, so a parallel read with the same id never finds the old entry.
+        ``""`` stands for the summaries and for what every panel keeps. What a panel keeps is dropped once per press,
+        by whichever request comes first: a second drop would throw away what the press has just read. The billing
+        figures are the exception: Costs keeps them, and a press renews them only on its own screen.
         """
-        mark = request.headers.get(READ_AGAIN, "")[:64]
-        if not mark:
-            return False
-        with self._again_lock:
-            if self._again.get((identity, panel_id)) == mark:
-                return False
-            self._again[identity, panel_id] = mark
+        mark, identity = request.headers.get(READ_AGAIN, ""), ctx.identity
+        for panel in self.registry.panels:
+            if panel_id in ("", panel.id):
+                self._presses.once(
+                    ("renew", identity, panel.id), mark, lambda panel=panel: self.registry.renew([panel], ctx)
+                )
+
+        def drop() -> None:
             if not panel_id:
                 self.summaries.renew(identity)
             elif self.cache is not None:
                 self.cache.invalidate(
                     lambda key: key.identity == identity and key.monitor == panel_id, monitors=(panel_id,)
                 )
-        return True
+
+        return self._presses.once(("reads", identity, panel_id), mark, drop)
 
     def warm(self) -> None:
         """Start the local caller's summaries in the background; a Databricks App has no caller before a request."""
@@ -160,7 +164,7 @@ class Portal:
         A summary not computed within :attr:`Summaries.panels_wait` is the one held before, or pending.
         """
         ctx = self.caller(request)
-        self._asked_again(request, ctx.identity, "")
+        self._asked_again(request, ctx, "")
         found = self.summaries.collect(ctx, self.summaries.panels_wait)
         return {
             "project": self.project.name,
@@ -194,7 +198,9 @@ class Portal:
 
     def inbox(self, request: "Request") -> dict[str, Any]:
         """Return every item waiting for a person, and the panels whose items could not be read."""
-        return self.registry.inbox(self.caller(request))
+        ctx = self.caller(request)
+        self._asked_again(request, ctx, "")
+        return self.registry.inbox(ctx)
 
     def read(self, request: "Request", panel_id: str, name: str) -> Any:  # noqa: ANN401 - the panel's JSON
         """Run one panel read (through the cache when one is on, past it once when a person asks to read again)."""
@@ -203,7 +209,7 @@ class Portal:
         if panel is None or name not in panel.reads():
             raise Refused(404, "not found")
         query = dict(request.query_params)
-        fresh, press = self._asked_again(request, ctx.identity, panel_id), request.headers.get(READ_AGAIN, "")[:64]
+        fresh, press = self._asked_again(request, ctx, panel_id), request.headers.get(READ_AGAIN, "")[:64]
         if press:
             ctx = replace(ctx, extras={**ctx.extras, "press": press, **({"fresh": True} if fresh else {})})
 

@@ -23,6 +23,13 @@ PLUGIN_DIR = os.path.join(".opencode", "plugins")
 GITHOOKS = ".agents/quenching/assets/githooks"
 HOOKS = ("commit-msg", "pre-commit", "pre-push")
 
+# Where `cq deploy` installs the plugin package and what it reads it from, relative to the source
+# root; `cq git audit` proves the installed copies against the same declaration.
+OPENCODE_PLUGIN = ".opencode/plugins/quenching-guard"
+GUARD_PAYLOAD = "assets/opencode-guard"
+GUARD_SOURCES = (GUARD_PAYLOAD, "../integrations/opencode-guard")
+GUARD_FILES = ("package.json", "README.md", "src")
+
 # What refuses nothing in an OpenCode session without the plugin.
 MISSING = (
     "guard-shell (forced push, `gh pr merge --admin`, a worktree outside the slots, a `.env` copy)",

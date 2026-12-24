@@ -33,11 +33,22 @@ class Brand:
     problems: list[str] = field(default_factory=list)
 
 
+def _encodable(text: str) -> bool:
+    """False for a lone surrogate, which JSON spells and no page or terminal can receive."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _logo(root: str, declared: object) -> tuple[bytes, str, str]:
     """`(bytes, content type, "")` of the declared logo, or `(b"", "", why it is refused)`."""
     key = f"{KEY}.logo"
     if not isinstance(declared, str) or not declared.strip():
         return b"", "", f"{key} takes a repo-relative path"
+    if "\0" in declared or not _encodable(declared):
+        return b"", "", f"{key} takes a path without null characters or lone surrogates"
     kind = TYPES.get(os.path.splitext(declared)[1].lower())
     if kind is None:
         return b"", "", f"{key}: {declared} is not an .svg or .png file"
@@ -75,6 +86,9 @@ def read(root: str) -> Brand:
     name, accent = block.get("name"), block.get("accent")
     if name is not None and not (isinstance(name, str) and name.strip()):
         problems.append(f"{KEY}.name takes a non-empty string")
+        name = None
+    elif name is not None and not _encodable(name):
+        problems.append(f"{KEY}.name takes text without lone surrogates")
         name = None
     if accent is not None and not (isinstance(accent, str) and ACCENT.fullmatch(accent)):
         problems.append(f"{KEY}.accent takes a color like #2456d6")

@@ -133,8 +133,8 @@ Three bounds: only after a merge verified at exit 0, never for an abandoned spec
 never removed: `specs_write(verb="reconcile", write=true)` releases it (detached at the remote base, unlocked, its
 caches kept) — see [isolation.md](isolation.md) §Worktrees are slots. When the spec was archived
 before the merge's own `reconcile` (an earlier `push` or `record` archived it), `reconcile` returns no
-row and the slot stays locked to the merged branch: `git_write(verb="worktree_release", path=<slot>, branch=<the merged branch>)` frees it, and refuses a slot
-another session took since. The same call frees the slot a rebase took, which is locked under the
+row and the slot stays locked to the merged branch: `git_write(verb="worktree_release", path=<slot>, branch=<the merged branch>)` frees it: `branch` is what proves which
+slot is meant, so never drop it, and a slot that moved to another branch since is refused. The same call frees the slot a rebase took, which is locked under the
 branch's name instead of a spec id.
 `git_write(verb="worktree_retire")` is the wrong verb for a slot — it removes a worktree and refuses the slot's
 lock.

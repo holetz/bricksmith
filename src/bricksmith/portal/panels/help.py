@@ -23,6 +23,7 @@ class Help(Panel):
     id = "help"
     title = "Help"
     section = "support"
+    of_portal = True
     order = 10
     icon = "help"
     screen = Path(__file__).parent.parent / "static" / "screens" / "help.js"

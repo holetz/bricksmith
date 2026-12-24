@@ -13,6 +13,8 @@ when it gets its row.
   `external` (leaves the machine: `openWorldHint`, `destructiveHint` where the row says so). The
   class is what a sub-agent grant is given by.
 * Absent pillar: a row whose pillar is not present in this process is not published at all.
+* Error: a `read` is an error only above exit 1 (1 is findings); any other class also on
+  `ok: false`, unless the row's `waits` names the payload's `reason`.
 * Dispatch: in-process, through the `cq` router's own `main`, with the workspace as cwd; a verb
   that declares `--json` answers with its payload, any other with `{ok, exit, text}`.
 """
@@ -29,7 +31,7 @@ from importlib.machinery import SourceFileLoader
 from typing import NamedTuple
 
 from quenching.common.output import CliHelp
-from quenching.mcp import server
+from quenching.mcp import server, shorten
 from quenching.mcp.server import ToolArgs
 
 ROUTER_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
@@ -42,6 +44,14 @@ MOUNTS = {"core": ("specs", "git", "components")}
 SERVER_OWNED = {"root", "json", "help", "version"}
 # Destinations that carry a spec id: published as string|integer, an integer coerced to its string.
 SPEC_ID_DESTS = {"spec", "spec_id", "claim_id"}
+# A name other verbs use, read as this verb's own (`name -> {synonym: canonical}`). Applied before
+# validation and left out of the published schema, so the list and the prose teach one name.
+SYNONYMS = {
+    **{f"specs_claim_{v}": {"spec": "claim_id"} for v in ("acquire", "renew", "release")},
+    **{f"git_history_{v}": {"range": "revs"} for v in ("log", "show", "diff")},
+}
+# What a call that omits an argument means, where the CLI's parser requires it (`name -> {dest: value}`).
+DEFAULTS = {"git_history_log": {"revs": ["HEAD"]}}
 # A pillar whose `--root` names something narrower than the workspace (`components`: the surface
 # root holding commands/) gets no `--root`; the workspace reaches it as the cwd, from which its own
 # default discovery (nearest `.claude/` upward) runs.
@@ -57,6 +67,7 @@ class Row(NamedTuple):
     hidden: frozenset = frozenset()   # parser dests the tool never publishes
     open_world: bool = False          # a read row whose verb reads the remote: `openWorldHint`
     source: str | None = None         # the dest the tool requires: the CLI's default is stdin
+    waits: frozenset = frozenset()    # `reason`s of an `ok: false` that only says "not yet"
 
 
 def _rows(pillar: str, cls: str, *paths: str) -> dict[str, Row]:
@@ -75,17 +86,22 @@ CATALOG: dict[str, Row] = {
     **_rows("git", "read", "base", "state", "conventions", "history log", "history show",
             "history diff", "audit", "stale", "pr probe", "pr view", "pr checks"),
     # `--probe-claims` writes a ref to the remote: a read grant never reaches it.
+    # `--delete` removes files outside the repository: the CLI's, behind the shell permission.
+    "git_builds": Row("git", ("builds",), "read", False, frozenset({"delete"})),
     "git_preflight": Row("git", ("preflight",), "read", False, frozenset({"probe_claims"})),
-    **_rows("git", "write", "commit", "worktree link", "worktree add", "specs", "workarea"),
+    # `--renew` pushes the reservation to the remote, which a write tool never reaches.
+    "git_commit": Row("git", ("commit",), "write", hidden=frozenset({"renew"})),
+    **_rows("git", "write", "worktree link", "worktree add", "specs", "workarea"),
     **_rows("git", "external", "push", "pr create", "pr record"),
     # `spec` stamps the `merge` record once the PR merged, as the CLI's `--spec` does: the
     # record is not a gated decision (the approval already covers the close-out).
-    "git_pr_merge": Row("git", ("pr", "merge"), "external", True),
+    "git_pr_merge": Row("git", ("pr", "merge"), "external", True,
+                        waits=frozenset({"pending", "queued", "unknown"})),
     "git_worktree_retire": Row("git", ("worktree", "retire"), "write", True),
     "git_prune": Row("git", ("prune",), "external", True),
     # The release notes (spec 2630): `draft --write` and `tag` write the checkout, `publish` the provider.
     **_rows("git", "write", "release draft", "release tag"),
-    **_rows("git", "external", "release publish"),
+    **_rows("git", "external", "release push", "release publish"),
     # Where a release stands (spec 2701): it fetches the remote and reads the store.
     "git_release_status": Row("git", ("release", "status"), "read", open_world=True),
     # The selective promotion (spec 2696): the inventory reads the fetched refs, nothing remote.
@@ -125,13 +141,32 @@ CATALOG: dict[str, Row] = {
     **_rows("specs", "write", "team", "area", "owner", "assignees"),
     **_rows("specs", "read", "areas"),
     # Which milestone a spec delivers (spec 753); iterations left with spec 2613.
-    **_rows("specs", "write", "milestone", "milestone-set"),
+    **_rows("specs", "write", "milestone", "milestone-set", "milestone-order"),
     # The declared epic (spec 2756).
     **_rows("specs", "write", "level"),
     **_rows("specs", "read", "milestones"),
+    # Objectives and their key results (spec 2796).
+    **_rows("specs", "write", "okr-set", "okr-link"),
+    **_rows("specs", "read", "okrs"),
+    # Projects, the store element that links epics, milestones and specs (spec 2788).
+    **_rows("specs", "write", "project-set"),
+    # Human steps: work no agent builds and a spec waits for (spec 2889).
+    **_rows("specs", "write", "step-set"),
+    **_rows("specs", "read", "steps"),
+    # Several specs to milestones and projects in one commit (spec 2794).
+    **_rows("specs", "write", "place"),
+    **_rows("specs", "read", "projects"),
+    # Notes between the agents and the managers, with each person's read marks (spec 2792).
+    **_rows("specs", "write", "note", "note-read"),
+    **_rows("specs", "read", "notes"),
     # The class of service and the committed due date (spec 758).
     **_rows("specs", "write", "service", "due"),
+    # Agent time and human attention: reads with no value, fixes or withdraws with one.
+    **_rows("specs", "write", "effort"),
+    # What kind of work a spec is (spec 2757): a key of `workItemTypes`.
+    **_rows("specs", "write", "type"),
     **_rows("specs", "read", "rank"),
+    **_rows("specs", "read", "waiting"),
     # Flow metrics and the probabilistic forecast over the store's history (spec 754).
     **_rows("specs", "read", "flow", "forecast"),
     # The chat context: one bounded snapshot over the reads above (spec 757).
@@ -149,8 +184,12 @@ CATALOG: dict[str, Row] = {
     **_rows("components", "write", "bridge", "migrate"),
     **_rows("proof", "write", "readme"),
     **_rows("git", "read", "worktree slots"),
-    **_rows("git", "write", "worktree acquire", "refresh"),
-    "git_worktree_release": Row("git", ("worktree", "release"), "write", True),
+    **_rows("git", "write", "refresh"),
+    # `--remote` stays on the CLI for both slot verbs (`coverage.OMITTED`).
+    "git_worktree_acquire": Row("git", ("worktree", "acquire"), "write",
+                                hidden=frozenset({"remote"})),
+    "git_worktree_release": Row("git", ("worktree", "release"), "write", True,
+                                hidden=frozenset({"remote"})),
     **_rows("design", "write", "render", "import"),
     # The verbs the align and genre flows cite behind a launch-time `--root`, which the coverage
     # scan did not see before it skipped the flag.
@@ -171,7 +210,33 @@ CATALOG: dict[str, Row] = {
     # The test-cost gate (spec 2697) runs the target's estimator, which may reach its cluster;
     # it writes nothing, the record and the artifact are the release flow's.
     **_rows("specs", "external", "test-cost"),
+    # `--overwrite` discards recorded numbers: a person types it on the CLI.
+    "specs_agent_time": Row("specs", ("agent-time",), "write",
+                            hidden=frozenset({"opencode_db", "overwrite"})),
 }
+
+
+def canonical(synonyms: dict[str, str], args: dict) -> dict:
+    """`args` with each synonym renamed to the verb's own argument; the two with different values
+    are refused. A single revision given as `range` becomes the array `revs` takes."""
+    for other, own in synonyms.items():
+        if other not in args:
+            continue
+        args = dict(args)
+        value = args.pop(other)
+        if value is None:
+            continue
+        if own == "revs" and isinstance(value, str):
+            value = [value]
+        mine = args.get(own)
+        if mine is not None and mine != value and str(mine) != str(value):
+            raise ToolArgs(f"`{other}` is another name for `{own}` and they differ: give `{own}`")
+        args[own] = value
+    return args
+
+
+def _logical(row: Row) -> str:
+    return "_".join((row.pillar, *row.path)).replace("-", "_")
 
 
 def verb_names(prefix: tuple[str, ...] = ()) -> list[str]:
@@ -283,6 +348,12 @@ def _arguments(verb: Verb) -> list[argparse.Action]:
             and a.dest not in verb.hidden and a.dest not in alias and _serves(a, verb.fixed)]
 
 
+def _is_id(action: argparse.Action) -> bool:
+    """A spec id by its destination, or by the parser's own `spec_id` mark where the name (`add`,
+    `remove`) means other things on other verbs."""
+    return action.dest in SPEC_ID_DESTS or getattr(action, "spec_id", False)
+
+
 def _scalar(action: argparse.Action) -> dict:
     if action.type is int:
         return {"type": "integer"}
@@ -313,7 +384,7 @@ def _property(action: argparse.Action, fixed: dict[str, str] | None = None) -> d
         item = _scalar(action)
         if action.choices:
             item = {**item, "enum": list(action.choices)}
-        elif action.dest in SPEC_ID_DESTS and item["type"] == "string":
+        elif _is_id(action) and item["type"] == "string":
             item = {"type": ["string", "integer"]}
         prop = {"type": "array", "items": item} if _many(action) else item
     if action.help and action.help is not argparse.SUPPRESS and not isinstance(action.help, CliHelp):
@@ -428,10 +499,14 @@ def available(present=None, only=None) -> dict[str, Row]:
 def describe(name: str, row: Row, parser: argparse.ArgumentParser | None = None) -> dict:
     verb = resolve(row, parser)
     head = f"`cq {row.pillar} {' '.join(row.path)}`"
+    accepts = schema(verb)
+    required = [d for d in accepts.pop("required", []) if d not in DEFAULTS.get(name, {})]
+    if required:
+        accepts["required"] = required
     return {"name": name,
             "description": f"{head} — {verb.help} [class: {row.cls}]" if verb.help
             else f"{head} [class: {row.cls}]",
-            "inputSchema": schema(verb), "annotations": annotations(row)}
+            "inputSchema": accepts, "annotations": annotations(row)}
 
 
 def _check(action: argparse.Action, value):
@@ -463,8 +538,9 @@ def _check(action: argparse.Action, value):
             raise ToolArgs(f"`{action.dest}` cannot start with `-`")
 
 
-_INTEGER_TEXT = re.compile(r"-?[0-9]+")
-_NUMBER_TEXT = re.compile(r"-?[0-9]+(\.[0-9]+)?")
+# Bounded, so a string of thousands of digits is refused by `_check`, never `int()`'s crash.
+_INTEGER_TEXT = re.compile(r"-?[0-9]{1,18}")
+_NUMBER_TEXT = re.compile(r"-?[0-9]{1,18}(\.[0-9]{1,18})?")
 
 
 def _coerce(action: argparse.Action, value):
@@ -503,6 +579,11 @@ def argv(row: Row, args: dict, root: str) -> tuple[list[str], bool]:
         raise ToolArgs("`arguments` must be an object")
     verb = resolve(row)
     actions = {a.dest: a for a in _arguments(verb)}
+    name = _logical(row)
+    args = canonical(SYNONYMS.get(name, {}), args)
+    for dest, value in DEFAULTS.get(name, {}).items():
+        if args.get(dest) is None:
+            args = {**args, dest: value}
     unknown = sorted(set(args) - set(actions))
     if unknown:
         hint = ""
@@ -533,7 +614,7 @@ def argv(row: Row, args: dict, root: str) -> tuple[list[str], bool]:
             continue
         value = _coerce(action, args[dest])
         _check(action, value)
-        if action.dest in SPEC_ID_DESTS and isinstance(value, int):
+        if _is_id(action) and isinstance(value, int):
             value = str(value)
         if not action.option_strings:
             if skipped:
@@ -560,15 +641,18 @@ def call(name: str, args: dict, root: str) -> tuple[dict, bool]:
     try:
         if not isinstance(args, dict):
             raise ToolArgs("`arguments` must be an object")
-        root = server.call_root(args, root)
+        root = server.call_root(args, root, row.cls != "read" and row.pillar in ("git", "specs"))
         cmd, as_json = argv(row, {k: v for k, v in args.items() if k != "root"}, root)
     except ToolArgs as exc:
         return {"ok": False, "code": "mcp-bad-arguments", "message": str(exc)}, True
+    held = server.CALLER_ROOT.set(args.get("root"))
     try:
         code, out, err = server.dispatch(router().main, cmd, cwd=root)
     except Exception as exc:  # a verb's crash is this call's error, never the server's exit
         return {"ok": False, "code": "mcp-core-failure",
                 "message": f"{type(exc).__name__}: {exc}"}, True
+    finally:
+        server.CALLER_ROOT.reset(held)
     hint = "narrow the call: a smaller path, fewer sections, or a filter the verb offers"
     if not as_json:
         return server.guard({"ok": code <= 1, "exit": code, "text": (out + err).strip()},
@@ -580,7 +664,12 @@ def call(name: str, args: dict, root: str) -> tuple[dict, bool]:
                 "message": err or out.strip() or "the verb answered with no JSON"}, True
     if not isinstance(payload, dict):
         payload = {"ok": code <= 1, "result": payload}
-    return server.guard(payload, hint), code > 1 or payload.get("ok") is False
+    refused = (row.cls != "read" and payload.get("ok") is False
+               and payload.get("reason") not in row.waits)
+    if name in ("git_history_diff", "git_history_show"):
+        payload = shorten.diff(name.removeprefix("git_"),
+                               canonical(SYNONYMS.get(name, {}), args), payload, root)
+    return server.guard(payload, hint), code > 1 or refused
 
 
 class CatalogSurface:

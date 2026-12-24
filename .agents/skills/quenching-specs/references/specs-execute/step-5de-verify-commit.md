@@ -18,42 +18,35 @@ d. **On the first pass through 5d–5e, load the rules the chain runs under — 
    dead code — and fix what it finds, on the written diff, *before* the chain below, so what the
    chain commits is already the reviewed version.
 
-e. **Then verify, stage, commit and confirm the spec task as ONE chained operation.**
+e. **Then verify, commit and tick the spec task as ONE chained call.**
    The subject is the one the declared-directive layer's table and
    [commit.md](.agents/quenching/references/git/commit.md) §Commit messages
    §The subject is the anchor name, resolved from what 5d already loaded — never reload
-   `/quenching-git commit` per task. Execute stages only the task's declared files and commits that
-   index only after the shell half exited 0:
+   `/quenching-git commit` per task. `--path` names each declared file:
 
    ```bash
-   cd <worktree> \
-     && set -o pipefail \
-     && <the task's verify:> \
-     && git add <the task's declared files>
+   cd <worktree> && set -o pipefail && <the task's verify:> \
+     && .agents/quenching/bin/cq git commit --path <file> --subject "<subject>" --spec <id> --task <t> --renew   # cli: flag (--renew), chained to the verify
    ```
 
-   ```text
-   git_write(verb="commit", subject="<subject>", root="<worktree>")
-   specs_write(verb="task", spec=<spec-id>, action="check", task=<task-id>, subject="<subject the commit reported>", commit="<sha the commit reported>")
-   ```
+   With no shell: `git_write(verb="commit", paths=[…], subject="<subject>", spec=<id>, task=<t>, root="<worktree>")`, then `specs_external(verb="claim_renew", claim_id=<id>)`.
 
    **The `verify:` runs with no pipe, or under `set -o pipefail`:** the exit that gates the chain is
    the command's own, never a `tail` or `head` stage's; shorten the output when reading it. A
-   declared pipe without `pipefail` is `sp-verify-pipe-masked`.
+   declared pipe without `pipefail` is `sp-verify-pipe-masked`. A gating pipe ends in
+   `grep … >/dev/null`, never `grep -q` (`sp-verify-pipe-early-close`).
 
-   Any failure stops the operation. A commit that
-   already succeeded is preserved when the spec write fails; report its sha and retry
-   `specs_write(verb="task", action="check")` without rebuilding or amending it. Run `verify:` only
+   Any failure stops the operation. `reason: tick-failed` keeps the commit: run the payload's
+   `retry`, never the commit again. Run `verify:` only
    when the spec's declared policy says this task is a gate ([execution.md](.agents/quenching/references/specs-execute/execution.md)
-   §The verification policy); otherwise the chain starts at `git add`. A task with
+   §The verification policy); otherwise the chain starts at the commit. A task with
    **no `files:` declared** — the line absent, or `files: []` — has no diff to commit, so its
-   chain *ends* at the tick, run without `subject` or `commit`, and with neither `git add` nor
-   the commit. **A task that runs generators writes files, so it declares their outputs in `files:`**; with `files: []` the spec-verifier fails the scope of whatever it wrote. A `branch:` record also gets the branch marked, per the rule loaded in 5d.
+   chain *ends* at `specs_write(verb="task", spec=<id>, action="check", task=<t>)` and
+   `claim_renew`. **A task that runs generators writes files, so it declares their outputs in `files:`**; with `files: []` the spec-verifier fails the scope of whatever it wrote. A `branch:` record also gets the branch marked, per the rule loaded in 5d.
 
-   **After every tick, renew the reservation:** `specs_external(verb="claim_renew", claim_id=<id>)`. Exit 0 or
-   `reason: absent` (no reservation was taken in step 2) → go on; exit 2 → report it and go on.
+   **The reservation:** renewed or `reason: absent` (none taken in step 2) → go on; a git error → report it and go on.
    `reason: not-holder` → another machine took the lease: **stop** with `held-by: <holder>`, the
    commit already made kept.
 
    **A `verify:` that regenerates files to inspect** (evidence images): run it once, inspect,
-   `git add` without rerunning, then `specs_write(verb="discover", spec=<id>, text="decision: <task> staged from the passing verify run — <what was inspected>")`.
+   commit without rerunning, then `specs_write(verb="discover", spec=<id>, text="decision: <task> staged from the passing verify run — <what was inspected>")`.

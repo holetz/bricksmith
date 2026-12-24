@@ -112,6 +112,7 @@ class QuenchingCliSource:
         self.ttl = ttl
         self._clock = clock
         self._cache: dict[tuple[str, ...], tuple[float, str | None, Any]] = {}
+        self._dropped = 0  # how many times the cache was dropped: an answer asked before a drop is not kept
         self._last = threading.local()  # reads run side by side: each thread keeps its own stderr
 
     # -- plumbing -----------------------------------------------------------------------
@@ -167,6 +168,11 @@ class QuenchingCliSource:
         if schema != CONTRACT or major != "1":
             _fail("work-contract-version", f"unsupported {schema} {payload.get('version')}")
 
+    def forget(self) -> None:
+        """Drop every answer kept, and those still on their way: the next read asks the launcher."""
+        self._dropped += 1
+        self._cache.clear()
+
     def _read(self, args: Sequence[str], *, contract: bool = True) -> dict[str, Any]:
         full = [*args, "--json", *(("--contract", CONTRACT) if contract else ())]
         key = tuple(full)
@@ -174,11 +180,13 @@ class QuenchingCliSource:
         hit = self._cache.get(key)
         if hit is not None and self._clock() - hit[0] < self.ttl and hit[1] == ref:
             return hit[2]
+        dropped = self._dropped
         code, payload = self._run(full)
         if payload is None or (isinstance(payload, dict) and payload.get("ok") is False):
             raise self._refusal(code, payload or {"message": getattr(self._last, "stderr", "")})
         self._check_envelope(payload)
-        self._cache[key] = (self._clock(), ref, payload)
+        if dropped == self._dropped:
+            self._cache[key] = (self._clock(), ref, payload)
         return payload
 
     @staticmethod
@@ -191,7 +199,7 @@ class QuenchingCliSource:
 
     def _write(self, args: Sequence[str], stdin: str | None = None) -> dict[str, Any]:
         code, payload = self._run([*args, "--json"], stdin)
-        self._cache.clear()
+        self.forget()
         if code != 0 or payload is None or payload.get("ok") is False:
             raise self._refusal(code, payload)
         return payload
@@ -515,7 +523,7 @@ class QuenchingCliSource:
             _fail("work-bad-rank", "give exactly one of before or after")
         anchor = str(before if before is not None else after)
         sid = str(spec_id)
-        self._cache.clear()
+        self.forget()
         order = [str(r["id"]) for r in sorted(self._read(["rank"])["specs"], key=lambda r: r["rank"])]
         if sid not in order or anchor not in order:
             _fail("work-unknown-spec", f"{sid} or {anchor} is not in the ranking")

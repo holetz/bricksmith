@@ -5,6 +5,7 @@ registry's validation, the scope rule and the layer files are the CLI's own. Wit
 preview and writes nothing. The payloads are `portal/settings_data.py`, moved from the old portal (spec 2694)."""
 from __future__ import annotations
 
+import json
 from typing import Mapping
 
 from quenching.portal.panel import Action, Panel, PortalContext, Summary
@@ -45,6 +46,13 @@ class Configuracao(Panel):
     @staticmethod
     def set(ctx: PortalContext, data: Mapping) -> dict:
         status, body = write_payload(ctx.root, dict(data), STDIO_LOCK)
+        if body.get("code") == "sp-settings-version-missing":
+            body["message"] = "esta tela não informa o valor que mostrou, e nada foi gravado: recarregue a página"
+        if body.get("code") == "cq-config-changed":
+            now = json.dumps(body.get("previous"), ensure_ascii=False)
+            body["message"] = (f"o valor mudou depois da prévia (agora: {now}), e nada foi gravado. "
+                               "Veja a prévia de novo.")
+            body.pop("remedy", None)
         if status != 200:
             raise refused(status, body)
         return body

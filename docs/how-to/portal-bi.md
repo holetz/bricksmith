@@ -3,7 +3,7 @@ type: how-to
 title: "BI screen: dashboards and semantic models"
 description: "How to declare the AI/BI dashboards and semantic models of a project so the portal shows source-table freshness and refresh history, and trigger a model refresh."
 resource: "src/bricksmith/portal/panels/bi.py"
-timestamp: "2026-12-23T18:30:00-03:00"
+timestamp: "2026-12-24T10:20:30-03:00"
 audience: both
 authority: current
 ---
@@ -33,8 +33,9 @@ client_id = "<service principal client id>"
 client_secret_env = "POWERBI_CLIENT_SECRET"   # or: secret_scope = "<scope>" and secret_key = "<key>"
 ```
 
-An unknown key, a missing secret source or a provider that is not `powerbi` is refused with the list of what is
-accepted. Without a declaration the panel reports `unknown` and says what to declare.
+An unknown key, a missing secret source, an empty `[portal.bi.semantic]`, a `stale_hours` that is no finite positive
+number or a provider that is not `powerbi` is refused with what is accepted, and the panel is *not known*. Without a
+declaration the panel reports `unknown` and says what to declare.
 
 ## Dashboards
 

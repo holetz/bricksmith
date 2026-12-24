@@ -18,3 +18,9 @@ def open_work_source(root: Path | str, *, prefer_launcher: bool = True) -> WorkS
     if prefer_launcher and resolve_launcher(project) is not None:
         return QuenchingCliSource(project)
     return GitStoreSource(project)
+
+
+def forget(source: WorkSource | None) -> None:
+    """Drop what a source keeps between reads; only the launcher's keeps something."""
+    if isinstance(source, QuenchingCliSource):
+        source.forget()

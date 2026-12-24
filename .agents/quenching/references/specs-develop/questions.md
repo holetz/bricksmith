@@ -434,7 +434,7 @@ Discoveries and approval stamp nothing here.
 | `by` | Whose go |
 | --- | --- |
 | `human-in-context` | a person's, given in this conversation: the closing screen's Approve, or `execute`'s inline yes |
-| `human` | a person's, confirmed by the client itself (the MCP elicitation, the CLI or the portal) |
+| `human` | a person's, confirmed by the MCP client, or typed in their own terminal or portal |
 | `session` | the session's own, on the simple track |
 | `orchestrator-forced` | a declared-autonomy pass's |
 | `low-gear` | historical, read on older specs |

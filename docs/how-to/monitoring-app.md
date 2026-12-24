@@ -245,7 +245,9 @@ turns it off.
 
 A cached read carries an `ETag` (`304` for a matching `If-None-Match`) and `x-cache: hit|stale|miss`; `GET /api/cache`
 reports hits, stale hits, misses, evictions and the hit rate. The cache lives in the app process and a restart empties
-it; it never replaces the warehouse's own result cache underneath.
+it; it never replaces the warehouse's own result cache underneath. A read with a new id in the header `x-read-again` drops
+that user's cached reads first, once per id: the project portal sends it for **Read again**, and the app's own **Refresh**
+button does not.
 
 ## Serving tables
 

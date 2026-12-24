@@ -15,6 +15,14 @@ Denies:
   before the PR in the same command (`plain_push`) and bash may expand nothing in it (`expands`):
   the head is judged before the command runs, from its text.
 
+Asks before (`ask`; denied where no one can answer, `can_ask`):
+
+* `git push` that publishes, a `--force-with-lease` one and a remote branch deletion included;
+* `git branch -d`/`-D`/`--delete`.
+
+These two are also read inside `sh -c`, `pwsh -Command`, `cmd /c`, `eval`, `env`, `xargs`, `sudo`
+and their like, where a forced push is denied.
+
 Warns on:
 
 * a raw `gh pr merge`, and a raw `az repos pr update --status completed` or `--auto-complete true`;
@@ -447,6 +455,102 @@ def quoted_substitutions(command: str) -> list[str]:
     return found
 
 
+def backtick_substitutions(text: str) -> list[str]:
+    """The text of each backtick substitution outside single quotes; `text` has no comment and no
+    heredoc body."""
+    found, quote, index, opened = [], None, 0, None
+    while index < len(text):
+        char = text[index]
+        if char == "\\" and quote != "'":
+            index += 2
+            continue
+        if char == "`" and quote != "'":
+            if opened is None:
+                opened = index + 1
+            else:
+                found.append(text[opened:index])
+                opened = None
+        elif opened is None and char in "'\"":
+            quote = None if quote == char else quote or char
+        index += 1
+    return found
+
+
+def bare_shell(words: list[str]) -> bool:
+    """Whether the segment is a shell that runs what it reads: no script and no `-c`."""
+    words = command_words(without_redirects(words))
+    return bool(words) and program(words[0]) in SHELLS and all(
+        word == "-" or (word.startswith("-") and not re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", word))
+        for word in words[1:])
+
+
+def heredoc_free(command: str) -> tuple[list[str], list[str]]:
+    """`(lines outside a heredoc body, the bodies a shell reads)`."""
+    lines, outside, fed, index = command.split("\n"), [], [], 0
+    while index < len(lines):
+        line = lines[index]
+        outside.append(line)
+        index += 1
+        opened = HEREDOC.search(line) if "<<" in line else None
+        if not opened:
+            continue
+        try:
+            tokens = lex(line)
+        except ValueError:
+            continue
+        if not any(token.startswith("<<") and token != "<<<" for token in tokens):
+            continue  # a `<<` inside quotes opens nothing
+        body = []
+        while index < len(lines) and lines[index].lstrip("\t") != opened[3]:
+            body.append(lines[index])
+            index += 1
+        index += 1
+        if any(bare_shell(words) for words in segments(tokens)):
+            fed.append("\n".join(body))
+    return outside, fed
+
+
+def fed_scripts(command: str) -> list[str]:
+    """The literal text the command hands to a shell's input: a here-string, a heredoc, or an
+    `echo`/`printf` piped into it."""
+    if "<<" not in command and "|" not in command:
+        return []
+    outside, fed = heredoc_free(command)
+    try:
+        tokens = lex(strip_noise("\n".join(outside)))
+    except ValueError:
+        return fed
+    previous, words, piped = [], [], False
+    for token in [*tokens, "\n"]:
+        if not is_separator(token):
+            words.append(token)
+            continue
+        if words:
+            if bare_shell(words):
+                if "<<<" in words[:-1]:
+                    fed.append(words[words.index("<<<") + 1])
+                elif piped:
+                    said = command_words(without_redirects(previous))
+                    if said and program(said[0]) in ("echo", "printf"):
+                        args = said[1:]
+                        while args and args[0] in ("-n", "-e", "-E", "--"):
+                            args = args[1:]
+                        glue = " " if program(said[0]) == "echo" else "\n"
+                        fed.append(glue.join(args).replace("\\n", "\n"))
+            previous, words = words, []
+        piped = token in ("|", "|&")
+    return fed
+
+
+def indirect_scripts(command: str, split: bool, ansi: bool, **mode) -> list[str]:
+    """What the command runs besides its own words: `$(...)` inside double quotes, backticks and
+    the literal text fed to a shell."""
+    found = quoted_substitutions(command)
+    if "`" in command:
+        found += backtick_substitutions(strip_noise(command, split, ansi=ansi, **mode))
+    return found + fed_scripts(command)
+
+
 def tokens_of(command: str, split: bool = False, tails: list | None = None,
               ansi: bool = False, **mode) -> list[str]:
     return lex(strip_noise(command, split, tails, ansi, **mode))
@@ -820,12 +924,14 @@ def matches_any(patterns, text: str) -> bool:
         return True
 
 
-def primary_of(directory) -> str | None:
+def primaries_of(directory) -> tuple[str | None, str | None]:
     """The primary checkout of the repository holding `directory`, read from `.git` and its
-    `commondir` without a process; None when the files do not say."""
+    `commondir` without a process, as `(literal, resolved)`: by the path as written and with its
+    links followed, which differ when `.git` or a folder above it is a link. None where that
+    reading does not end in a `.git`."""
     root = repository(directory)
     if root is None:
-        return None
+        return None, None
     git = os.path.join(root, ".git")
     try:
         if os.path.isfile(git):
@@ -834,18 +940,50 @@ def primary_of(directory) -> str | None:
             with open(os.path.join(git, "commondir"), encoding="utf-8") as handle:
                 git = os.path.join(git, handle.read().strip())
     except OSError:
-        return None
-    common = os.path.realpath(git)
-    return os.path.dirname(common) if os.path.basename(common) == ".git" else None
+        return None, None
+    literal, resolved = (os.path.dirname(common) if os.path.basename(common) == ".git" else None
+                         for common in (os.path.normpath(git), os.path.realpath(git)))
+    return literal, resolved
 
 
 def is_slot_path(primary: str, path: str) -> bool:
     """The same rule as `quenching.git.slots._slot_pattern`, copied because a hook body imports
-    nothing of `cq`: a sibling of the primary named `<primary>-slot-N`."""
+    nothing of `cq`: `<primary>-slot-N`, beside the primary or in its `.worktrees/`."""
     primary, path = os.path.realpath(primary), os.path.realpath(path)
     pattern = re.escape(os.path.basename(primary)) + r"-slot-(\d+)$"
+    parents = (os.path.dirname(primary), os.path.realpath(os.path.join(primary, ".worktrees")))
     return (re.match(pattern, os.path.basename(path)) is not None
-            and os.path.dirname(path) == os.path.dirname(primary))
+            and os.path.dirname(path) in parents)
+
+
+def judge_clean(args: list[str], directory, found: dict) -> None:
+    """Denies a doubly forced `git clean` in a primary checkout that holds slots: a single `-f`
+    skips a nested checkout, two delete `.worktrees/` with every slot in it, locked or not."""
+    args = args[:args.index("--")] if "--" in args else args
+    short = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
+    if short.count("f") + args.count("--force") < 2 or "n" in short or "--dry-run" in args:
+        return
+    root = repository(directory)
+    homes = [home for home in primaries_of(directory) if home]
+    if root is None or os.path.realpath(root) not in map(os.path.realpath, homes):
+        return
+    nested = os.path.join(root, ".worktrees")
+    try:
+        names = os.listdir(nested)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    except OSError:
+        names = None  # it cannot be told that there is no slot
+    # A slot may be named after the link the primary is reached through, or after its own folder.
+    called = "|".join(re.escape(os.path.basename(path))
+                      for home in homes for path in (home, os.path.realpath(home)))
+    if names is None or any(
+            re.match(rf"(?:{called})-slot-\d+$", name)
+            or any(is_slot_path(home, os.path.join(nested, name)) for home in homes)
+            for name in names):
+        found["deny"].append("`git clean` with `-f` twice deletes the worktree slots in "
+                             "`.worktrees/`, held ones included: use a single `-f`, which skips "
+                             "them, or `-n` to see what would go.")
 
 
 def worktree_add(args: list[str]) -> tuple[str | None, bool]:
@@ -875,7 +1013,8 @@ def judge_worktree(args: list[str], directory, found: dict) -> None:
     if detached:
         problems.append("`git worktree add --detach` leaves a worktree with no branch and no "
                         "`branch:` record")
-    primary = primary_of(directory)
+    literal, resolved = primaries_of(directory)
+    primary = resolved or literal
     if primary and target and not is_slot_path(primary, target):
         problems.append(f"`{destination}` is not a `{os.path.basename(primary)}-slot-N` slot "
                         "of this repository")
@@ -923,14 +1062,172 @@ def copies_secret(words: list[str], directory, found: dict) -> None:
                          "applies to a slot.")
 
 
+class Ask(str):
+    """A reason that needs a person's confirmation: it travels with the warnings, apart from them."""
+
+
+PUSH_ASK = "`git push` needs a person's confirmation: load `/quenching-git push`, or `/quenching-git pr-create` to open a PR."
+LEASE_ASK = "a push over the remote branch needs a person's confirmation: load `/quenching-git push`."
+RELEASE_ASK = "a release push needs a person's confirmation: load `/quenching-git release`."
+DELETE_ASK = "deleting a branch needs a person's confirmation: load `/quenching-git cleanup`; never `-D`."
+NOBODY = ("No one can be asked in this session, so it is denied: use that flow, or a person runs the "
+          "command in their own terminal.")
+FORCE_REASON = ("`git push --force`, `-f`, `--mirror` or a `+` refspec overwrites the r"
+                "emote unchecked: load `/quenching-git push` (it uses `--force-with-lease`).")
+
+
+PUSH_VALUE_OPTIONS = ("--push-option", "--receive-pack", "--exec", "--repo", "--recurse-submodules")
+
+
+def publishes_nothing(args: list[str]) -> bool:
+    """A `git push` that is a dry run or only asks for help. Anything not read for sure (an
+    expansion, an unknown short letter) is taken as a push that publishes."""
+    if any("$" in arg or "`" in arg for arg in args):
+        return False
+    dry = skip = False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg == "--":
+            break
+        elif arg in ("-h", "--help"):
+            return True
+        elif arg.startswith("--"):
+            name, equals, _ = arg.partition("=")
+            if not equals and len(name) >= 5 and "--dry-run".startswith(name):
+                dry = True
+            elif len(name) >= 6 and "--no-dry-run".startswith(name):
+                dry = False
+            elif not equals:
+                skip = any(option.startswith(name) for option in PUSH_VALUE_OPTIONS)
+        elif arg.startswith("-"):
+            for index, letter in enumerate(arg[1:], 1):
+                if letter == "n":
+                    dry = True
+                elif letter == "o":
+                    skip = index == len(arg) - 1
+                    break
+                elif letter not in "vqdfu46":
+                    return False
+    return dry
+
+
+def deletes_branch(args: list[str]) -> bool:
+    """`git branch -d`, `-D`, `--delete` (also grouped, as `-fd`, or abbreviated)."""
+    for arg in args:
+        if arg == "--":
+            break
+        if arg.startswith("--"):
+            if len(arg) >= 4 and "--delete".startswith(arg):
+                return True
+        elif arg.startswith("-"):
+            for letter in arg[1:]:
+                if letter in "dD":
+                    return True
+                if letter in "ut":  # the rest of the cluster is this option's value
+                    break
+    return False
+
+
+def deletes_remote(args: list[str]) -> bool:
+    """`git push --delete`, `-d` or a `:branch` refspec."""
+    for arg in args:
+        if len(arg) > 1 and arg.startswith(":"):
+            return True
+        if arg.startswith("--"):
+            if len(arg) >= 4 and "--delete".startswith(arg):
+                return True
+        elif arg.startswith("-") and "d" in arg.partition("o")[0]:
+            return True
+    return False
+
+
+VERSION_REF = re.compile(r"(?:refs/tags/)?v?\d+\.\d+\.\d+(?:-[\w.]+)?")
+
+
+def push_ask(args: list[str]) -> str:
+    """The reason that names the verb for this push: a deletion, a lease, a release or a plain one."""
+    if deletes_remote(args):
+        return DELETE_ASK
+    names = [arg.partition("=")[0] for arg in args]
+    if any(len(name) >= 9 and "--force-with-lease".startswith(name) for name in names):
+        return LEASE_ASK
+    if any(arg in ("--tags", "--follow-tags") or VERSION_REF.fullmatch(arg.rpartition(":")[2]) for arg in args):
+        return RELEASE_ASK
+    return PUSH_ASK
+
+
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "ash")
+POWERSHELLS = ("pwsh", "powershell")
+# Run another program named later in their words; `env`, `sudo` and the rest of `PREFIXES` are
+# already skipped by `command_words`, which leaves their options at the head.
+RUNNERS = ("xargs", "nice", "stdbuf", "setsid", "ionice", "doas")
+SEARCHERS = ("grep", "egrep", "fgrep", "rg", "ag", "ack")  # `xargs grep git push` pushes nothing
+NESTING = 4  # how deep `sh -c` inside `sh -c` is read
+
+
+def program(word: str) -> str:
+    return os.path.basename(word).lower().removesuffix(".exe")
+
+
+def inner_text(name: str, args: list[str]) -> str | None:
+    """The command line a shell, PowerShell, `cmd` or `eval` call runs, else None."""
+    if name == "eval":
+        return " ".join(args)
+    for index, arg in enumerate(args):
+        if name in SHELLS and re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", arg):
+            return next((word for word in args[index + 1:] if not word.startswith("-")), None)
+        if (name in POWERSHELLS and arg.lower() in ("-c", "-command")) \
+                or (name == "cmd" and arg.lower() == "/c"):
+            return " ".join(args[index + 1:])
+    return None
+
+
+def judge_consent(words: list[str], found: dict, depth: int = 0) -> None:
+    """What one segment publishes or deletes, through the wrappers that run it."""
+    words = command_words(words)
+    if words and (words[0].startswith("-") or program(words[0]) in RUNNERS):
+        runs = ("git", "eval", "cmd", *SHELLS, *POWERSHELLS)
+        words = next((words[index:] for index in range(1, len(words))
+                      if program(words[index]) in runs
+                      and not any(program(word) in SEARCHERS for word in words[1:index])), [])
+    if not words:
+        return
+    name = program(words[0])
+    if name != "git":
+        text = inner_text(name, words[1:]) if depth < NESTING else None
+        if text:
+            try:
+                tokens = tokens_of(text)
+            except ValueError:
+                tokens = tolerant_tokens(text)
+            for segment in segments(tokens):
+                judge_consent(without_redirects(segment), found, depth + 1)
+        return
+    call = git_call(["git", *words[1:]], None)
+    if not call:
+        return
+    subcommand, args, _ = call
+    if subcommand == "update-ref":
+        if any(a in ("-d", "--delete") for a in args) and any(a.startswith("refs/heads/") for a in args):
+            found["warn"].append(Ask(DELETE_ASK))
+    elif subcommand in ("push", "send-pack"):
+        if forces_push(args):
+            found["deny"].append(FORCE_REASON)
+        elif not publishes_nothing(args):
+            found["warn"].append(Ask(push_ask(args)))
+    elif subcommand == "branch" and deletes_branch(args):
+        found["warn"].append(Ask(DELETE_ASK))
+
+
 def judge_git(call, found: dict) -> None:
     subcommand, args, directory = call
     if subcommand == "worktree":
         judge_worktree(args, directory, found)
+    if subcommand == "clean":
+        judge_clean(args, directory, found)
     if subcommand == "push" and forces_push(args):
-        found["deny"].append("`git push --force`, `-f`, `--mirror` or a `+` refspec overwrites "
-                             "the remote branch without checking what is there: use `git push "
-                             "--force-with-lease` alone.")
+        found["deny"].append(FORCE_REASON)
     if mirrors_remote(subcommand, args):
         found["deny"].append("a push-mirrored remote makes every `git push` to it force-update "
                              "every ref, which `git push --mirror` is denied for: add the remote "
@@ -1082,9 +1379,99 @@ def tracks(directory, branch: str, integration: str) -> bool:
         f"refs/heads/{integration}"]
 
 
+def unreadable_keys(settings: dict) -> list[str]:
+    """What is wrong with each flow key `cq` refuses to read (`git-config-value-invalid`): a branch
+    key that is not text, or a `promotion` other than `merge` and `selective`. `null` and blank text
+    are the default."""
+    found = [f"`shared.git.{key}` must be a branch name (text)"
+             for key in ("integrationBranch", "releaseBranch")
+             if not isinstance(settings.get(key), (str, type(None)))]
+    promotion = settings.get("promotion")
+    if promotion is not None and not (isinstance(promotion, str)
+                                      and promotion.strip() in ("", "merge", "selective")):
+        found.append("`shared.git.promotion` must be `merge` or `selective`")
+    return found
+
+
+def remote_default(directory) -> str | None:
+    """The branch `origin/HEAD` points at, read from the files without a process; None when the
+    clone does not say."""
+    root = repository(directory)
+    if root is None:
+        return None
+    git = os.path.join(root, ".git")
+    try:
+        if os.path.isfile(git):
+            with open(git, encoding="utf-8") as handle:
+                git = os.path.join(root, handle.read().partition("gitdir:")[2].strip())
+            common = os.path.join(git, "commondir")
+            if os.path.isfile(common):
+                with open(common, encoding="utf-8") as handle:
+                    git = os.path.join(git, handle.read().strip())
+        with open(os.path.join(git, "refs", "remotes", "origin", "HEAD"), encoding="utf-8") as handle:
+            head = handle.read().strip()
+    except (OSError, ValueError):
+        return None
+    prefix = "ref: refs/remotes/origin/"
+    return head[len(prefix):] if head.startswith(prefix) else None
+
+
+def config_file(directory) -> str:
+    """The configuration `cq deploy` reads to write the `rules.json` judged by: the legacy
+    `.claude/quenching.json` while it exists."""
+    rules = _rules()
+    path = rules._walk(repository(directory))
+    legacy = ".claude/quenching.json"
+    if path and os.path.isfile(os.path.join(path[:-len(rules.RELATIVE)], legacy)):
+        return legacy
+    return ".agents/quenching.json"
+
+
+def unreadable_reason(wrong: list[str], what: str, config: str) -> str:
+    """The denial of a PR under a flow that cannot be read; `what` names what is denied."""
+    return (f"the branch flow cannot be read ({'; '.join(wrong)}), so {what} is "
+            f"denied: correct the key in `{config}`, run `cq deploy "
+            "--write` (the guard reads `rules.json`) and open it again; a PR into "
+            "another branch, a commit and a push are not affected.")
+
+
+def judge_unreadable(bases, directory, found: dict, implicit: bool) -> bool:
+    """The rule of a flow that cannot be read, which stands in for the ones that read it: a PR into
+    the primary is denied from any head. The primary may be the remote's default branch (`main` and
+    `master` when unknown) or the declared `releaseBranch` (`main` when that is not a name); the
+    default is left out when it is the declared integration branch, so the correction can reach it.
+    `implicit` says the call may name no base, and so go into the default branch. False, and nothing judged,
+    when the flow can be read."""
+    settings = git_settings(directory)
+    wrong = unreadable_keys(settings)
+    if not wrong:
+        return False
+    default = remote_default(directory)
+    primaries = {default} if default else {"main", "master"}
+    integration, release = settings.get("integrationBranch"), settings.get("releaseBranch")
+    if isinstance(integration, str):
+        primaries.discard(integration)
+    if not (isinstance(release, str) and release.strip()):
+        primaries.add("main")
+    if isinstance(release, str) and release:
+        primaries.add(release.removeprefix("refs/heads/"))
+    named = [base.removeprefix("refs/heads/") for base in bases if base]
+    hit = next((base for base in named if base in primaries), None)
+    if hit is None and not implicit:
+        return True
+    target = f"into `{hit}`" if hit else "with no base, which goes into the remote's default branch,"
+    found["deny"].append(unreadable_reason(wrong, f"a PR {target}", config_file(directory)))
+    return True
+
+
 def selective(directory) -> bool:
     settings = git_settings(directory)
     return bool(settings.get("integrationBranch")) and settings.get("promotion") == "selective"
+
+
+def braces_matter(directory) -> bool:
+    """Whether a base hidden by a brace expansion could open a PR the flow rules deny."""
+    return bool(unreadable_keys(git_settings(directory))) or selective(directory)
 
 
 def judge_release_pr(bases, directory, found: dict) -> None:
@@ -1147,7 +1534,7 @@ OWN_COMMAND = ("is judged before the command runs, and this one may change the b
 def judge_braces(words: list[str], directory, found: dict) -> None:
     """Under `promotion: selective`, a `pr create` or `pr new` with a brace expansion among its
     words: the options, the base included, are not the ones the text shows."""
-    if not words or not any("{" in word for word in words) or not selective(directory):
+    if not words or not any("{" in word for word in words) or not braces_matter(directory):
         return
     text = " ".join(words)
     if (os.path.basename(words[0]) in ("gh", "az") or words[0].startswith("{")) \
@@ -1155,6 +1542,11 @@ def judge_braces(words: list[str], directory, found: dict) -> None:
             and (re.search(r"\bpr\b.*\bcreate\b|\bpr[\s,{}]+new\b", text, re.S)
                  or (gh_call(words) or [])[:2] == ["pr", "new"]) \
             and expands(_command)[1]:
+        wrong = unreadable_keys(git_settings(directory))
+        if wrong:
+            found["deny"].append(unreadable_reason(
+                wrong, "a PR with a brace expansion, which hides its base,", config_file(directory)))
+            return
         branch = current_branch(directory) or "HEAD"
         release = git_settings(directory).get("releaseBranch") or "main"
         found["deny"].append(f"a PR from `{branch}` into `{release}` {OWN_COMMAND}")
@@ -1225,6 +1617,8 @@ def gh_readings(args: list[str], whole: list[str], long: str, short: str) -> lis
 def judge_retarget(bases, directory, found: dict) -> None:
     """`gh pr edit --base <release>` in the integration flow: the command does not say which head the
     open PR has, so it is denied from every checkout and under every `promotion`."""
+    if judge_unreadable(bases, directory, found, implicit=False):
+        return
     settings = git_settings(directory)
     integration = settings.get("integrationBranch")
     release = settings.get("releaseBranch") or "main"
@@ -1255,6 +1649,9 @@ def judge_gh(args: list[str], directory, found: dict, settled: bool = True,
         judge_retarget(bases, directory, found)
         return
     bases.append(option_value(args[2:], "--base", "-B"))
+    # the last one is the naive reading, which may take another option's value for the base
+    if judge_unreadable(bases, directory, found, implicit=not all(bases[:-1])):
+        return
     if selective(directory):
         judge_selective_pr(bases, gh_readings(args[2:], whole, "--head", "-H"), directory, found,
                            settled)
@@ -1304,6 +1701,9 @@ def judge_az(args: list[str], directory, found: dict, settled: bool = True) -> N
         targets = [value.removeprefix("refs/heads/") for value in
                    (option_value(rest, "--target-branch", "-t"),
                     az_option(rest, "--target-branch", "-t")) if value]
+        if judge_unreadable(targets, directory, found,
+                            implicit=not az_option(rest, "--target-branch", "-t")):
+            return
         if selective(directory):
             judge_selective_pr(targets, (az_option(rest, "--source-branch", "-s"),), directory, found,
                                settled)
@@ -1417,7 +1817,7 @@ def read(found: dict, command: str, split: bool, ansi: bool, directory, **mode) 
             return
         check()
         merge(found, judge_extra, tail, split, directory, ansi, **mode)
-    for text in quoted_substitutions(command):
+    for text in indirect_scripts(command, split, ansi, **mode):
         if found["deny"]:
             return
         check()
@@ -1513,7 +1913,7 @@ def judge_tolerant(command: str, split: bool, directory, ansi: bool = False, **m
     adds a denial where that reading used to be dropped, and changes nothing else."""
     found: dict = {"deny": [], "warn": []}
     judge_reading(tolerant_tokens(command, split, ansi, **mode), directory, found)
-    return {"deny": found["deny"], "warn": []}
+    return {"deny": found["deny"], "warn": [w for w in found["warn"] if isinstance(w, Ask)]}
 
 
 def judge_prefix(command: str, split: bool, directory, ansi: bool = False, **mode) -> dict:
@@ -1521,7 +1921,7 @@ def judge_prefix(command: str, split: bool, directory, ansi: bool = False, **mod
     `deny`, the backup of `judge_tolerant` for a command before an unclosed quote."""
     found: dict = {"deny": [], "warn": []}
     judge_reading(prefix_tokens(command, split, ansi, **mode), directory, found)
-    return {"deny": found["deny"], "warn": []}
+    return {"deny": found["deny"], "warn": [w for w in found["warn"] if isinstance(w, Ask)]}
 
 
 def judge_reading(tokens: list[str], directory, found: dict) -> None:
@@ -1532,7 +1932,8 @@ def judge_reading(tokens: list[str], directory, found: dict) -> None:
         check()
         settled = following and in_place(raw)
         following = following and plain_push(raw)
-        words = command_words(without_redirects(raw))
+        stripped = without_redirects(raw)
+        words = command_words(stripped)
         if words[:1] == ["cd"] and len(words) > 1:
             operands = [word for word in words[1:] if word != "--" and not (len(word) > 1 and word[0] == "-")]
             # an escaped CR in any word, or more than one operand ("too many arguments"): the `cd` fails, the cwd stays
@@ -1543,6 +1944,7 @@ def judge_reading(tokens: list[str], directory, found: dict) -> None:
         call = git_call(words, directory)
         if call:
             judge_git(call, found)
+        judge_consent(stripped, found)
         judge_braces(words, directory, found)
         args = gh_call(words)
         if args:
@@ -1566,6 +1968,14 @@ def event_of(raw: str) -> tuple[str | None, str | None]:
             directory if isinstance(directory, str) and directory else os.getcwd())
 
 
+def can_ask(raw: str) -> bool:
+    """Whether an `ask` reaches a person: the interactive Claude Code terminal, outside a subagent and
+    in a mode that does not approve on its own. Anything else, another client included, is no."""
+    event = json.loads(raw)
+    return (event.get("permission_mode") in ("default", "acceptEdits") and not event.get("agent_id")
+            and os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "cli")
+
+
 def decide(raw: str) -> dict:
     try:
         command, directory = event_of(raw)
@@ -1577,14 +1987,20 @@ def decide(raw: str) -> dict:
         found = judge(command, directory)
     except (ValueError, AttributeError):
         return {}
-    denies, warns = list(dict.fromkeys(found["deny"])), list(dict.fromkeys(found["warn"]))
-    if not (denies or warns):
+    denies, notes = list(dict.fromkeys(found["deny"])), list(dict.fromkeys(found["warn"]))
+    asks = [note for note in notes if isinstance(note, Ask)]
+    warns = [note for note in notes if not isinstance(note, Ask)]
+    if not (denies or asks or warns):
         return {}
     specific: dict = {"hookEventName": "PreToolUse"}
     out: dict = {"hookSpecificOutput": specific}
     if denies:
         specific["permissionDecision"] = "deny"
         specific["permissionDecisionReason"] = " ".join(denies)
+    elif asks:
+        answered = can_ask(raw)
+        specific["permissionDecision"] = "ask" if answered else "deny"
+        specific["permissionDecisionReason"] = " ".join(asks if answered else [*asks, NOBODY])
     if warns:
         out["systemMessage"] = "; ".join(warns)
         specific["additionalContext"] = " ".join(warns)

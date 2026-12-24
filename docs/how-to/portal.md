@@ -3,7 +3,7 @@ type: how-to
 title: "Project portal"
 description: "How to serve the project portal locally or as a Databricks App, read its one-line desktop handshake, configure it from bricksmith.toml and add a panel of your own."
 resource: "src/bricksmith/portal/**"
-timestamp: "2026-12-24T00:30:00-03:00"
+timestamp: "2026-12-24T12:02:35-03:00"
 audience: both
 authority: current
 ---
@@ -170,10 +170,16 @@ An item may carry a primary action. Today the Tasks panel offers **Approve** on 
 approver) and the Jobs panel offers **Repair** on a failed run (role operator); the button runs the panel's own write,
 so its role check, audit and `--read-only` refusal still apply, and a read-only portal shows the button disabled. A panel
 declares it on its inbox item: `InboxItem(..., role="operator", action={"label": "Repair", "write": "repair", "body": {...}})`.
-The same aggregate feeds `/api/summary` for the tray.
+The same aggregate feeds `/api/summary` for the tray. A panel that is not set up in this project (`"unset": true`) does
+not change its state, and `set_up` counts the panels that are; Home, About, Help, Settings and States belong to the portal
+and do not count. Runs and Agent sessions need no configuration: they count from the first run or session of this project,
+and until then say *no run yet* and *no session yet*, also with `"unset": true`. A panel whose table in `bricksmith.toml` is wrong was set up, so it is named as one that could not be read.
 
 When a panel's inbox cannot be read, Home and the bell name the panel and the reason, keep the items of the others and
-write the count as *at least*. They say *nothing waits* only when every panel answered. `GET /api/inbox` lists those
+write the count as *at least*. A panel that read only a part (`"partial": true` in its summary) is named too, and its
+count is a floor. They say *nothing waits* only when every panel answered in full. Only Home and the open notices read the
+inbox; on another screen the bell counts the panels' summaries and says so, and it keeps naming a panel whose inbox failed
+until that inbox answers. `GET /api/inbox` lists those
 panels in `unread` (`panel`, `title`, `reason`) beside `items`. A panel that is not set up has no inbox to read, so it is
 not listed there ([Read outcomes](../standards/design/read-outcomes.md)).
 
@@ -185,9 +191,12 @@ for 30 seconds; after that the last one is served while a new one is computed in
 panel drops its summary. `bricksmith portal serve` starts computing every summary right after it starts, so the first
 page and the first tray poll usually find them ready.
 
-**Read again**, at the foot of the navigation or in a notice, reads the sources past the portal's cache, once per press.
+**Read again**, at the foot of the navigation or in a notice, reads the sources past the portal's cache and past what a
+panel keeps itself (the answers of the spec launcher, the reads of the monitoring screens), once per press. The billing
+figures are the one exception: billing statements start only from Costs, which keeps an answer for five minutes, and a
+press on any other screen does not renew it. Press **Read again** on the Costs screen for new figures.
 The periodic refresh uses the cache. A program asks for the same with the header `x-read-again: <any new id>` on
-`/api/panels` or on a panel's read; requests that carry the same id share one bypass per panel.
+`/api/panels`, on `/api/inbox` or on a panel's read; requests that carry the same id share one bypass per panel.
 
 A panel whose summary fails is `unknown` with one short line, never the raw statement error: a missing table reads
 *table or view not found: `<name>`* (the Stability panel adds `run bricksmith monitor stability check`), and a denied
@@ -214,7 +223,9 @@ only when you click it, and you still confirm before saving.
 Every triage is appended as one line of JSON to `genie-triage.jsonl` in the user's state directory, never in the
 repository and never rewritten; the latest row of a message is its current triage and earlier rows stay as history. A
 `fix` refused by the work source (a read-only store, a viewer role) appends nothing. `[portal.genie]` accepts
-`triage_path` (another file), `provider` (an `[ai]` provider name) and `limit` (conversations listed per space).
+`triage_path` (another file), `provider` (an `[ai]` provider name) and `limit` (conversations listed per space). A wrong
+value there makes the panel *not known* with the reason; an empty string is a wrong value, so leave the key out to keep
+its default. The same holds for `claude_home`, `opencode_db` and `opencode_url` in `[portal.sessions]`.
 
 ## Configure it in `bricksmith.toml`
 
@@ -226,6 +237,10 @@ panels = ["about"]            # omit to show every registered panel
 refresh_seconds = 60          # at least 5
 notifications = true          # desktop tray alerts; the tray reads it, the portal stores and validates it
 ```
+
+A `profile` this machine does not have makes Jobs, Costs and Genie *not known*, and also each panel whose own setting is
+there and needs the profile: Stability and Model monitoring with a `scope`, Models with `scopes`, BI with `dashboards`.
+Without that setting (no `scope`, no `scopes`, nothing declared for BI) those panels are still *not set up*.
 
 A missing file or table gives the defaults; an unknown key is refused. The flags `--profile`, `--warehouse`, `--panel`
 and `--refresh-seconds` override the table.
@@ -274,8 +289,9 @@ The **Support** section holds these screens, which need no workspace, and **Abou
 
 **Agent sessions** (section Development) shows the figures of the listed sessions, one tile per worktree with its latest
 session, a table filtered by state and harness, and the chosen session with its resume command. It only reads. A source
-that cannot be read (Claude Code or OpenCode) is named with the reason, the counts of the other become *at least*, and the
+that cannot be read (Claude Code, OpenCode or the list of git worktrees) is named with the reason, the counts of the other become *at least*, and the
 panel is `unknown` unless a session is active; *No agent sessions found* means that every source answered.
+With no session of this project the panel does not count in the state of the tray, the bell or Home.
 
 ### Keyboard shortcuts
 
@@ -330,7 +346,8 @@ conflict on a stale write, the roles of viewer, operator and approver) is the sa
 parameter proposal is the same append-only row, signed by the portal user, never by a field of the request.
 `--read-only` refuses every one of them.
 
-Both panels are `unknown` with the reason until the project says where its monitoring tables are:
+Both panels are `unknown` with the reason until the project says where its monitoring tables are. Without a `scope` or a
+warehouse they are not set up; a wrong value in the table is *not known*, whatever else is missing:
 
 ```toml
 [portal]
@@ -371,14 +388,16 @@ profile = "my-dev-profile"        # an explicit profile, never DEFAULT; the pane
 scopes = ["<catalog>.<schema>"]   # required: the registry scopes to list
 ```
 
-The panel is `unknown` with the reason while `scopes` or the profile is missing. The monitoring state reads
-`not configured` until `[portal.monitoring]` is set (see above); a model with a version no rule judged reads
-`unknown`, the critical, attention and OK counts then say *at least* or are left out, and an empty one of those filters says that the unjudged models may belong there. Unity Catalog's registry search takes no filter, so the
-listing is bounded (200 models) and the screen says when it was cut: narrow the scopes. The summary is `critical` when a
-model's monitoring is red, `attention` when it is yellow and `unknown` when no listed model was judged or
-when the listing was cut and no listed model has an alert. Its text says when the listing was cut, how many models have no
-judged state and when monitoring is not configured; when monitoring could not be read, every model reads `unknown`. Run as a Databricks App on behalf of the user, the panel needs
-no profile: it reads the registry with the caller's own token through the Databricks SDK (never shared between callers).
+The panel is `unknown` with the reason while `scopes` or the profile is missing. The monitoring state reads `not
+configured` until `[portal.monitoring]` is set (see above) and `unknown` while a value in that table is wrong; a model
+with a version no rule judged reads `unknown`, the critical, attention and OK counts then say *at least* or are left
+out, and an empty one of those filters says that the unjudged models may belong there. Unity Catalog's registry search
+takes no filter, so the listing is bounded (200 models) and the screen says when it was cut: narrow the scopes. The
+summary is `critical` when a model's monitoring is red, `attention` when it is yellow and `unknown` when no listed model
+was judged or when the listing was cut and no listed model has an alert. Its text says when the listing was cut, how
+many models have no judged state and when monitoring is not configured; when monitoring could not be read, every model
+reads `unknown`. Run as a Databricks App on behalf of the user, the panel needs no profile: it reads the registry with
+the caller's own token through the Databricks SDK (never shared between callers).
 
 ## Quality panel
 
@@ -512,7 +531,12 @@ how the panel appears in the navigation ([Portal screens](portal-screens.md)). A
 `POST /api/panels/<id>/<name>` with the JSON object body as `run`'s second argument. A write refuses by raising
 `bricksmith.app.guards.Refused(status, message)`. The server refuses every write under `--read-only` and drops the
 panel's cached reads after a write succeeds. A panel with a cache of its own reads past it when `ctx.extras.get("fresh")`
-is true: a person asked to read again. Raise when a read or an inbox cannot answer, never return an empty list: the
+is true: a person asked to read again. One that keeps answers for more than one read, such as those of a command it runs,
+drops them in `renew(ctx)`, which the portal calls once per press, whatever the press reads; it must be quick and read
+nothing. A panel that mounts an application of its own passes the header on to it. When `available(ctx)` refuses because a
+declared value is wrong, return the reason as a `bricksmith.portal.panel.WrongSetting`, before any reason that something
+is missing. Set
+`Summary(partial=True)` when something that may hold more items was not read, so the count shows as *at least*. Raise when a read or an inbox cannot answer, never return an empty list: the
 portal turns the exception into the reason. A panel that fails to load, breaks the
 contract, repeats an id, is not available or raises becomes `unknown` with the reason; it never breaks the portal.
 

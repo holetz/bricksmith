@@ -11,5 +11,14 @@
       "enabled": true,
       "protocol": "legacy"
     }
+  },
+  "permission": {
+    "bash": {
+      ".agents/quenching/bin/cq": "allow",
+      ".agents/quenching/bin/cq *": "allow",
+      "./.agents/quenching/bin/cq *": "allow",
+      "python3 .agents/quenching/bin/cq *": "allow",
+      "python .agents/quenching/bin/cq *": "allow"
+    }
   }
 }

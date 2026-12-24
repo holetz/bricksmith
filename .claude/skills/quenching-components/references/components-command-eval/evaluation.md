@@ -191,6 +191,7 @@ prevent, because it is indistinguishable from a guess.
 {
   "skill": "communications-teams-create",
   "cases": 6,
+  "grader": {"harness": "claude", "model": "sonnet", "effort": "low"},
   "with":    { "passRate": 0.94, "tokens": 25260, "durationMs": 110400 },
   "without": { "passRate": 0.39, "tokens": 17880, "durationMs": 67200 },
   "delta":   { "passRate": 0.55, "tokens": 7380,  "durationMs": 43200 },
@@ -198,6 +199,10 @@ prevent, because it is indistinguishable from a guess.
   "errors": 0
 }
 ```
+
+`grader` is who graded: the harness, model and effort of `shared.evalGrader`, or
+`{"harness": "session-subagent", "model": "<session model>", "effort": null}`. Two rates compare only
+when it is the same.
 
 The `tokens` delta is a **cost**, not a win: the skill bought 0.55 pass rate for 7,380 extra
 tokens on this case set. Both numbers belong in the report, because a skill that adds ten points

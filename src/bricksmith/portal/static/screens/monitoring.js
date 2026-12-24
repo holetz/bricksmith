@@ -3,13 +3,14 @@
 // modules are imported from /static/app and its stylesheet, over the same design tokens, is scoped to one element. The
 // pages draw their own breadcrumb and head, so both screens export `ownsHead`.
 import { html, useState, useEffect, useMemo } from "/static/app/js/lib.js";
-import { setApiBase } from "/static/app/js/api.js";
+import { setApiBase, setPressOf } from "/static/app/js/api.js";
 import { useResource } from "/static/app/js/ui.js";
-import { SECTION_TITLES } from "/static/js/kit.js";
+import { SECTION_TITLES, pressOf } from "/static/js/kit.js";
 import { Overview, entities } from "/static/app/js/overview.js";
 import { Detail } from "/static/app/js/detail.js";
 
 setApiBase("/api/monitoring");
+setPressOf(pressOf);
 
 const STYLE_ID = "monitoring-app-css";
 

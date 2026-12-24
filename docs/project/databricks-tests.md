@@ -86,7 +86,7 @@ both test environments using the following names; unused environment fields may 
 | `BRICKSMITH_FREE_SCHEMA_PREFIX` / `BRICKSMITH_CORPORATE_SCHEMA_PREFIX` | Test schema prefix; harness adds a unique run ID and records ownership |
 | `BRICKSMITH_FREE_COMPUTE` / `BRICKSMITH_CORPORATE_COMPUTE` | `serverless` initially; any corporate classic-compute proof needs its own explicit configuration/specification |
 
-**Worktree slots.** A slot (`../bricksmith-slot-<n>`) has no `.env` of its own. The remote harness
+**Worktree slots.** A slot (`.worktrees/bricksmith-slot-<n>`, or `../bricksmith-slot-<n>`) has no `.env` of its own. The remote harness
 (`tests/fixtures/remote.py`) reads the slot's own `.env` when one exists, and otherwise the primary
 checkout's `.env`, found through the git common dir, in place: credentials are never copied into a
 slot and no setup step or hook provides them. The lookup selects no profile; `BRICKSMITH_TEST_ENV`

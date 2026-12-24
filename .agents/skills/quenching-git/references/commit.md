@@ -5,14 +5,15 @@ allowed-tools: Bash(cq git commit:*), Bash(cq git conventions:*), Bash(cq git sp
 # /quenching-git commit — commit what is staged, under the target's own convention
 
 This command is the single commit boundary for standalone commits. `/quenching-specs execute` does
-not delegate here per task: it commits each task through `git_write(verb="commit", subject=…, root=<worktree>)`. This command
+not delegate here per task: it commits and ticks each task through `cq git commit --subject … --path … --spec … --task …`. <!-- cli: flag --> This command
 resolves the subject, commits the existing index and reports the subject actually written. It never receives a request to stage an unrelated path.
 
 **Input**: `$ARGUMENTS` — an optional explicit commit subject. When omitted, resolve one from the
 current spec/task context; never invent it from the diff and never ask for confirmation.
 
-Commits **only what is already in the index** — never `git add -A` on the human's behalf, and
-never a guess at which files belong together.
+This flow commits **only what is already in the index** — never `git add -A` on the human's behalf,
+and never a guess at which files belong together. The verb itself stages the paths a caller names
+(`paths`; `spec`/`task` tick a task), and this flow names none.
 
 ## Workflow
 
@@ -63,10 +64,11 @@ is not that root, the same commit names it:
 git_write(verb="commit", subject=<subject>, root=<worktree>)
 ```
 The verb reports the `sha`, the `subject` git recorded and `subjectMatches`; exit 1 is git refusing
-the commit (a hook, an identity) with HEAD unchanged, exit 2 a blank subject or an empty index.
+the commit (a hook, an identity) with HEAD unchanged, or `head-unclear` (HEAD moved some other
+way: a reset or a checkout in a hook, or a commit a refusing hook made, say), exit 2 a blank subject or an empty index.
 Execute immediately after the staged-diff and hygiene checks; a resolvable omitted subject does
-not add a confirmation question. The command commits the existing index only — it never stages
-files, amends history, or bypasses hooks.
+not add a confirmation question. The command passes no `paths`, so the existing index is committed
+as it stands — it never stages files, amends history, or bypasses hooks.
 The `commit-msg` hook only *adds* (a ticket prefix, a sign-off) still matches by substring and needs
 nothing; one that **replaces** the subject outright is a mismatch, reported as a finding rather than silently accepted. **Done when:**
 the commit exists and its logged subject either matches or the mismatch is reported.
