@@ -256,7 +256,7 @@ function Today({ sources }) {
   if (sources.some((s) => s.loading)) return html`<${Loading} cards=${0} />`;
   const read = sources.filter((s) => s.part);
   const events = read.flatMap((s) => s.part.events.map((e) => ({ ...e, source: s.id, from: s.title })))
-    .filter((e) => new Date(e.at) >= dayStart()).sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (b.what === "ended") - (a.what === "ended"));
+    .filter((e) => new Date(e.at) >= dayStart() && new Date(e.at) < dayStart(1)).sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (b.what === "ended") - (a.what === "ended"));
   const gaps = sources.flatMap((s) => (s.part ? missingToday(s) : [s.gap]));
   const partial = sources.some((s) => !s.unset && (!s.part || missingToday(s).length));
   const none = !read.length ? "" : partial ? "No start or end of today was read." : `Nothing started or ended today in ${read.map((s) => s.title).join(" and ")}.`;

@@ -152,6 +152,28 @@ def _nothing(sources: Sources) -> None:
     sources.api.jobs, sources.api.runs, sources.datasets = [], {}, []
 
 
+@pytest.mark.parametrize(
+    ("zone", "today"),
+    [(ZONE, ["afternoon", "forenoon", "morning"]), ("Asia/Tokyo", ["forenoon", "morning", "night"])],
+)
+def test_a_run_of_another_day_is_not_of_today(home_opened: HomeOpened, zone: str, today: list[str]) -> None:
+    def arrange(sources: Sources) -> None:
+        _nothing(sources)
+        sink = RunLogSink.for_project(sources.project)
+        # the day is 03:00 to 03:00 UTC in Sao Paulo and 15:00 to 15:00 UTC in Tokyo; it is 10:00 UTC
+        hours = {"yesterday": -20, "night": -8, "morning": -1, "forenoon": 4, "afternoon": 5, "tomorrow": 17}
+        for name, away in {**hours, "after": 41, "week": 24 * 7, "month": 24 * 30}.items():
+            _short(sink, name, NOW + timedelta(hours=away), "succeeded")
+        _short(sink, "far", NOW.replace(year=9999), "succeeded")
+
+    page, _ = home_opened(arrange, zone=zone)
+    events = _card(page, "events").locator("li")
+    expect(events.first).to_be_visible()
+    seen = [(e.get_attribute("data-run"), e.get_attribute("data-event")) for e in events.all()]
+    assert seen == [(name, what) for name in today for what in ("ended", "started")]
+    expect(_card(page, "today-notes")).to_have_count(0)
+
+
 def test_sources_that_hold_nothing_say_none_and_no_domain_has_no_card(home_opened: HomeOpened) -> None:
     page, _ = home_opened(_nothing)
     expect(_card(page, "next-runs")).to_contain_text("This project has no job.")
