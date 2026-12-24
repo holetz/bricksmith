@@ -216,7 +216,9 @@ class LongSessions(SeedSessions):
 
         def longer(ctx: object, query: Any) -> dict[str, Any]:  # noqa: ANN401
             data = found(ctx, query)
-            return {**data, "sessions": [{**s, "title": stretch(s["title"])} for s in data["sessions"]]}
+            # the first one is chosen: a session whose detail says its context
+            rows = sorted(data["sessions"], key=lambda s: s["context"] is None)
+            return {**data, "sessions": [{**s, "title": stretch(s["title"])} for s in rows]}
 
         return {"list": longer}
 
@@ -270,6 +272,9 @@ def _write_project(project: Path) -> dict[str, Any]:
     project.mkdir()
     (project / "docs").mkdir()
     (project / "docs" / "sla.md").write_text("sla")
+    terms = [f"* **{stretch('accession', glue='_')}** — {stretch('a lot kept in the vault')}."]
+    terms += [f"* **Lot {n}** — {stretch('seeds gathered together')}." for n in range(1, 11)]
+    (project / "docs" / "glossary.md").write_text("## Terms\n\n" + "\n".join([*terms, "* left out"]), encoding="utf-8")
     (project / "databricks.yml").write_text("bundle:\n  name: demo\n", encoding="utf-8")
     (project / "bricksmith.toml").write_text(
         '[portal]\nprofile = "free"\n\n[ops.budgets]\nmax_monthly_cost = 30\n', encoding="utf-8"

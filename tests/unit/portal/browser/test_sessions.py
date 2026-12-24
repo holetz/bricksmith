@@ -40,6 +40,10 @@ MAIN, FIRST, SECOND, FREE = (
 )
 
 
+#: The context of the Claude sessions whose last reply says it.
+CONTEXT = {"ses_9c10": 128_450}
+
+
 def _found() -> list[AgentSession]:
     """Invented sessions of a seed bank's repository, newest first."""
     now = time.time()
@@ -57,6 +61,7 @@ def _found() -> list[AgentSession]:
     return [
         AgentSession(
             harness, key, title, directory, branch, state, now - age, subagents, tokens, cost,
+            context=CONTEXT.get(key), context_gap="compacted since the last reply" if key == "ses_22e1" else "",
             url="http://127.0.0.1:4096/session" if harness == "opencode" else "",
             resume=f"opencode --session {key}" if harness == "opencode" else f"claude --resume {key}",
             spec=spec,
@@ -153,6 +158,18 @@ def test_sessions_show_figures_worktrees_filters_and_the_chosen_detail(page: Pag
         assert violations(page.page) == []
         page.page.click("[data-test=theme]")
     page.shot("sessions")
+    assert page.console == []
+
+
+def test_the_detail_says_the_context_or_why_not_and_nothing_for_totals_only(page: Page) -> None:
+    page.sign_in("#/sessions")
+    detail = page.page.locator("[data-test=detail]")
+    expect(detail.locator("h2")).to_have_text("Plan the spring germination round")
+    expect(detail).not_to_contain_text("Context")  # OpenCode keeps totals only
+    page.page.click("[data-test=session][data-id=ses_9c10] button")
+    expect(detail).to_contain_text("128,450 tokens at the last reply")
+    page.page.click("[data-test=session][data-id=ses_22e1] button")
+    expect(detail).to_contain_text("— · compacted since the last reply")
     assert page.console == []
 
 

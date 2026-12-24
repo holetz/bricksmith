@@ -274,6 +274,11 @@ The **Support** section holds these screens, which need no workspace, and **Abou
 - **Help** opens with a search band, then one card per navigation section, the keyboard shortcuts and a table of every
   registered panel (project panels from the entry point group included) with its data source and the equivalent CLI
   command. The search box filters that table by any of those words; a section card narrows it to the section.
+  A **Glossary** card shows the terms of the project's `docs/glossary.md`, which the same search box filters. A term is
+  a list item with the term in bold or as a link, then a dash or a colon and its definition
+  (`* **Spine** — the population of keys.`); under a `Terms` heading, only that section is read, and a list entry or a
+  table row of another shape there is counted as left out (a plain paragraph is not). The text is shown as text, and of its links only web addresses stay links. The
+  file is read only when it is a file inside the project of at most 256 KB; otherwise the card says why.
 - **Settings** shows one group at a time, picked from a side list. It reads `bricksmith.toml` and edits the profile name, warehouse id, enabled panels, refresh interval,
   desktop notifications, the default AI provider and the default provider's model. **Preview change** shows the edit as
   a diff and writes nothing; **Save** (role approver, refused when the portal is read-only) validates the whole file the
@@ -292,6 +297,9 @@ session, a table filtered by state and harness, and the chosen session with its 
 that cannot be read (Claude Code, OpenCode or the list of git worktrees) is named with the reason, the counts of the other become *at least*, and the
 panel is `unknown` unless a session is active; *No agent sessions found* means that every source answered.
 With no session of this project the panel does not count in the state of the tray, the bell or Home.
+The detail of a Claude Code session gives the tokens in its context at the last reply (request and answer), or why they
+are not known: no reply yet, a compaction since, or a later line that could not be read. OpenCode keeps totals only, so
+nothing about context shows for its sessions.
 
 ### Keyboard shortcuts
 
