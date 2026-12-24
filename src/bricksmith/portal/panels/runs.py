@@ -184,15 +184,15 @@ class Runs(Panel):
         waiting = len(self._items(entries, unread))
         if not entries:
             state, line = ("unknown", f"no run could be read: {unread}") if unread else ("ok", "no run recorded yet")
-            return Summary(state, waiting, line, self.source)
+            return Summary(state, waiting, line, self.source, partial=bool(unread))
         latest = entries[0]
         line = f"latest {latest.trace.run_id}: {latest.state()} · {_ran(latest.trace)}"
         line += f" · {unread}" if unread else ""
         if waiting > bool(unread):
-            return Summary("attention", waiting, line, self.source)
+            return Summary("attention", waiting, line, self.source, partial=bool(unread))
         if latest.state() == "running":
-            return Summary("running", waiting, line, self.source)
-        return Summary("unknown" if unread else "ok", waiting, line, self.source)
+            return Summary("running", waiting, line, self.source, partial=bool(unread))
+        return Summary("unknown" if unread else "ok", waiting, line, self.source, partial=bool(unread))
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         """Return the runs that failed in the last 24 hours, the stuck tasks and one item for what was not read."""

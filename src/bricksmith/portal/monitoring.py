@@ -280,7 +280,7 @@ def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
     text += f", {alerts} critical alert{'' if alerts == 1 else 's'}" if alerts else ""
     text += f", {proposals} proposal{'' if proposals == 1 else 's'} waiting" if proposals else ""
     text += ", limit proposals not read" if unread else ""
-    return Summary(state, len(items), text, source)
+    return Summary(state, len(items), text, source, partial=unread)
 
 
 def read_status(ctx: PortalContext, kind: str) -> dict[str, Any]:

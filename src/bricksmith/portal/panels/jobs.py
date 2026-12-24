@@ -103,13 +103,15 @@ class Jobs(Panel):
         waiting = failures + partial
         if failures:
             count = f"{'at least ' if partial else ''}{failures} failed run{'s' if failures != 1 else ''}"
-            return Summary("attention", waiting, f"{count} in the last 24 h · {jobs} ({scope})", self.source)
+            return Summary(
+                "attention", waiting, f"{count} in the last 24 h · {jobs} ({scope})", self.source, partial=partial
+            )
         if running:
             count = f"{'at least ' if found['capped'] else ''}{running} running"
             text = f"{count} · {jobs} ({scope}){f' · {PARTIAL}' if partial else ''}"
-            return Summary("running", waiting, text, self.source)
+            return Summary("running", waiting, text, self.source, partial=partial)
         if partial:
-            return Summary("unknown", waiting, f"{jobs}, {PARTIAL} ({scope})", self.source)
+            return Summary("unknown", waiting, f"{jobs}, {PARTIAL} ({scope})", self.source, partial=True)
         return Summary("ok", 0, f"{jobs}, no failure in the last 24 h ({scope})", self.source)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:

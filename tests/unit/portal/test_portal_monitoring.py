@@ -192,7 +192,7 @@ def test_alerts_that_were_read_stay_when_the_proposals_cannot_be_read(
     ]
     assert [i["title"] for i in inbox["items"][2:]] == [f"Model monitoring: {UNREAD}", f"Stability: {UNREAD}"]
     summary = registry.summary(STABILITY, _ctx(tmp_path))
-    assert (summary.state, summary.waiting) == ("critical", 2)
+    assert (summary.state, summary.waiting, summary.partial) == ("critical", 2, True)
     assert summary.text == "3 datasets: 1 red, 1 yellow, 1 critical alert, limit proposals not read"
 
 
@@ -209,7 +209,7 @@ def test_a_quiet_estate_whose_proposals_were_not_read_is_not_ok(
     monkeypatch.setattr(monitoring, "build_ops", lambda *_a: {"stability": Quiet()})
     monkeypatch.setattr(monitoring, "build_settings", _refused)
     summary = STABILITY.summary(_ctx(tmp_path))
-    assert (summary.state, summary.waiting) == ("unknown", 1)
+    assert (summary.state, summary.waiting, summary.partial) == ("unknown", 1, True)
     assert summary.text == "1 datasets: 0 red, 0 yellow, limit proposals not read"
 
 

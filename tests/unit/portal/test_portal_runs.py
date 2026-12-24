@@ -147,6 +147,7 @@ def test_summary_and_inbox_name_failed_runs_and_stuck_tasks(portal_runs_project:
     assert early.read_run(_ctx(portal_runs_project), {})["stuck"] == []
     summary = early.summary(_ctx(portal_runs_project))
     assert (summary.state, summary.waiting) == ("attention", 2)  # the failure, and the file nobody could read
+    assert summary.partial
     assert summary.text == "latest r3: running · 1 of 2 tasks ran · 1 trace file could not be read"
     late = _at(3)
     stuck = late.read_run(_ctx(portal_runs_project), {})["stuck"]
@@ -158,6 +159,9 @@ def test_summary_and_inbox_name_failed_runs_and_stuck_tasks(portal_runs_project:
     ]  # fmt: skip
     much_later = _at(30)
     assert [i.id for i in much_later.inbox(_ctx(portal_runs_project))] == ["stuck-r3-clean", "unread-runs"]
+    [problem] = early.history(portal_runs_project)[1]
+    (portal_runs_project / ".bricksmith" / "traces" / problem["file"]).unlink()
+    assert not early.summary(_ctx(portal_runs_project)).partial
 
 
 def _short(sink: RunLogSink, run_id: str, start: datetime, state: str, seconds: int = 60) -> None:

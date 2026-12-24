@@ -54,6 +54,8 @@ class Summary:
     reason: str = ""
     #: The panel was asked and could not answer, so what waits in it is not known (``waiting`` is not a zero).
     unread: bool = False
+    #: Something that may hold more items was not read: ``waiting`` is a floor, and none counted is not "none waits".
+    partial: bool = False
 
     def __post_init__(self) -> None:
         """Refuse a state outside :data:`STATES` and a negative count."""
@@ -173,7 +175,7 @@ class Panel:
         """Return the items waiting for a person; raise when they cannot be read (an empty list says none waits)."""
         return []
 
-    def renew(self, ctx: PortalContext) -> None:  # noqa: B027 - most panels keep nothing
+    def renew(self, ctx: PortalContext) -> None:
         """Drop what the panel keeps between reads: a person asked to read again. It must be quick and read nothing."""
 
     def reads(self) -> Mapping[str, Read]:

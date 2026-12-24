@@ -285,7 +285,7 @@ class BI(Panel):
             f"{f', {len(silent)} with no known latest refresh' if silent else ''})"
         )
         waiting = len(stale) + len(missing) + len(failed) + len(unread)
-        return Summary(heaviest(states), waiting=waiting, text=text, source=self.source)
+        return Summary(heaviest(states), waiting=waiting, text=text, source=self.source, partial=bool(unread or unsure))
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         """Dashboards that are stale or were not found, and models whose latest refresh failed or could not be read."""
