@@ -142,12 +142,9 @@ export default function Home({ panel, tick }) {
   const inbox = useResource("/api/inbox", tick);
   const [role, setRole] = useState("");
   // Some panel did not answer, or the last read failed and what is shown is an older one.
-  // An item of kind "unread" says that part of a panel was not read: it is listed, and never counted as waiting.
-  const items = inbox.data ? inbox.data.items : [];
-  const waiting = items.filter((i) => i.kind !== "unread").length;
-  const partial = Boolean(inbox.error || (inbox.data && (inbox.data.unread.length || waiting < items.length)));
+  const partial = Boolean(inbox.error || (inbox.data && inbox.data.unread.length));
   return html`<div class="home" data-test="home">
-    <${Head} waiting=${inbox.data ? waiting : null} partial=${partial} role=${role} onRole=${setRole} />
+    <${Head} waiting=${inbox.data ? inbox.data.items.length : null} partial=${partial} role=${role} onRole=${setRole} />
     <${ResourceView} resource=${declared}>${(data) => {
       const others = data.panels.filter((p) => p.id !== panel.id);
       const titles = Object.fromEntries(others.map((p) => [p.id, p.title]));

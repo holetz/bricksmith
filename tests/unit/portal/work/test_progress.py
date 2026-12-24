@@ -13,6 +13,7 @@ from bricksmith.portal.panel import Partial, PortalContext
 from bricksmith.portal.panels.portfolio import Portfolio
 from bricksmith.portal.panels.tasks import Tasks, _commit_page
 from bricksmith.portal.work import GitStoreSource
+from bricksmith.portal.work.source import WorkError
 
 from .test_deliveries import _close, _source, store  # noqa: F401 - the fixture over the real launcher
 
@@ -210,6 +211,26 @@ def test_the_epic_screen_gives_open_and_closed_members_their_boxes(
         found = {m["spec"]: (m["kind"], m["checked"], m["total"], m["age_days"]) for m in epic["members"]}
         assert found == {"2": ("blocked", 0, 1, 0), "3": ("done", 1, 1, None)}, type(work).__name__
         assert epic["progress"]["blocked"] == 1
+
+
+def test_an_epic_that_lists_no_spec_keeps_the_rule_of_each_source(
+    store: tuple[Path, Callable[..., None]],  # noqa: F811
+) -> None:
+    repo, run = store
+    run("new", "grove", "--title", "Plant the grove", "--level", "epic")
+    run("push")
+    launcher, branch = _source(repo), GitStoreSource(repo)
+    # the launcher says the level; the store branch knows an epic by its work item type or by the specs it lists
+    assert [e.id for e in launcher.epics()] == ["1"]
+    assert branch.epics() == []
+    ctx = PortalContext(repo, None)  # type: ignore[arg-type]
+    assert list(_cards(Tasks(cast("Any", launcher)).board(ctx, {}))) == []
+    assert list(_cards(Tasks(cast("Any", branch)).board(ctx, {}))) == ["1"]
+    assert launcher.epic("1").members == ()
+    assert Tasks(cast("Any", launcher)).epic(ctx, {"id": "1"})["members"] == []
+    with pytest.raises(WorkError) as refused:
+        branch.epic("1")
+    assert refused.value.code == "work-not-epic"
 
 
 @pytest.mark.parametrize(

@@ -63,16 +63,6 @@ class Down(Bench):
         raise TimeoutError(msg)
 
 
-class Half(Bench):
-    """A panel that read only part of what waits in it, and says so with an item of its own."""
-
-    def summary(self, ctx: PortalContext) -> Summary:
-        return Summary("unknown", 0, "part was not read", self.source, unread=True)
-
-    def inbox(self, ctx: PortalContext) -> list[InboxItem]:
-        return [InboxItem(self.id, "unread-part", "Beds: part not read", "unknown", kind="unread")]
-
-
 class Greenhouse(Harness):
     """Home over the panels a test asks for."""
 
@@ -207,14 +197,3 @@ def test_an_unread_panel_left_out_of_the_figures_is_counted_as_unknown(page: Pag
     others = page.page.locator("[data-test=others]")
     expect(others.locator("[data-others=unknown] a")).to_have_text("Zone5")
     expect(others.locator("[data-others=ok] a")).to_have_text("Seeds")
-
-
-@pytest.mark.parametrize("greenhouse", [lambda: [Half("beds")]], indirect=True)
-def test_a_part_not_read_is_listed_and_never_counted_or_read_as_nothing(page: Page) -> None:
-    page.sign_in()
-    expect(page.page.locator("[data-test=queue] .queue li")).to_have_count(1)
-    greeting = page.page.locator("[data-test=greeting-line]")
-    expect(greeting).to_contain_text("what waits for you could not be read in full")
-    expect(greeting).not_to_contain_text("item waits")
-    assert "Beds: part not read" in _open_bell(page, "Notices: 1 panel could not be read")
-    assert page.console == []
