@@ -147,7 +147,9 @@ An item may carry a primary action. Today the Tasks panel offers **Approve** on 
 approver) and the Jobs panel offers **Repair** on a failed run (role operator); the button runs the panel's own write,
 so its role check, audit and `--read-only` refusal still apply, and a read-only portal shows the button disabled. A panel
 declares it on its inbox item: `InboxItem(..., role="operator", action={"label": "Repair", "write": "repair", "body": {...}})`.
-The same aggregate feeds `/api/summary` for the tray.
+The same aggregate feeds `/api/summary` for the tray. A panel that is not set up in this project (`"unset": true`) does
+not change its state, and `set_up` counts the panels that are; Home, About, Help, Settings and States belong to the portal
+and do not count. A panel whose table in `bricksmith.toml` is wrong was set up, so it is named as one that could not be read.
 
 When a panel's inbox cannot be read, Home and the bell name the panel and the reason, keep the items of the others and
 write the count as *at least*. A panel that read only a part (`"partial": true` in its summary) is named too, and its
@@ -166,7 +168,8 @@ panel drops its summary. `bricksmith portal serve` starts computing every summar
 page and the first tray poll usually find them ready.
 
 **Read again**, at the foot of the navigation or in a notice, reads the sources past the portal's cache and past what a
-panel keeps itself (the answers of the spec launcher, the billing figures), once per press.
+panel keeps itself (the answers of the spec launcher, the billing figures, the reads of the monitoring screens), once per
+press.
 The periodic refresh uses the cache. A program asks for the same with the header `x-read-again: <any new id>` on
 `/api/panels`, on `/api/inbox` or on a panel's read; requests that carry the same id share one bypass per panel.
 
@@ -494,7 +497,9 @@ how the panel appears in the navigation ([Portal screens](portal-screens.md)). A
 `bricksmith.app.guards.Refused(status, message)`. The server refuses every write under `--read-only` and drops the
 panel's cached reads after a write succeeds. A panel with a cache of its own reads past it when `ctx.extras.get("fresh")`
 is true: a person asked to read again. One that keeps answers for more than one read, such as those of a command it runs,
-drops them in `renew(ctx)`, which the portal calls once per press; it must be quick and read nothing. Set
+drops them in `renew(ctx)`, which the portal calls once per press, whatever the press reads; it must be quick and read
+nothing. A panel that mounts an application of its own passes the header on to it. When `available(ctx)` refuses because a
+declared value is wrong, return the reason as a `bricksmith.portal.panel.WrongSetting`. Set
 `Summary(partial=True)` when something that may hold more items was not read, so the count shows as *at least*. Raise when a read or an inbox cannot answer, never return an empty list: the
 portal turns the exception into the reason. A panel that fails to load, breaks the
 contract, repeats an id, is not available or raises becomes `unknown` with the reason; it never breaks the portal.

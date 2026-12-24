@@ -89,11 +89,13 @@ Every 60 seconds, and on **Refresh now**, the tray reads the portal's overall st
 | `critical` | critical, with the waiting count in the tooltip | diamond |
 | `running` | running | ring |
 | `unknown` | not known, with how many panels could not be read, were read in part or still load | square with a question mark |
+| no panel is set up in this project | nothing is set up | outlined square with a dash |
 | no answer, starting, failed | offline | crossed ring |
 
 Each state has its own shape and words, so color never carries it alone. What was not read is named in every state, and the
 critical count is then a floor: *at least 3 items* in the tooltip, `3+` beside the icon. The panel's row in the summary
-window, and its own screen, say why.
+window, and its own screen, say why. A panel that is not set up in this project does not change the state: the summary
+window lists it as *not set up*, with what to set.
 
 The menu has **Show summary** (a compact window with one row per panel), **Open portal**, **Go to screen** (one item
 per panel), **Refresh now**, **Mute notifications for 1 hour**, **Start at login** and **Quit**. Closing the window

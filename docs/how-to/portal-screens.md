@@ -24,8 +24,8 @@ theme and is the **only part that scrolls**: a screen never sets a page height, 
   remembers it; the group of the open screen always stays open. A folded group shows the sum of what waits in it.
 - `Summary.waiting` is the number beside the panel's first link: accented when the state is `attention` or `critical`.
   With `Summary.partial` it is a floor and ends with `+`.
-- The bell counts what waits in every panel and lists the first items of the inbox. While a panel could not be read, or
-  was read in part, its count ends with `+` (or is `?` when nothing else waits) and its menu names the panel. Its words
+- The bell counts what waits in every panel and lists the first items of the inbox. While a panel could not be read,
+  was read in part or still loads, its count ends with `+` (or is `?` when one was not read in full and nothing else waits), and its menu names the panel. Its words
   come from `whatWaits` in the kit, the same that Home shows.
 - The foot shows the CLI profile, the warehouse and the age of the last read; pressing it reads the sources again, past the cache.
   It stays at the bottom of the window: in a short window only the groups above it scroll.

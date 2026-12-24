@@ -19,11 +19,13 @@ summary to color the tray icon. It is derived from quenching-desktop (MIT); see 
   | `critical` | critical, with the waiting count in the tooltip (and beside the icon where the tray shows text) | red diamond |
   | `running` | running | blue ring |
   | `unknown`, or a word the app does not know | not known, with how many panels could not be read, were read in part or still load | gray square with a question mark |
+  | no panel is set up in this project | nothing is set up | gray outlined square with a dash |
   | no answer, starting, failed | offline | gray crossed ring |
 
   Each state has its own shape and its own words in the tooltip, so color never carries it alone.
   What was not read is named in every state and makes the critical count a floor: *at least 3 items*
-  in the tooltip, `3+` beside the icon.
+  in the tooltip, `3+` beside the icon. A panel that is not set up in this project does not change the
+  state: the summary window lists it as *not set up*.
 - **Summary window.** A left click (Windows) or **Show summary** (the first menu item: on Linux the
   AppIndicator opens the menu on any click) opens a compact window with the overall state and one
   row per panel. Choosing a row opens that screen in the main window.
