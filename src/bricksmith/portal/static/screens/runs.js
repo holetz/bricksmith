@@ -4,7 +4,7 @@
 // text, so nothing depends on colour.
 import {
   html, api, isAsked, readAgain, useResource, ResourceView, useState, useEffect, useRef, PageHead, Card, Split, KpiRow, Kpi, Table, Facts,
-  Select, Segmented, SearchField, DecisionStrip, Legend, Behind, plural, stylesheet,
+  Select, Segmented, SearchField, DecisionStrip, Legend, Behind, atLeast, plural, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/runs.css");
@@ -242,14 +242,13 @@ function leftWords(run) {
 
 // A task's attempts over all its claims; a floor when the log may have lost one.
 function attempts(run, task) {
-  if (!(run.attempts_at_least || []).includes(task.id)) return task.attempts;
-  return task.attempts ? `at least ${task.attempts}` : "not known";
+  return atLeast(task.attempts, (run.attempts_at_least || []).includes(task.id)) ?? "not known";
 }
 
 // Task ids from the plan's edges; without the plan the log only shows the ones a failure left behind.
 function fromEdges(run, ids) {
   if (run.critical_path) return ids.join(", ") || "—";
-  return ids.length ? `at least ${ids.join(", ")}` : "not known";
+  return atLeast(ids.join(", "), true) ?? "not known";
 }
 
 // The class of the worker that held a task, which is the worker's own and not the one the task declares.
@@ -288,7 +287,7 @@ function TaskDetail({ run, task }) {
       ["Attempts", attempts(run, task), { "data-test": "attempts" }],
       ["Depends on", fromEdges(run, task.depends_on), { "data-test": "depends" }],
       ["Releases", fromEdges(run, releases), { "data-test": "releases" }],
-      stopped ? ["Stopped downstream", (run.incomplete ? "at least " : "") + stopped.join(", "), { "data-test": "stopped" }] : null,
+      stopped ? ["Stopped downstream", atLeast(stopped.join(", "), run.incomplete), { "data-test": "stopped" }] : null,
     ]} />
     ${task.error ? html`<div><h3>Error</h3><pre class="error-text" data-test="task-error">${task.error}</pre></div>` : null}<//>`;
 }
