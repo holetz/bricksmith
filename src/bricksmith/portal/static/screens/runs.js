@@ -324,6 +324,8 @@ function usePlanLookup(base, run, chosen, tick, after) {
   const asked = useRef(false);
   const seen = useRef(tick);
   const latest = useRef(0);
+  const reread = useRef(after);
+  reread.current = after; // a lookup may end after another run was opened, and must read that one again, not its own
   useEffect(() => { asked.current = true; }, [chosen]);
   useEffect(() => {
     if (seen.current !== tick) asked.current = isAsked(tick);
@@ -335,7 +337,7 @@ function usePlanLookup(base, run, chosen, tick, after) {
     say(true, null);
     try {
       await api(`${base}/plan?run_id=${encodeURIComponent(id)}`);
-      await after();
+      await reread.current();
       say(false, null);
     } catch (error) {
       say(false, error);

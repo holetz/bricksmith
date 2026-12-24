@@ -826,3 +826,22 @@ def test_a_press_whose_run_read_fails_leaves_no_lookup_to_the_periodic_refresh(
     page.page.unroute("**/api/panels/runs/run?*")
     behind.locator("button").click()  # the notice's own button is a person asking too
     expect(path).to_have_text(f"◆ Critical path: {SOAK} → {WEIGH}")
+
+
+def test_a_plan_found_after_another_run_was_opened_leaves_that_run_on_screen(
+    page: Page, jobs_runs_served: Portal
+) -> None:
+    write_tasks(jobs_runs_served.project)
+    held: list[Any] = []
+    page.page.route("**/api/panels/runs/plan*", held.append)
+    page.sign_in("#/runs/r2")
+    expect(page.page.locator("[data-test=critical-path]")).to_have_text("Critical path: reading the local plan…")
+    page.page.goto(f"{page.portal.url}/#/runs/q7")
+    shown = page.page.locator("[data-test=run-id]")
+    expect(shown).to_have_text("q7")
+    with page.page.expect_response(re.compile(r"/api/panels/runs/run\?")) as reread:
+        held[0].continue_()
+    assert reread.value.url.endswith("run_id=q7")
+    expect(page.page.locator("[data-test=critical-path]")).to_have_text("◆ Critical path: a → b")
+    expect(shown).to_have_text("q7")
+    assert page.console == []
