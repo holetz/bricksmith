@@ -842,7 +842,7 @@ costs nothing. A ceiling that admits no worker while work is pending is refused.
 
 From Python, `decide` returns one cycle for a snapshot of the queue, and `run_launcher` drives a worker pool over a
 frozen queue until every row is terminal, logging each cycle (its starts, holds and stops with their reasons, and the
-cost per hour) on the `bricksmith.runner.launcher` logger and, given a `RunEvents`, as a `launcher_cycle` event:
+cost per hour) on the `bricksmith.runner.launcher` logger and, given an event sink as `events`, as a `launcher_cycle` event:
 
 ```python
 from bricksmith.runner.launcher import ClassPolicy, LauncherSettings, ThreadWorkerPool, run_launcher, stoppable_wait
@@ -882,12 +882,21 @@ process began), **environment installed** (imports and dependencies done) and **
 claim on the queue). The submitter and the entrypoint know the first three; the queue worker stamps the last:
 
 ```python
-from bricksmith.ops.events import RunEvents
+from bricksmith.ops.runlog import RunLogSink
+from bricksmith.runner.queue import default_worker_id, run_worker
 from bricksmith.runner.startup import WorkerStartup
 
+worker_id = default_worker_id()
 startup = WorkerStartup.from_environ(os.environ, worker_id=worker_id, worker_class="default")
-run_worker(plan, store, run_id=run_id, ..., startup=startup, events=RunEvents(sink, fingerprint, run_id=run_id))
+summary = run_worker(
+    plan, store, run_id=run_id, ..., worker_id=worker_id, startup=startup, events=RunLogSink.for_project(root)
+)
 ```
+
+`events` is the sink itself: the worker adds the run id, the plan fingerprint and the environment to every event. The
+Runs screen puts a worker's class on its lane when the worker id starts with the host and process id, as the default one
+does. A sink that raises never stops a task: `summary.sink_failures` counts the events it raised on, and one warning on
+the `bricksmith.events` logger gives the first reason.
 
 `from_environ` reads `BRICKSMITH_WORKER_SUBMITTED`, `BRICKSMITH_WORKER_COMPUTE_READY` and
 `BRICKSMITH_WORKER_ENV_INSTALLED` (set by whoever knows each instant; an unset or malformed one is unknown). At its
