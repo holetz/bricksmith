@@ -7,6 +7,7 @@ import json
 import re
 import socket
 import threading
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -309,17 +310,19 @@ def test_read_again_reaches_the_monitoring_tables_once_and_the_refresh_does_not(
             page.page.expect_response("**/api/monitoring/overview"),
             page.page.expect_response(f"**/{kind}/series?*"),
             page.page.expect_response(f"**/{kind}/alerts?*"),
+            page.page.expect_response(f"**/{kind}/actions?*"),
             page.page.expect_response(f"**/{kind}/runs?*"),
+            page.page.expect_response("**/api/monitoring/stability/marks?*") if kind == "stability" else nullcontext(),
         ):
             act()
-        return list(answers)
+        return list(answers)  # every read of the page: none of this turn is left to be counted in the next
 
     first = reads()
     for _ in range(2):
         assert {(mark, how) for _, mark, how in turn(lambda: page.page.evaluate(PERIODIC))} == {(None, "hit")}
     assert reads() == first
     pressed = turn(lambda: page.page.click("[data-test=refresh]"))
-    assert {how for _, _, how in pressed} == {"miss"}
+    assert {how for _, _, how in pressed} == {"miss"}, pressed
     marks = {mark for _, mark, _ in pressed}
     assert len(marks) == 1
     assert None not in marks
