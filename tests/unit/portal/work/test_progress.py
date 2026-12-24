@@ -124,6 +124,35 @@ def _older(work: Any) -> None:  # noqa: ANN401 - the launcher source
     work._run = run  # noqa: SLF001
 
 
+def test_no_reason_repeats_what_the_launcher_quoted(
+    store: tuple[Path, Callable[..., None]],  # noqa: F811
+) -> None:
+    repo, run = store
+    run("new", "grove", "--title", "Plant the grove", "--level", "epic")
+    run("new", "m2", "--title", "Graft the pears")
+    run("link", "add", "1", "2")
+    run("push")
+    work = _source(repo)
+    real = work._run  # noqa: SLF001
+    quoted = "fatal: unable to access 'https://ana:pippin-secret@git.example.invalid/orchard.git'"
+
+    def refusing(args: list[str], stdin: str | None = None) -> tuple[int, object]:
+        if "--specs" in args:
+            return 2, {"ok": False, "code": "sp-store-unreadable", "message": quoted}
+        return real(args, stdin)
+
+    work._run = refusing  # type: ignore[method-assign]  # noqa: SLF001
+    ctx = PortalContext(repo, None)  # type: ignore[arg-type]
+    tasks, portfolio = Tasks(cast("Any", work)), Portfolio(cast("Any", work))
+    said = [
+        tasks.board(ctx, {}), tasks.decide(ctx, {}), tasks.epic(ctx, {"id": "1"}), tasks.spec(ctx, {"id": "2"}),
+        tasks.summary(ctx), tasks.inbox(ctx), portfolio.portfolio(ctx, {}), portfolio.gantt(ctx, {}),
+        portfolio.summary(ctx), work.specs(), work.epic("1"),
+    ]  # fmt: skip
+    assert "pippin-secret" not in repr(said)
+    assert "sp-store-unreadable" in said[0]["tasks_unread"]["reason"]
+
+
 def _cards(board: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {c["id"]: c for column in board["columns"] for c in column["cards"]}
 
@@ -164,7 +193,7 @@ def test_counts_that_were_not_read_are_never_none_waiting(
     assert isinstance(decide, Partial)
     assert board["tasks_unread"]["count"] == 3
     assert decide["tasks_unread"]["count"] == 3
-    assert summary.state == "unknown"
+    assert (summary.state, summary.waiting, summary.partial, summary.unread) == ("unknown", 1, True, False)
     assert "decisions not all known" in summary.text
     assert [i.kind for i in panel.inbox(ctx)] == ["unread"]
     card = _cards(board)["2"]
@@ -241,6 +270,10 @@ def test_an_epic_that_lists_no_spec_keeps_the_rule_of_each_source(
         ("ssh://git@gitlab.com:22/acme/beds/orchard.git", "https://gitlab.com/acme/beds/orchard/-/commit/"),
         ("git@bitbucket.org:acme/orchard.git", "https://bitbucket.org/acme/orchard/commits/"),
         ("https://git.example.invalid/acme/orchard.git", ""),
+        ("https://ana:se@cr:et@github.com/acme/orchard.git", "https://github.com/acme/orchard/commit/"),
+        ("https://github.com/acme/orchard.git?private_token=secret", ""),
+        ("https://ana:secret/x@github.com/acme/orchard.git", ""),
+        ("ana:secret@github.com:acme/orchard.git", ""),
         ("/srv/git/orchard.git", ""),
     ],
 )
@@ -377,6 +410,8 @@ def test_blocked_tasks_not_read_leave_the_summaries_saying_that_not_all_is_known
     work = _source(repo)
     _older(work)
     ctx = PortalContext(repo, None)  # type: ignore[arg-type]
-    for panel in (Tasks(cast("Any", work)), Portfolio(cast("Any", work))):
+    # Tasks counts its item for what was not read; Portfolio lists none, so its floor counts nothing
+    for panel, counted in ((Tasks(cast("Any", work)), 1), (Portfolio(cast("Any", work)), 0)):
         summary = panel.summary(ctx)
-        assert (summary.state, summary.waiting, summary.unread) == ("unknown", 0, True), panel.id
+        assert (summary.state, summary.waiting, summary.partial) == ("unknown", counted, True), panel.id
+        assert len(panel.inbox(ctx)) == counted, panel.id

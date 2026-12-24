@@ -240,7 +240,8 @@ class Tasks(Panel):
             return Summary("attention" if count else "ok", count, text, self.source)
         said = f"at least {count} waiting for a decision" if count else "decisions not all known"
         text = f"{len(specs)} open · {said} · tasks of {specs_word(missed['count'])} not read"
-        return Summary("attention" if count else "unknown", count, text, self.source, unread=True)
+        # the inbox's item for what was not read stays in the count, and makes it a floor
+        return Summary("attention" if count else "unknown", count + 1, text, self.source, partial=True)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         """List the approvals and decisions waiting, each opening its spec, and one item when tasks were not read."""

@@ -60,6 +60,12 @@ NOT_COUNTED = "the launcher did not count its tasks"
 NO_COMMITS = "the launcher does not send the commits of the tasks"
 
 
+def _why(error: WorkError) -> str:
+    """Say why tasks were not counted by the refusal's code alone: its text may quote a configured value."""
+    code = error.code if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", error.code) else "work-refused"
+    return f"the launcher could not count them ({code})"
+
+
 def resolve_launcher(root: Path, env: Mapping[str, str] | None = None) -> list[str] | None:
     """Return the argv prefix that runs the project's `cq`, or `None` when it has none.
 
@@ -246,7 +252,7 @@ class QuenchingCliSource:
         try:
             data = self._read(["status", "--specs", ",".join(ids)])
         except WorkError as error:
-            return dict.fromkeys(ids, one_line(str(error)))
+            return dict.fromkeys(ids, _why(error))
         found: dict[str, Mapping[str, int] | str] = dict.fromkeys(ids, NOT_COUNTED)
         for row in data.get("specs", []):
             tasks = row.get("tasks")
@@ -394,7 +400,7 @@ class QuenchingCliSource:
         try:
             found, failed = {s.id: s for s in self.specs()}, ""
         except WorkError as error:
-            found, failed = {}, one_line(str(error))
+            found, failed = {}, _why(error)
         counted = self.tasks_of([m.spec for m in members if m.status == "unmerged" and m.spec])
         out = []
         for member in members:
