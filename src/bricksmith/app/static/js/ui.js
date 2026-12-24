@@ -51,8 +51,8 @@ export function PageHead({ crumbs, title, lead, actions }) {
       ${actions ? html`<div class="page-actions">${actions}</div>` : null}</header>`;
 }
 
-export function Kpi({ label: name, value, unit, tone: ink, testid }) {
-  return html`<div class="kpi" data-test=${testid}><span class="kpi-label">${name}</span>
+export function Kpi({ label: name, value, unit, tone: ink, testid, title }) {
+  return html`<div class="kpi" data-test=${testid} title=${title || null}><span class="kpi-label">${name}</span>
     <span class="kpi-line"><span class=${"kpi-value" + (ink ? " ink-" + ink : "")}>${value}</span>
       ${unit ? html`<span class="kpi-unit">${unit}</span>` : null}</span></div>`;
 }
@@ -150,6 +150,14 @@ export function MarksCut({ cut }) {
   return html`<p class="hint" data-test="marks-cut">${cut.partial
     ? html`More marks were written on ${since} than one read brings: only a part of them is here, and no older one.`
     : html`Only the marks written since ${since} were read: an older one may still be in force.`}</p>`;
+}
+
+// Where the decisions start when their history is longer than one read, in words.
+export function DecisionsCut({ cut }) {
+  if (!cut) return null;
+  const since = html`<time datetime=${cut.since} title=${cut.since}>${show("created_at", cut.since)}</time>`;
+  return html`<p class="hint" data-test="decisions-cut">${cut.partial ? html`More decisions were written on ${since} than one read brings: only a part of them is here, and no older one.`
+    : html`Only the decisions written since ${since} were read.`}</p>`;
 }
 
 // What a resource shows in place of its content: a skeleton while it loads, the server's message when it failed, or null.

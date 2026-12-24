@@ -1,6 +1,6 @@
 // The side panel of one alert: its message, the timeline of its decisions and its series focused on its period.
 import { html, useEffect, useRef, useMemo } from "./lib.js";
-import { Badge, CutNote, Facts, ScaleNote, Stale, ok } from "./ui.js";
+import { Badge, CutNote, DecisionsCut, Facts, ScaleNote, Stale, ok } from "./ui.js";
 import { scaled } from "./readings.js";
 import { scaleLines } from "./charts/series-chart.js";
 import { facets } from "./queue.js";
@@ -69,7 +69,7 @@ export function titleOf(row, kind) {
     .filter(Boolean).join(" · ") || row.alert_id;
 }
 
-export function AlertPanel({ row, kind, actions, series, theme, onClose, openSeries, openRuns }) {
+export function AlertPanel({ row, kind, actions, series, theme, onClose, openSeries, openRuns, named }) {
   const f = facets(row, kind);
   const timeline = useMemo(() => (actions.data || []).filter((a) => a.alert_id === row.alert_id), [actions.data, row.alert_id]);
   const points = useMemo(() => scaled(seriesOf(series.data || [], row, kind)), [series.data, row, kind]);
@@ -83,12 +83,12 @@ export function AlertPanel({ row, kind, actions, series, theme, onClose, openSer
       : html`<p class="hint" data-test="panel-chart">${series.data ? "No series matches this alert."
         : series.error ? "The series could not be read: " + series.error : "Reading the series…"}</p>`}
     <${ScaleNote} points=${points} /><${Stale} resource=${series} /><${CutNote} cut=${series.cut} />
-    <${Facts} items=${[["Period", f.period], ["Opened in", row.opened_period], ["Flagged periods", row.flagged_periods], [label("segment"), f.segment]]} />
-    <h4>Timeline</h4><${Stale} resource=${actions} />
+    <${Facts} items=${[...(named ? [[kind === "stability" ? "Dataset" : "Model", f.entity]] : []), ["Period", f.period], ["Opened in", row.opened_period], ["Flagged periods", row.flagged_periods], [label("segment"), f.segment]]} />
+    <h4>Timeline</h4><${Stale} resource=${actions} /><${DecisionsCut} cut=${actions.cut} />
     ${timeline.length ? html`<ol class="timeline" data-test="timeline">${timeline.map((a) => html`<li>
         <strong><time datetime=${a.created_at}>${show("created_at", a.created_at)}</time></strong> · ${words(a.action)}${a.resolution ? " · " + words(a.resolution) : ""} by ${a.author}${a.valid_until ? ` · until ${show("valid_until", a.valid_until)}` : ""}
         ${a.reason ? html`<span class="reason">${a.reason}</span>` : null}
-      </li>`)}</ol>` : html`<p class="hint" data-test="timeline">${ok(actions) ? "No decision yet."
+      </li>`)}</ol>` : html`<p class="hint" data-test="timeline">${ok(actions) ? (actions.cut ? "No decision among the ones that were read." : "No decision yet.")
         : actions.error ? "The decisions could not be read" + (actions.data ? "." : ": " + actions.error) : "Reading the decisions…"}</p>`}
     <p class="tags"><button type="button" class="btn link" onClick=${openSeries}>Open the series</button><button type="button" class="btn link" onClick=${openRuns}>See the runs</button></p>
     <p class="subtle"><code data-test="panel-id">${row.alert_id}</code></p>

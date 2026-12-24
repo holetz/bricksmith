@@ -479,6 +479,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--control); border-radius: var(--r
 .queue .badge { justify-content: center; min-width: 78px; }
 .queue .title { display: block; font-weight: 700; }
 .queue .message { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+.queue td.entity { max-width: 190px; font-size: 12px; overflow-wrap: anywhere; }
 .queue td.quiet { font-size: 12px; color: var(--muted); }
 .queue td.quiet:last-child { white-space: nowrap; }
 .queue tr.checked td { background: var(--surface-2); }

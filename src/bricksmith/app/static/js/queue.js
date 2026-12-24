@@ -8,12 +8,15 @@ const SEVERITY = { red: 0, critical: 0, high: 0, yellow: 1, warning: 1, medium: 
 
 const has = (value) => value !== undefined && value !== null;
 
-// Column, metric, segment and period of an alert: the row's own fields, else the parts of its id
+// The dataset or model an alert belongs to, and its column, metric, segment and period: the row's own fields, else the parts of its id
 // (`<name>|<column>|<metric>|<period>` on a dataset, `<model>|<version>|<metric>|<period>` on a model).
+export const entityOf = (row, kind) => String(row[kind === "stability" ? "dataset" : "model"] ?? "");
+
 export function facets(row, kind) {
   const parts = String(row.alert_id || "").split("|");
   const stability = kind === "stability";
   return {
+    entity: entityOf(row, kind),
     column: has(row.column) ? String(row.column) : stability && parts.length >= 4 ? parts[1] : "",
     metric: has(row.metric) ? String(row.metric) : parts.length >= 4 ? parts[2] : "",
     segment: has(row.segment) ? String(row.segment) : "",
@@ -23,16 +26,16 @@ export function facets(row, kind) {
 
 export const stateOf = (row) => String(row.effective_state ?? row.state ?? "");
 
-export const NO_FILTER = { severity: "", state: "", column: "", metric: "", segment: "", pending: "", search: "" };
+export const NO_FILTER = { entity: "", severity: "", state: "", column: "", metric: "", segment: "", pending: "", search: "" };
 
 // The distinct values a filter can offer, from the rows themselves.
 export function options(rows, kind) {
-  const out = { severity: new Set(), state: new Set(), column: new Set(), metric: new Set(), segment: new Set() };
+  const out = { entity: new Set(), severity: new Set(), state: new Set(), column: new Set(), metric: new Set(), segment: new Set() };
   rows.forEach((row) => {
     const f = facets(row, kind);
     if (row.severity) out.severity.add(String(row.severity));
     if (stateOf(row)) out.state.add(stateOf(row));
-    ["column", "metric", "segment"].forEach((key) => { if (f[key]) out[key].add(f[key]); });
+    ["entity", "column", "metric", "segment"].forEach((key) => { if (f[key]) out[key].add(f[key]); });
   });
   return Object.fromEntries(Object.entries(out).map(([key, set]) => [key, [...set].sort()]));
 }
@@ -41,7 +44,8 @@ export function applyFilters(rows, filter, kind) {
   const needle = (filter.search || "").trim().toLowerCase();
   return rows.filter((row) => {
     const f = facets(row, kind);
-    return (!filter.severity || String(row.severity) === filter.severity)
+    return (!filter.entity || f.entity === filter.entity)
+      && (!filter.severity || String(row.severity) === filter.severity)
       && (!filter.state || stateOf(row) === filter.state)
       && (!filter.column || f.column === filter.column)
       && (!filter.metric || f.metric === filter.metric)

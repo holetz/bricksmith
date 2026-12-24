@@ -48,7 +48,7 @@ export function Detail({ kind, name, tab, tick, policy, policyError, theme, nav,
   const base = "/api/" + kind + "/";
   const series = useSeries(base + "series" + query, tick);
   const alerts = useResource(base + "alerts" + query, tick, (r) => r.alerts);
-  const actions = useResource(base + "actions" + query, tick, (r) => r.actions);
+  const actions = useLimited(base + "actions" + query, tick, "actions");
   const runs = useResource(base + "runs" + query, tick, (r) => r.runs);
   const marks = useLimited(kind === "stability" ? base + "marks" + query : "", tick, "marks");
   const settings = useResource("/api/settings?monitor=" + encodeURIComponent(kind) + "&name=" + encodeURIComponent(name),

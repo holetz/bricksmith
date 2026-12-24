@@ -2,13 +2,15 @@
 // detail of the picked item. Model: the metrics of the chosen version, its families and its open alerts.
 import { html, useState, useMemo, useEffect, useRef } from "./lib.js";
 import {
-  Badge, Block, CutNote, Dot, Facts, Figure, Icon, Kpi, PageHead, Reading, Segmented, Stale, Table, ok, pending, said, useKeepFocus,
+  Badge, Block, CutNote, Dot, Facts, Figure, Icon, Kpi, NOT_READ, PageHead, Reading, Segmented, Stale, Table, ok, pending, said, useKeepFocus,
   useResource, useSeries,
 } from "./ui.js";
 import { ago, atLeast, exact, figure, finite, label, plural, tone, words } from "./format.js";
 import { at, besides, latestPeriod, judgedOf, lightOf, rank, redRule, ruleOf, sameSeries, scaleOf, streak, worst, worstBy } from "./readings.js";
 import { save, toCsv } from "./charts/core.js";
 import { stateOf } from "./queue.js";
+import { AllAlerts } from "./all-alerts.js";
+import { PeriodsBehind, ResponseTime } from "./figures.js";
 
 // One row per dataset and per model version (the latest monitoring period of each).
 export function entities(monitors) {
@@ -155,7 +157,7 @@ function Inspect({ row, column, isColumn, series, alerts, nav, pickColumn }) {
 
 const LIST = ["name", "status", "period", "open_alerts", "red", "yellow", "domain", "criticality", "owner", "last_run"];
 
-function StabilityOverview({ rows, nav, tick }) {
+function StabilityOverview({ rows, nav, tick, tabs }) {
   useKeepFocus();
   const [filter, setFilter] = useState({ status: "", domain: "", criticality: "", owner: "" });
   const [view, setView] = useState("catalog");
@@ -195,11 +197,12 @@ function StabilityOverview({ rows, nav, tick }) {
       actions=${html`<button type="button" class="btn" data-test="overview-csv" onClick=${() => save("stability.csv", "text/csv", toCsv(list, shown))}>Export CSV</button>
         ${nav.cli ? html`<button type="button" class="btn" onClick=${copy}>${copied ? "Copied" : "Copy command"}</button>` : null}
         ${open ? html`<a class="btn primary" href=${nav.href(waiting.name, "alerts")} title=${waiting.name}
-          aria-label=${`Triage ${plural(waiting.open_alerts, "alert")} in ${waiting.name}`} data-test="triage-worst"><span>Triage ${plural(waiting.open_alerts, "alert")} in ${String(waiting.name).split(".").pop()}</span></a>` : null}`} />
+          aria-label=${`Triage ${plural(waiting.open_alerts, "alert")} in ${waiting.name}`} data-test="triage-worst"><span>Triage ${plural(waiting.open_alerts, "alert")} in ${String(waiting.name).split(".").pop()}</span></a>` : null}`} />${tabs}
     <div class="kpi-row" data-test="figures">
       <${Kpi} label="Datasets monitored" value=${rows.length} /><${Kpi} label="Critical" value=${count("red")} tone=${count("red") ? "red" : ""} />
       <${Kpi} label="Attention" value=${count("yellow")} tone=${count("yellow") ? "yellow" : ""} /><${Kpi} label="Up to date" value=${count("green")} />
-      <${Kpi} label="Open alerts" value=${atLeast(open, uncounted)} /><${Kpi} label="Last run" value=${ago(newest) || "—"} /></div>
+      <${Kpi} label="Open alerts" value=${atLeast(open, uncounted)} />
+      <${ResponseTime} kind="stability" tick=${tick} /><${PeriodsBehind} tick=${tick} /><${Kpi} label="Last run" value=${ago(newest) || "—"} /></div>
     <div class="filter-card filters">
       <${Segmented} label="View" value=${view} onChange=${setView} options=${[{ value: "catalog", text: "Catalog", testid: "overview-catalog" }, { value: "list", text: "List", testid: "overview-list" }]} />
       <span class="rule" aria-hidden="true"></span>
@@ -242,7 +245,7 @@ function Rule({ point }) {
     : html`<span class="sub">in ${scaleOf(point)}; the judged value was not stored</span>`}</td>`;
 }
 
-function ModelOverview({ rows, nav, tick }) {
+function ModelOverview({ rows, nav, tick, tabs }) {
   useKeepFocus();
   const sorted = useMemo(() => [...rows].sort((a, b) => byWorst(a, b) || String(b.version).localeCompare(String(a.version), undefined, { numeric: true })), [rows]);
   const [chosen, setChosen] = useState("");
@@ -255,7 +258,7 @@ function ModelOverview({ rows, nav, tick }) {
   const series = useSeries(name ? "/api/model/series" + query(name) : "", tick);
   const alerts = useResource(name ? "/api/model/alerts" + query(name) : "", tick, (r) => r.alerts);
   useEffect(() => { setFamily(""); }, [row && id(row)]);
-  if (!row) return html`<${PageHead} crumbs=${nav.crumbs} title=${nav.title} /><div class="card empty" data-test="entities">No model is monitored yet.</div>`;
+  if (!row) return html`<${PageHead} crumbs=${nav.crumbs} title=${nav.title} />${tabs}<div class="card empty" data-test="entities">No model is monitored yet.</div>`;
   const points = (series.data || []).filter((p) => String(p.model_version ?? "") === String(row.version));
   const latest = at(points, latestPeriod(points));
   const key = (p) => [p.metric, p.column || "", p.segment || ""].join("\u0000");
@@ -270,13 +273,13 @@ function ModelOverview({ rows, nav, tick }) {
   const inRow = (p) => { const run = streak(sameSeries(points, p), series.cut); return run.judged ? atLeast(run.n, run.open) : "—"; };
   return html`<${PageHead} crumbs=${nav.crumbs} title=${nav.title}
       lead="Each model version judged against its own references, with control limits, a light per metric and persistence before an alert opens."
-      actions=${html`<a class="btn" href=${nav.href(name, "replay")}>Preview a run</a><a class="btn primary" href=${nav.href(name)} data-test="open-detail">Open the model</a>`} />
+      actions=${html`<a class="btn" href=${nav.href(name, "replay")}>Preview a run</a><a class="btn primary" href=${nav.href(name)} data-test="open-detail">Open the model</a>`} />${tabs}
     <div class="chips large" role="group" aria-label="Model version">${sorted.map((r) => html`<button type="button" data-test="status-card" data-status=${r.status}
       aria-pressed=${id(r) === id(row)} onClick=${() => setChosen(id(r))}><${Dot} value=${r.status} />${r.name} v${r.version}</button>`)}</div>
     <div class="kpi-row" data-test="figures">
       <${Kpi} label="Metrics judged" value=${said(series, atLeast(metrics.filter((p) => rank(lightOf(p)) > 0).length, floor))} unit=${"in " + title} /><${Kpi} label="Latest period" value=${row.period || "—"} />
       <${Kpi} label="Open alerts" value=${said(alerts, mine.length)} unit=${title} /><${Kpi} label="Metrics without a rule"
-        value=${said(series, atLeast(metrics.filter((p) => ruleOf(p) === "no rule").length, floor))} unit="read only" /></div>
+        value=${said(series, atLeast(metrics.filter((p) => ruleOf(p) === "no rule").length, floor))} unit="read only" /><${ResponseTime} kind="model" tick=${tick} /></div>
     ${families.length ? html`<div class="families" data-test="families">${families.map(({ key: f, point }) => html`<button type="button" class="family" aria-pressed=${family === f}
       onClick=${() => setFamily(family === f ? "" : f)}><span>${label(f)}<${Dot} value=${lightOf(point)} /></span>
       <span class="subtle">${floor ? "at least " : ""}${plural(metrics.filter((p) => p.family === f).length, "metric")}</span></button>`)}</div>` : null}
@@ -296,10 +299,36 @@ function ModelOverview({ rows, nav, tick }) {
         <p class="subtle">A decision is a signed row. It changes nothing by itself: the next run applies it.</p></div></${Block}></aside></div>`;
 }
 
-export function Overview({ kind, resource, nav, tick }) {
+// ---- the tabs ------------------------------------------------------------------------------------------------------
+
+// The overview and the queue are two pages of one address each. The tab a person pressed keeps the focus when its page
+// replaces the other one.
+let pressed = false;
+function Tabs({ tab, nav, count }) {
+  const current = useRef(null);
+  useEffect(() => { if (pressed && current.current) current.current.focus({ preventScroll: true }); pressed = false; }, []);
+  const go = (next) => { pressed = next !== tab; location.hash = nav.href("", next); };
+  return html`<div class="tabs" role="tablist">${[["", "Overview"], ["alerts", "Alerts" + count]].map(([id, text]) => html`<button type="button" role="tab" class="tab"
+    id=${"tab-" + (id || "overview")} ref=${id === tab ? current : null} aria-selected=${id === tab} onClick=${() => go(id)}>${text}</button>`)}</div>`;
+}
+
+export function Overview({ kind, resource, nav, tick, tab, theme, policy, policyError, onError }) {
+  const queued = tab === "alerts";
   const rows = useMemo(() => (resource.data ? entities(resource.data.monitors).filter((r) => r.monitor === kind) : []), [resource.data, kind]);
+  const queue = useResource(queued ? `/api/${kind}/alerts` : "", tick, (r) => r.alerts);
+  // The queue counts itself while it is open; before that the status rows do, on the monitor whose rows have the count.
+  const open = rows.reduce((n, r) => n + Number(r.open_alerts || 0), 0);
+  const counted = queued ? said(queue, (queue.data || []).length) : kind === "model" || pending(resource) && !resource.error ? ""
+    : resource.error ? NOT_READ : atLeast(open, rows.some((r) => !finite(r.open_alerts)));
+  const tabs = html`<${Tabs} tab=${queued ? "alerts" : ""} nav=${nav} count=${counted === "" || counted === "…" ? "" : ` (${counted})`} />`;
+  if (queued) {
+    return html`<div class="stack" data-test="overview" key="alerts"><${PageHead} crumbs=${nav.crumbs} title=${nav.title}
+        lead=${`The open alerts of every ${kind === "model" ? "model" : "dataset"} in one queue. A decision on several of them writes one signed row per alert.`} />${tabs}
+      <${AllAlerts} kind=${kind} queue=${queue} nav=${nav} tick=${tick} theme=${theme} policy=${policy} policyError=${policyError} onError=${onError}
+        onDecided=${resource.reload} /></div>`;
+  }
   const wait = pending(resource);
   const View = kind === "model" ? ModelOverview : StabilityOverview;
-  return html`<div class="stack" data-test="overview">${wait ? html`<${PageHead} crumbs=${nav.crumbs} title=${nav.title} /><div class="card">${wait}</div>`
-    : html`<${Stale} resource=${resource} /><${View} rows=${rows} nav=${nav} tick=${tick} />`}</div>`;
+  return html`<div class="stack" data-test="overview" key="overview">${wait ? html`<${PageHead} crumbs=${nav.crumbs} title=${nav.title} />${tabs}<div class="card">${wait}</div>`
+    : html`<${Stale} resource=${resource} /><${View} rows=${rows} nav=${nav} tick=${tick} tabs=${tabs} />`}</div>`;
 }
