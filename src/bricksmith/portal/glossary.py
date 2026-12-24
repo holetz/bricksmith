@@ -30,9 +30,10 @@ _COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 _ITEM = re.compile(r"^[-*+]\s+(.*)$")
 _NESTED = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _OPENS = ("**", "__", "[")
-_TERM = re.compile(r"^(?:\*\*(.+?)\*\*|__(.+?)__|\[([^\]]+)\]\([^)]*\))\s*(.*)$")
+_TERM = re.compile(r"^(?:\*\*(.+?)\*\*|__(.+?)__|\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\))\s*(.*)$")
 _SEPARATOR = re.compile(r"^(?:[\u2014\u2013:]|--?(?=\s))\s*")
-_LINK = re.compile(r"\[([^\]]+)\]\(([^)]*)\)")
+# an address may hold one level of parentheses ("Bud_(botany)")
+_LINK = re.compile(r"\[([^\]]+)\]\(((?:[^()]|\([^()]*\))*)\)")
 
 
 class Unreadable(Exception):  # noqa: N818 - a signal carrying the reason the screen shows

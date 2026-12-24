@@ -81,6 +81,11 @@ def test_without_a_terms_heading_every_term_shaped_item_is_read(tmp_path: Path) 
     assert ([e["term"] for e in found["terms"]], found["skipped"]) == (["Bud"], 1)
 
 
+def test_an_address_with_parentheses_leaves_nothing_behind(tmp_path: Path) -> None:
+    _write(tmp_path, "* [Bud](notes/bud_(botany).md) — see [here](javascript:alert(1)) and [there](../a_(b).md).\n")
+    assert glossary.read(tmp_path)["terms"] == [{"term": "Bud", "definition": "see here and there."}]
+
+
 def test_no_file_is_no_glossary(tmp_path: Path) -> None:
     assert glossary.read(tmp_path) == {"present": False, "terms": [], "skipped": 0}
     (tmp_path / "docs").write_text("a file where the folder would be")

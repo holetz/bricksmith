@@ -23,7 +23,8 @@ export function safeHref(url) {
   return target;
 }
 
-const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\[[^\]]+\]\([^)\s]+\))|(\*[^*\s][^*]*\*)|(_[^_\s][^_]*_)/g;
+// An underscore inside a word ("num_loss_value") is part of a name, never emphasis.
+const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\[[^\]]+\]\([^)\s]+\))|(\*[^*\s][^*]*\*)|((?<![\p{L}\p{N}_])_[^_\s][^_]*_(?![\p{L}\p{N}_]))/gu;
 
 // Inline text: code spans, bold, italic and links; everything else stays a string (escaped by Preact).
 export function inline(text, depth = 0) {
