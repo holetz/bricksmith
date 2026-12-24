@@ -7,13 +7,16 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from bricksmith.portal.reasons import one_line
-from bricksmith.portal.work.health import day
+from bricksmith.portal.work.health import NOT_KNOWN, day
 from bricksmith.portal.work.models import (
     ActivityEvent,
     Deliveries,
@@ -30,6 +33,7 @@ from bricksmith.portal.work.models import (
     as_str,
     claim_of,
     complexity_of,
+    counts_in,
     first_person,
     tags_of,
     waiting_in,
@@ -50,6 +54,16 @@ DEFAULT_TTL = 5.0
 #: How many archive events one read of the deliveries asks for; more than that and the answer says it was cut.
 ACTIVITY_LIMIT = 5000
 LAUNCHER_ENV = "QUENCHING_CQ"
+#: The most ids one `status --specs` call takes.
+STATUS_BATCH = 20
+NOT_COUNTED = "the launcher did not count its tasks"
+NO_COMMITS = "the launcher does not send the commits of the tasks"
+
+
+def _why(error: WorkError) -> str:
+    """Say why tasks were not counted by the refusal's code alone: its text may quote a configured value."""
+    code = error.code if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", error.code) else "work-refused"
+    return f"the launcher could not count them ({code})"
 
 
 def resolve_launcher(root: Path, env: Mapping[str, str] | None = None) -> list[str] | None:
@@ -105,7 +119,7 @@ class QuenchingCliSource:
         self._clock = clock
         self._cache: dict[tuple[str, ...], tuple[float, str | None, Any]] = {}
         self._dropped = 0  # how many times the cache was dropped: an answer asked before a drop is not kept
-        self._stderr = ""
+        self._last = threading.local()  # reads run side by side: each thread keeps its own stderr
 
     # -- plumbing -----------------------------------------------------------------------
 
@@ -143,7 +157,7 @@ class QuenchingCliSource:
             _fail("work-launcher-failed", str(exc), cause=exc)
         if len(done.stdout) > self.output_cap:
             _fail("work-output-too-large", f"more than {self.output_cap} bytes")
-        self._stderr = done.stderr.strip()[-300:]
+        self._last.stderr = done.stderr.strip()[-300:]
         try:
             payload = json.loads(done.stdout) if done.stdout.strip() else None
         except ValueError as exc:
@@ -175,7 +189,7 @@ class QuenchingCliSource:
         dropped = self._dropped
         code, payload = self._run(full)
         if payload is None or (isinstance(payload, dict) and payload.get("ok") is False):
-            raise self._refusal(code, payload or {"message": self._stderr})
+            raise self._refusal(code, payload or {"message": getattr(self._last, "stderr", "")})
         self._check_envelope(payload)
         if dropped == self._dropped:
             self._cache[key] = (self._clock(), ref, payload)
@@ -199,9 +213,14 @@ class QuenchingCliSource:
     # -- reads --------------------------------------------------------------------------
 
     @staticmethod
-    def _summary(row: Mapping[str, Any], ranks: Mapping[str, Mapping[str, Any]]) -> SpecSummary:
+    def _summary(
+        row: Mapping[str, Any], ranks: Mapping[str, Mapping[str, Any]], counted: Mapping[str, Mapping[str, int] | str]
+    ) -> SpecSummary:
         spec_id = str(row["id"])
         ranked = ranks.get(spec_id, {})
+        found = counted.get(spec_id, NOT_COUNTED)
+        counts: Mapping[str, int] = {} if isinstance(found, str) else found
+        age = (ranked.get("service") or {}).get("ageDays")
         return SpecSummary(
             id=spec_id,
             title=str(row.get("title", "")),
@@ -217,22 +236,62 @@ class QuenchingCliSource:
             tags=tags_of(row),
             owner=as_str(row.get("owner") or ranked.get("owner")),
             team=as_str(ranked.get("team") or row.get("team")),
+            age_days=age if isinstance(age, int) else None,
+            checked=counts.get("checked"),
+            total=counts.get("total"),
+            blocked=counts.get("blocked"),
+            tasks_unread=found if isinstance(found, str) else "",
         )
 
     def _ranks(self) -> dict[str, Mapping[str, Any]]:
         payload = self._read(["rank"])
         return {str(r["id"]): r for r in payload.get("specs", [])}
 
+    def _batch(self, ids: Sequence[str]) -> dict[str, Mapping[str, int] | str]:
+        """Count the boxes of at most ``STATUS_BATCH`` specs in one call: the counts, or why there are none."""
+        try:
+            data = self._read(["status", "--specs", ",".join(ids)])
+        except WorkError as error:
+            return dict.fromkeys(ids, _why(error))
+        found: dict[str, Mapping[str, int] | str] = dict.fromkeys(ids, NOT_COUNTED)
+        for row in data.get("specs", []):
+            tasks = row.get("tasks")
+            if isinstance(tasks, dict) and all(isinstance(tasks.get(k), int) for k in ("checked", "total", "blocked")):
+                found[str(row.get("id"))] = {k: tasks[k] for k in ("checked", "total", "blocked")}
+        return found
+
+    def _counted(self, ids: Sequence[str]) -> dict[str, Mapping[str, int] | str]:
+        """Count the boxes of ``ids``, the calls side by side; an id that is not a number is never sent."""
+        asked = [i for i in ids if i.isdigit()]
+        batches = [asked[n : n + STATUS_BATCH] for n in range(0, len(asked), STATUS_BATCH)]
+        if not batches:
+            return {}
+        with ThreadPoolExecutor(max_workers=len(batches)) as pool:
+            return {spec: counts for found in pool.map(self._batch, batches) for spec, counts in found.items()}
+
+    def tasks_of(self, spec_ids: Sequence[str]) -> dict[str, Mapping[str, int] | None]:
+        """Count the boxes of each spec, archived ones too."""
+        counted = self._counted(list(spec_ids))
+        return {i: None if isinstance(found := counted.get(i, NOT_COUNTED), str) else found for i in spec_ids}
+
     def specs(self) -> list[SpecSummary]:
-        """List every spec, with rank and stage from the ranking."""
-        ranks = self._ranks()
-        rows = self._read(["list", "--lean"]).get("specs", [])
-        return [self._summary(r, ranks) for r in rows]
+        """List every open spec, with rank, stage and age from the ranking and the counts of its boxes."""
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            listing = pool.submit(self._read, ["list", "--lean"])
+            ranks = self._ranks()
+            counted = self._counted(list(ranks))  # the ranking holds the open specs
+            rows = listing.result().get("specs", [])
+        counted |= self._counted([str(r["id"]) for r in rows if str(r["id"]) not in ranks])
+        return [self._summary(r, ranks, counted) for r in rows]
 
     def spec(self, spec_id: str) -> SpecDetail:
         """Read one spec with its section states and tasks."""
         data = self._read(["status", str(spec_id)])
         records = data.get("records") or {}
+        counted = data.get("tasks")
+        listed = counted.get("commits") if isinstance(counted, dict) else None
+        commits = {str(t.get("id")): str(t.get("commit") or "") for t in listed or ()}
+        age = (data.get("service") or {}).get("ageDays")
         summary = SpecSummary(
             id=str(data["id"]),
             title=str(data.get("title", "")),
@@ -245,28 +304,33 @@ class QuenchingCliSource:
             tags=tags_of(data),
             owner=as_str(data.get("owner")),
             team=as_str(data.get("team")),
+            age_days=age if isinstance(age, int) else None,
         )
         shown = self._read(["show", str(spec_id)], contract=False)
         ready = data.get("ready") or {}
         headings = [str(s["heading"]) for s in data.get("sections", []) if s.get("state") == "filled"]
         bodies, unread = self._bodies(str(spec_id), headings)
+        tasks = tuple(
+            Task(
+                checked=str(t.get("state", " ")).strip().lower() == "x",
+                text=str(t.get("text", "")),
+                blocked=str(t.get("state", " ")).strip() == "!",
+                commit=commits.get(str(t.get("id")), ""),
+            )
+            for t in shown.get("tasks", [])
+        )
+        counted = counts_in(tasks)
         return SpecDetail(
-            summary=summary,
+            summary=replace(summary, checked=counted["checked"], total=counted["total"], blocked=counted["blocked"]),
             sections={s["heading"]: s["state"] for s in data.get("sections", [])},
-            tasks=tuple(
-                Task(
-                    checked=str(t.get("state", " ")).strip().lower() == "x",
-                    text=str(t.get("text", "")),
-                    blocked=str(t.get("state", " ")).strip() == "!",
-                )
-                for t in shown.get("tasks", [])
-            ),
+            tasks=tasks,
             ready=bool(ready.get("ok")),
             missing=tuple(str(m) for m in ready.get("missing", [])),
             approved=bool(records.get("approved")),
             bodies=bodies,
             record_values={k: v for k, v in records.items() if v},
             unread=unread,
+            commits_unread=NO_COMMITS if listed is None and tasks else "",
         )
 
     def _bodies(self, spec_id: str, headings: Sequence[str]) -> tuple[dict[str, str], dict[str, str]]:
@@ -305,6 +369,7 @@ class QuenchingCliSource:
             )
             for i in comp.get("items", [])
         )
+        members = self._with_tasks(members)
         return Epic(
             summary=SpecSummary(
                 id=str(data["id"]),
@@ -325,6 +390,46 @@ class QuenchingCliSource:
             ),
             critical_path=tuple(str(c) for c in comp.get("criticalPath") or ()),
         )
+
+    def _with_tasks(self, members: tuple[EpicMember, ...]) -> tuple[EpicMember, ...]:
+        """Add each open member's boxes and age, from the same reads as the board; a blocked box makes it blocked.
+
+        A closed, dropped or unknown member is left as the composition sends it. An ``unmerged`` one is archived, so
+        it is not among the open specs: its boxes are one more read.
+        """
+        try:
+            found, failed = {s.id: s for s in self.specs()}, ""
+        except WorkError as error:
+            found, failed = {}, _why(error)
+        counted = self.tasks_of([m.spec for m in members if m.status == "unmerged" and m.spec])
+        out = []
+        for member in members:
+            if member.status == "unmerged" and member.spec:
+                boxes = counted[member.spec]
+                out.append(
+                    replace(member, tasks_unread=failed or NOT_COUNTED)
+                    if boxes is None
+                    else replace(member, checked=boxes["checked"], total=boxes["total"])
+                )
+                continue
+            if member.status in ("done", "dropped", *NOT_KNOWN) or not member.spec:
+                out.append(member)
+                continue
+            spec = found.get(member.spec)
+            if spec is None:  # not among the open specs: another store's, or the read failed
+                out.append(replace(member, tasks_unread=failed or NOT_COUNTED))
+                continue
+            out.append(
+                replace(
+                    member,
+                    status="blocked" if spec.blocked else member.status,
+                    checked=spec.checked,
+                    total=spec.total,
+                    age_days=spec.age_days,
+                    tasks_unread=spec.tasks_unread,
+                )
+            )
+        return tuple(out)
 
     def schedule(self) -> Schedule:
         """Read the dates of every open spec, and the critical path.

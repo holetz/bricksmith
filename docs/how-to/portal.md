@@ -75,10 +75,15 @@ waiting for a person, and its inbox lists them.
 | View | Route | What it shows |
 | --- | --- | --- |
 | New task | `#/tasks/new` | the board with the capture dialog open; the navigation's **New task** button opens it |
-| Board | `#/tasks` | open specs in columns by derived stage, in rank order. A card carries id, title, epic, tags, assignee and complexity; one that waits for a person is outlined and says **Decide**, and the blocked and agent markers are words too |
-| Spec | `#/tasks/spec:<id>` | a header with the facts and the stage track, then what waits for a decision, then four tabs: Overview (the written sections, the next tasks and what is still to write), Tasks, Decisions (with the discoveries) and Records |
-| Epics, Epic | `#/tasks/epics`, `#/tasks/epic:<id>` | key figures, the goal in the words of the epic's own spec, one table grouped by wave, the spec in focus at the side (what it depends on and what it unblocks) and the `after` edges drawn |
+| Board | `#/tasks` | open specs in columns by derived stage, in rank order. A card carries id, title, epic, tags, assignee, complexity and age in days, and, for a spec in execution, its tasks done of the total; one that waits for a person is outlined and says **Decide**, and the blocked and agent markers are words too |
+| Spec | `#/tasks/spec:<id>` | a header with the facts and the stage track, then what waits for a decision, then four tabs: Overview (the written sections, the next tasks and what is still to write), Tasks (each with the short sha of its commit, linked when `origin` is on GitHub, GitLab or Bitbucket), Decisions (with the discoveries) and Records |
+| Epics, Epic | `#/tasks/epics`, `#/tasks/epic:<id>` | key figures, the goal in the words of the epic's own spec, one table grouped by wave (with each member's tasks done and, while it is open, its age), the spec in focus at the side (what it depends on and what it unblocks) and the `after` edges drawn |
 | Decision queue | `#/tasks/decide` | everything waiting on a person: approvals and decisions |
+
+A spec with a blocked task (`- [!]`) shows as **Blocked** and waits in the decision queue, whatever its stage. The age and
+the task counts come from the ranking and from one `cq specs status --specs` call for every 20 open specs. When they are
+not read (a launcher without that call, a timeout), the screens say so: a count is then a floor or *not known*, the queue
+never says that nothing waits, and an epic with no bad state read is **Not known**.
 
 The board groups the same cards by stage, complexity, epic or person, and filters by epic, tag, person and text. The bar
 at its foot counts what waits, the active agents, the blocked and the executing specs; press a count to see only those.
