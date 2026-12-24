@@ -8,8 +8,9 @@ that API; ``summary()`` and ``inbox()`` of the two panels read the same operatio
 :func:`waiting`.
 
 Settings come from ``[portal.monitoring]`` (``scope``, ``stability_prefix``, ``model_prefix``, ``serving``,
-``settings_table``, ``job``) beside ``[portal]`` ``profile`` and ``warehouse``. A missing key is a reason the panels
-report as ``unknown``; nothing here talks to a workspace until a panel is asked something.
+``settings_table``, ``job``) beside ``[portal]`` ``profile`` and ``warehouse``. A missing key is a panel that is not
+set up and a wrong one a panel that is not known, whatever else is missing; nothing here talks to a workspace until a
+panel is asked something.
 
 FastAPI loads inside :func:`mount`; the module imports without the ``portal`` extra.
 """
@@ -25,6 +26,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.portal.config import wrong_profile
 from bricksmith.portal.panel import InboxItem, Summary, WrongSetting
 from bricksmith.portal.reasons import short_reason
 
@@ -66,24 +68,48 @@ class Settings:
     job: str | None = None
 
 
+def _wrong(table: Mapping[str, Any]) -> WrongSetting | None:
+    """Return the first wrong value of the table, checked as the monitors check it, or ``None``."""
+    from bricksmith.monitor.errors import MonitorError  # noqa: PLC0415 - loaded where used
+    from bricksmith.monitor.settings_ops import settings_table  # noqa: PLC0415
+    from bricksmith.monitor.stability.tables import table_name  # noqa: PLC0415
+
+    for key in ("scope", "stability_prefix", "model_prefix", "settings_table", "job"):
+        if key in table and not (isinstance(table[key], str) and table[key].strip()):
+            return WrongSetting(f"[portal.monitoring] {key} must be a non-empty string, not {table[key]!r}")
+    if "serving" in table and not isinstance(table["serving"], bool):
+        return WrongSetting("[portal.monitoring] serving must be true or false")
+    checks = {
+        "scope": ("catalog.schema, in plain names", lambda v: table_name(v.strip(), "", "")),
+        "stability_prefix": ("letters, digits and _", lambda v: table_name("a.b", v, "")),
+        "model_prefix": ("letters, digits and _", lambda v: table_name("a.b", v, "")),
+        "settings_table": ("catalog.schema.table", settings_table),
+    }
+    for key, (form, check) in checks.items():
+        try:
+            if key in table:
+                check(table[key])
+        except MonitorError:
+            return WrongSetting(f"[portal.monitoring] {key} must be {form}, not {table[key]!r}")
+    return None
+
+
 def settings_of(config: PortalConfig) -> Settings | str:
     """Return the checked settings, or the reason the monitoring panels cannot work in this project."""
     table = config.tables.get(TABLE, {})
     unknown = sorted(set(table) - set(KEYS))
     if unknown:
         return WrongSetting(f"[portal.monitoring] has unknown keys: {', '.join(unknown)} (known: {', '.join(KEYS)})")
+    wrong = _wrong(table)
+    if wrong is not None:
+        return wrong
     if not config.warehouse:
         return "no warehouse: set [portal] warehouse (or --warehouse)"
-    scope = table.get("scope")
-    if not isinstance(scope, str) or not scope.strip():
+    if "scope" not in table:
         return "no scope: set [portal.monitoring] scope to the catalog.schema of the monitoring tables"
-    for key in ("stability_prefix", "model_prefix", "settings_table", "job"):
-        if key in table and not (isinstance(table[key], str) and table[key].strip()):
-            return WrongSetting(f"[portal.monitoring] {key} must be a non-empty string")
-    if "serving" in table and not isinstance(table["serving"], bool):
-        return WrongSetting("[portal.monitoring] serving must be true or false")
+    scope = table["scope"].strip()
     return Settings(
-        scope.strip(), table.get("stability_prefix", "stability_"), table.get("model_prefix", "model_monitoring_"),
+        scope, table.get("stability_prefix", "stability_"), table.get("model_prefix", "model_monitoring_"),
         table.get("serving", False), table.get("settings_table"), table.get("job"),
     )  # fmt: skip
 
@@ -92,7 +118,10 @@ def unavailable(config: PortalConfig, *, on_behalf_of_ok: bool = False) -> str |
     """Return why the panels cannot work (``None`` when they can); locally a profile is also required."""
     found = settings_of(config)
     if isinstance(found, str):
-        return found
+        hidden = None
+        if not isinstance(found, WrongSetting) and "scope" in config.tables.get(TABLE, {}) and not on_behalf_of_ok:
+            hidden = wrong_profile(config)
+        return hidden or found
     if not config.profile and not on_behalf_of_ok:
         return "no profile: set [portal] profile to an explicit Databricks profile"
     return None

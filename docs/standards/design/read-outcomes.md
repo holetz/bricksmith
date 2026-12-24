@@ -7,7 +7,7 @@ tags: [design, portal, states, errors]
 audience: both
 authority: current
 maintainer: project
-timestamp: "2026-12-23T22:30:00-03:00"
+timestamp: "2026-12-24T10:20:30-03:00"
 ---
 
 # Read outcomes
@@ -56,8 +56,9 @@ empty message says what the read behind it proved, and no more.
   `Summary(unread=True)` and into the `unread` list of `/api/inbox`.
 - A panel whose count may be missing items sets `Summary(partial=True)`: the count is a floor wherever it shows.
 - `Panel.available` says why a panel is not set up, and the registry sets `Summary(unset=True)`. A reason that is a
-  `WrongSetting` makes it `unread` instead. A panel that needs no configuration returns `Summary(unset=True)` itself, with
-  a text and no `reason`, so its screen stays open.
+  `WrongSetting` makes it `unread` instead. A missing setting is not set up and a wrong one is not known: check every
+  value that is declared before you name the first one that is missing, so a wrong value is never hidden. A panel that
+  needs no configuration returns `Summary(unset=True)` itself, with a text and no `reason`, so its screen stays open.
 - The reason is one line from `bricksmith.portal.reasons.short_reason`. The stack stays in the log.
 - A screen takes the states from the kit: `ResourceView` tells failed from empty, `Unread` names the sources that did not
   answer, `Behind` says that the last read failed under older data, and `atLeast` writes a floor

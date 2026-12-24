@@ -37,10 +37,18 @@ def _declaration(ctx: PortalContext) -> dimensions.Declaration | str:
     if table is None:
         return "no dimensions declared: add a [portal.quality] table with a dimensions list"
     try:
-        measures.parse(table)
-        return dimensions.parse(table)
+        declared, found = measures.parse(table), dimensions.parse(table)
+        for key, ref in (
+            ("ledger", found.ledger),
+            ("revisions", declared.revisions),
+            ("milestones", declared.milestones),
+        ):
+            path = _inside(ctx.project, ref)
+            if ref and (path is None or path.is_dir()):
+                return WrongSetting(f"[portal.quality]: {key} must be a file inside the project, not {ref!r}")
     except ConfigError as error:
         return WrongSetting(error)
+    return found
 
 
 def _inside(project: Path, ref: str) -> Path | None:

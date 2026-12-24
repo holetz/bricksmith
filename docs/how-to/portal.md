@@ -3,7 +3,7 @@ type: how-to
 title: "Project portal"
 description: "How to serve the project portal locally or as a Databricks App, read its one-line desktop handshake, configure it from bricksmith.toml and add a panel of your own."
 resource: "src/bricksmith/portal/**"
-timestamp: "2026-12-24T00:30:00-03:00"
+timestamp: "2026-12-24T10:20:30-03:00"
 audience: both
 authority: current
 ---
@@ -217,7 +217,8 @@ only when you click it, and you still confirm before saving.
 Every triage is appended as one line of JSON to `genie-triage.jsonl` in the user's state directory, never in the
 repository and never rewritten; the latest row of a message is its current triage and earlier rows stay as history. A
 `fix` refused by the work source (a read-only store, a viewer role) appends nothing. `[portal.genie]` accepts
-`triage_path` (another file), `provider` (an `[ai]` provider name) and `limit` (conversations listed per space).
+`triage_path` (another file), `provider` (an `[ai]` provider name) and `limit` (conversations listed per space). A wrong
+value there, or a `profile` this machine does not have, makes the panel *not known* with the reason.
 
 ## Configure it in `bricksmith.toml`
 
@@ -334,7 +335,8 @@ conflict on a stale write, the roles of viewer, operator and approver) is the sa
 parameter proposal is the same append-only row, signed by the portal user, never by a field of the request.
 `--read-only` refuses every one of them.
 
-Both panels are `unknown` with the reason until the project says where its monitoring tables are:
+Both panels are `unknown` with the reason until the project says where its monitoring tables are. Without a `scope` or a
+warehouse they are not set up; a wrong value in the table is *not known*, whatever else is missing:
 
 ```toml
 [portal]
@@ -519,7 +521,8 @@ panel's cached reads after a write succeeds. A panel with a cache of its own rea
 is true: a person asked to read again. One that keeps answers for more than one read, such as those of a command it runs,
 drops them in `renew(ctx)`, which the portal calls once per press, whatever the press reads; it must be quick and read
 nothing. A panel that mounts an application of its own passes the header on to it. When `available(ctx)` refuses because a
-declared value is wrong, return the reason as a `bricksmith.portal.panel.WrongSetting`. Set
+declared value is wrong, return the reason as a `bricksmith.portal.panel.WrongSetting`, before any reason that something
+is missing. Set
 `Summary(partial=True)` when something that may hold more items was not read, so the count shows as *at least*. Raise when a read or an inbox cannot answer, never return an empty list: the
 portal turns the exception into the reason. A panel that fails to load, breaks the
 contract, repeats an id, is not available or raises becomes `unknown` with the reason; it never breaks the portal.

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -128,7 +129,7 @@ def settings_of(ctx: PortalContext) -> Settings:
         msg = f"[portal.bi] has unknown keys: {', '.join(unknown)} (known: {', '.join(_KEYS)})"
         raise ConfigError(msg)
     stale = table.get("stale_hours", DEFAULT_STALE_HOURS)
-    if isinstance(stale, bool) or not isinstance(stale, int | float) or stale <= 0:
+    if isinstance(stale, bool) or not isinstance(stale, int | float) or not 0 < stale < math.inf:
         msg = "[portal.bi] stale_hours must be a positive number"
         raise ConfigError(msg)
     semantic = table.get("semantic")
@@ -136,7 +137,9 @@ def settings_of(ctx: PortalContext) -> Settings:
         msg = "[portal.bi] semantic must be a table"
         raise ConfigError(msg)
     return Settings(
-        _strings(table, "dashboards", "[portal.bi]"), float(stale), _semantic(semantic) if semantic else None
+        _strings(table, "dashboards", "[portal.bi]"),
+        float(stale),
+        _semantic(semantic) if semantic is not None else None,
     )
 
 

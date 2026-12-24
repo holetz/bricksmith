@@ -10,7 +10,7 @@ import pytest
 from bricksmith.ops.events import RUN_STARTED, RunEvents
 from bricksmith.ops.runlog import RunLogSink
 from bricksmith.portal.agent_sessions import claude, opencode
-from bricksmith.portal.config import PortalConfig
+from bricksmith.portal.config import PortalConfig, load
 from bricksmith.portal.panel import InboxItem, Panel, PortalContext, Summary
 from bricksmith.portal.panels.about import PANEL as ABOUT
 from bricksmith.portal.registry import BUILTINS, Broken, Registry, Unavailable
@@ -216,6 +216,9 @@ def test_a_panel_that_is_not_set_up_does_not_change_the_state(
 WRONG = [
     ("stability", {"monitoring": {"scope": "main.mon", "oops": 1}}),
     ("model-monitoring", {"monitoring": {"scope": "main.mon", "serving": "yes"}}),
+    ("stability", {"monitoring": {"scope": 5}}),
+    ("stability", {"monitoring": {"scope": ["main.mon"]}}),
+    ("model-monitoring", {"monitoring": {"scope": ""}}),
     ("models", {"models": {"scopes": ["orchard"]}}),
     ("bi", {"bi": {"oops": 1}}),
     ("quality", {"quality": {"oops": 1}}),
@@ -236,6 +239,75 @@ def test_a_panel_set_up_wrongly_is_not_known_and_never_not_set_up(
     assert (summary.state, summary.unset, summary.unread) == ("unknown", False, True)
     assert summary.reason
     assert registry.inbox(ctx)["unread"] == [{"panel": panel_id, "title": panel.title, "reason": summary.reason}]
+
+
+PROFILE, WAREHOUSE = 'profile = "free"', 'warehouse = "wh1"'
+MONITORING = '[portal.monitoring]\nscope = "main.mon"'
+QUALITY = '[portal.quality]\ndimensions = ["volume"]'
+#: One wrong value per line of ``bricksmith.toml``; no panel here has every other setting it needs.
+HIDDEN = [
+    ("stability", "", "[portal.monitoring]\nscope = 5"),
+    ("model-monitoring", "", '[portal.monitoring]\nscope = ""'),
+    ("stability", PROFILE, '[portal.monitoring]\nscope = ["main.mon"]'),
+    ("stability", PROFILE, '[portal.monitoring]\nscope = "a.b.c"'),
+    ("stability", PROFILE, f"{MONITORING}\nstability_prefix = 5"),
+    ("model-monitoring", PROFILE, f"{MONITORING}\nmodel_prefix = 'a b'"),
+    ("model-monitoring", PROFILE, f"{MONITORING}\nserving = 'yes'"),
+    ("stability", PROFILE, f"{MONITORING}\nsettings_table = 'limits'"),
+    ("stability", PROFILE, f"{MONITORING}\njob = 5"),
+    ("stability", f"{PROFILE}\n{WAREHOUSE}", "[portal.monitoring]\nserving = 1"),
+    ("stability", 'profile = "nope"', MONITORING),
+    ("costs", 'profile = "nope"', ""),
+    ("costs", "", "[ops.budgets]\nmax_monthly_cost = -1"),
+    ("costs", PROFILE, "[ops.budgets]\nmax_monthly_dbus = 'x'"),
+    ("genie", "", "[portal.genie]\nlimit = 0"),
+    ("genie", PROFILE, "[portal.genie]\ntriage_path = 5"),
+    ("genie", PROFILE, "[portal.genie]\ntriage_path = '.'"),
+    ("genie", PROFILE, "[portal.genie]\nprovider = 5"),
+    ("genie", PROFILE, "[portal.genie]\nprovider = 'nope'"),
+    ("genie", 'profile = "nope"', ""),
+    ("bi", "", "[portal.bi]\nsemantic = {}"),
+    ("bi", PROFILE, "[portal.bi]\ndashboards = ['d']\nstale_hours = nan"),
+    ("bi", "", "[portal.bi]\nstale_hours = inf"),
+    ("sessions", "", "[portal.sessions]\nclaude_home = ''"),
+    ("sessions", "", "[portal.sessions]\nclaude_home = 'bricksmith.toml'"),
+    ("sessions", "", "[portal.sessions]\nopencode_db = false"),
+    ("sessions", "", "[portal.sessions]\nopencode_db = '.'"),
+    ("sessions", "", "[portal.sessions]\nopencode_url = 'javascript:x'"),
+    ("quality", "", f"{QUALITY}\nledger = '../ledger.json'"),
+    ("quality", "", f"{QUALITY}\nrevisions = '/revisions.json'"),
+    ("quality", "", f"{QUALITY}\nmilestones = '../milestones.json'"),
+    ("quality", "", f"{QUALITY}\nmilestones = '.'"),
+]
+
+
+@pytest.mark.parametrize(("panel_id", "portal", "tables"), HIDDEN)
+def test_a_wrong_setting_is_not_known_whatever_else_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, panel_id: str, portal: str, tables: str
+) -> None:
+    profiles = tmp_path / "databrickscfg"
+    profiles.write_text("[free]\nhost = http://127.0.0.1:9\ntoken = x\nretry_timeout_seconds = 1\n", encoding="utf-8")
+    monkeypatch.setenv("DATABRICKS_CONFIG_FILE", str(profiles))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "bricksmith.toml").write_text(f"[portal]\n{portal}\n{tables}\n", encoding="utf-8")
+    ctx = PortalContext(tmp_path, load(tmp_path))
+    registry = Registry.load(plugins=[], enabled=[panel_id])
+    [panel] = registry.panels
+    summary = registry.summary(panel, ctx)
+    assert (summary.state, summary.unset, summary.unread) == ("unknown", False, True)
+    assert not summary.reason.startswith("no ")
+    assert registry.inbox(ctx)["unread"] == [{"panel": panel_id, "title": panel.title, "reason": summary.reason}]
+
+
+def test_a_monitoring_table_without_a_scope_is_not_set_up(tmp_path: Path) -> None:
+    registry = Registry.load(plugins=[], enabled=["stability"])
+    [panel] = registry.panels
+    for tables in ({}, {"monitoring": {}}, {"monitoring": {"serving": True}}):
+        for warehouse, why in ((None, "no warehouse"), ("wh1", "no scope")):
+            config = PortalConfig(profile="free", warehouse=warehouse, tables=tables)
+            summary = registry.summary(panel, PortalContext(tmp_path, config))
+            assert (summary.unset, summary.unread) == (True, False)
+            assert summary.reason.startswith(why)
 
 
 @pytest.fixture

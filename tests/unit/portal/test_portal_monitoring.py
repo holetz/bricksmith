@@ -112,7 +112,9 @@ def _ctx(tmp_path: Path, config: PortalConfig = CONFIG) -> PortalContext:
     return PortalContext(tmp_path, config, identity="ana", role=None)
 
 
-def test_the_panels_are_built_in_and_say_what_is_missing(tmp_path: Path) -> None:
+def test_the_panels_are_built_in_and_say_what_is_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "databrickscfg").write_text("[free]\n", encoding="utf-8")
+    monkeypatch.setenv("DATABRICKS_CONFIG_FILE", str(tmp_path / "databrickscfg"))
     assert "bricksmith.portal.panels.stability" in BUILTINS and "bricksmith.portal.panels.model_monitoring" in BUILTINS
     assert (STABILITY.section, MODELS.section) == ("engineering", "mlops")
     assert STABILITY.available(_ctx(tmp_path)) is None

@@ -14,7 +14,7 @@ from bricksmith.errors import ConfigError
 from bricksmith.portal.agent_sessions.claude import Claude
 from bricksmith.portal.agent_sessions.opencode import ACTIVE_SECONDS, OpenCode
 from bricksmith.portal.agent_sessions.scan import WORKTREES, roots, scan
-from bricksmith.portal.panel import Panel, Summary
+from bricksmith.portal.panel import Panel, Summary, WrongSetting
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -29,7 +29,10 @@ _KEYS = ("claude_home", "opencode_db", "opencode_url", "active_seconds")
 
 
 def sources(ctx: PortalContext) -> list[Source]:
-    """Build the two adapters from ``[portal.sessions]``; refuse an unknown key."""
+    """Build the two adapters from ``[portal.sessions]``; refuse an unknown key or a wrong value.
+
+    A declared store that is not there yet holds no session; one of the wrong kind, a file or a folder, is refused.
+    """
     table = ctx.config.tables.get(TABLE, {})
     unknown = sorted(set(table) - set(_KEYS))
     if unknown:
@@ -39,9 +42,23 @@ def sources(ctx: PortalContext) -> list[Source]:
     if not isinstance(active, int) or isinstance(active, bool) or active < 1:
         msg = "[portal.sessions] active_seconds must be a positive integer"
         raise ConfigError(msg)
-    claude_home = Path(table["claude_home"]).expanduser() if table.get("claude_home") else None
-    opencode_db = Path(table["opencode_db"]).expanduser() if table.get("opencode_db") else None
-    return [Claude(claude_home), OpenCode(opencode_db, str(table.get("opencode_url", "")), active)]
+    for key in ("claude_home", "opencode_db", "opencode_url"):
+        if key in table and not (isinstance(table[key], str) and table[key].strip()):
+            msg = f"[portal.sessions] {key} must be a non-empty string, not {table[key]!r}"
+            raise ConfigError(msg)
+    claude_home = Path(table["claude_home"]).expanduser() if "claude_home" in table else None
+    opencode_db = Path(table["opencode_db"]).expanduser() if "opencode_db" in table else None
+    url = table.get("opencode_url", "")
+    if claude_home and claude_home.exists() and not claude_home.is_dir():
+        msg = f"[portal.sessions] claude_home must be a folder, and {table['claude_home']!r} is not"
+        raise ConfigError(msg)
+    if opencode_db and opencode_db.is_dir():
+        msg = f"[portal.sessions] opencode_db must be a file, and {table['opencode_db']!r} is a folder"
+        raise ConfigError(msg)
+    if url and not url.startswith(("http://", "https://")):
+        msg = f"[portal.sessions] opencode_url must start with http:// or https://, not {url!r}"
+        raise ConfigError(msg)
+    return [Claude(claude_home), OpenCode(opencode_db, url, active)]
 
 
 def read_all(ctx: PortalContext) -> tuple[Scan, list[Path]]:
@@ -66,8 +83,12 @@ class Sessions(Panel):
     cli = "claude --resume <session> / opencode --session <session>  (run in the session's directory)"
 
     def available(self, ctx: PortalContext) -> str | None:
-        """Say why when neither harness has any storage on this machine."""
-        if not any(s.exists() for s in sources(ctx)):
+        """Say why when a setting is wrong or neither harness has any storage on this machine."""
+        try:
+            declared = sources(ctx)
+        except ConfigError as error:
+            return WrongSetting(error)
+        if not any(s.exists() for s in declared):
             return "no Claude Code or OpenCode session storage found on this machine"
         return None
 

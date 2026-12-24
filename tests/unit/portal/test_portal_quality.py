@@ -11,7 +11,7 @@ import pytest
 
 from bricksmith.app.guards import Refused
 from bricksmith.portal.config import PortalConfig
-from bricksmith.portal.panel import PortalContext, check
+from bricksmith.portal.panel import PortalContext, WrongSetting, check
 from bricksmith.portal.panels.quality import PANEL, Quality
 from bricksmith.portal.registry import BUILTINS, Registry
 from bricksmith.portal.work import WorkConflictError, WorkError
@@ -247,9 +247,13 @@ def test_measure_files_outside_the_project_are_not_read(tmp_path: Path) -> None:
     (tmp_path / "inside").mkdir()
     root = measured_project(tmp_path / "inside")
     (tmp_path / "outside.json").write_text(json.dumps([{"table": "t", "period": "p", "value": 1, "at": "2026-12-01"}]))
-    grid = panel().grid(context(root, measured(revisions="../outside.json", milestones="../outside.json")), {})
-    assert grid["revisions"]["tables"] == []
-    assert [d["state"] for d in grid["deliveries"]["items"]] == ["unmeasured"] * 3
+    for key in ("revisions", "milestones"):
+        ctx = context(root, measured(**{key: "../outside.json"}))
+        reason = panel().available(ctx)
+        assert isinstance(reason, WrongSetting)
+        assert f"{key} must be a file inside the project" in reason
+        with pytest.raises(Refused, match="inside the project"):
+            panel().grid(ctx, {})
 
 
 @pytest.mark.parametrize(
