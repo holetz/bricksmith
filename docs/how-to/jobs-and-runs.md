@@ -3,7 +3,7 @@ type: how-to
 title: "Jobs and runs in the portal"
 description: "How to keep a durable run log, write a neutral execution trace from any executor, and read the portal's Jobs and Runs screens, with the workers, the plan and the critical path of a run."
 resource: "src/bricksmith/ops/runlog.py, src/bricksmith/ops/trace.py, src/bricksmith/portal/jobsource.py, src/bricksmith/portal/panels/jobs.py, src/bricksmith/portal/panels/runs.py, src/bricksmith/portal/runplan.py"
-timestamp: "2026-12-23T20:30:00-03:00"
+timestamp: "2026-12-23T21:15:00-03:00"
 audience: both
 authority: current
 ---
@@ -94,10 +94,12 @@ validate is listed on the Runs screen with the reason; it never breaks the scree
 - **Workers** (*By worker*): one lane per process that ran a task, with the class its queue worker declared, its tasks on
   a time axis and its idle time, which is the gaps between its first and its last task. A lane reads *class not recorded*
   when no worker event names its process. A task that another worker took over is on both lanes: the first part is an
-  outline that ends where the second one starts, because the log does not say when the first worker stopped. A task
+  outline that ends where the second one starts, because the log does not say when the first worker stopped. An attempt
+  with no end in the log, which the same worker then started again, is an outline up to the new start. A task
   that an ended run left with no end in the log is an outline up to the end of the run. Idle time is then *at least*,
-  and it is *at most* when some task has no worker in the log. The view is there when the log names the process of a
-  task; without one, and for a trace file, the card says why and shows the plan.
+  and it is *at most* when some task has no worker in the log, or a time there that cannot be read; the card counts each
+  of the two. The view is there when the log names the process of a task; without one, and for a trace file, the card
+  says why and shows the plan.
 - **Plan versus actual** (*Against the plan*): one row per task; the planned interval is drawn as a dashed outline and the
   actual one as a filled bar. Tasks on the critical path are marked `◆` on the axis and in the table. The legend names the
   state of each colour.
@@ -107,17 +109,18 @@ validate is listed on the Runs screen with the reason; it never breaks the scree
 
 ### Where the critical path comes from
 
-The run log does not hold the dependencies of a run, only the fingerprint of its plan. The screen builds the plan again
-from the project's files, for the process's target, for no target and for each target of `bricksmith.toml`, on the day the
-run started, and uses its dependencies only when a fingerprint is the same as the run's. Then the path is written above
-the timeline, and the detail shows planned starts, weights and classes. In any other case the path and the planned starts
-are *not known*, with the reason: the tasks or the settings changed since, the run was of a part of the project, the
-project cannot be read, the log holds no fingerprint, or the log lost a task of the plan. A trace file carries its own
-dependencies, so its path is always known.
+The run log does not hold the dependencies of a run, only the fingerprint of its plan, on every event. The screen builds
+the plan again from the project's files, for the process's target, for no target and for each target of
+`bricksmith.toml`, on the day the run started, and uses its dependencies only when a fingerprint is the same as the
+run's. Then the path is written above the timeline, and the detail shows planned starts, weights and classes. In any
+other case the path and the planned starts are *not known*, with the reason: the tasks or the settings changed since, the
+run was of a part of the project, the project cannot be read, the log holds no fingerprint or more than one, or the log
+lost a task of the plan. A trace file carries its own dependencies, so its path is always known.
 
-The plan is built once per run, by a read of its own when a person opens the run. It takes about 5 ms per task and target.
-The periodic refresh, Home and the notifications never build it. **Read again** looks once more for a plan that did not
-match.
+The plan is built once per run, by a read of its own when a person opens the run. It takes about 2.4 ms per task for each
+target tried, measured once on a shared machine. The periodic refresh, Home and the notifications never build it: when a
+refresh brings a new latest run whose plan was not found before, or when the read of the plan failed, the screen says so
+and waits. **Read again** looks for the plan of that run, and once more for a plan that did not match.
 
 What is left of the path counts nothing for a finished task, the plan less the time so far for a running one and the whole
 plan for a pending one. It is *at least* while a task runs past its plan, it leaves out the tasks behind a failure and
