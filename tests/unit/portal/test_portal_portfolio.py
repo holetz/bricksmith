@@ -14,6 +14,8 @@ from bricksmith.portal.panel import Partial, PortalContext, check
 from bricksmith.portal.panels.portfolio import PANEL, Portfolio
 from bricksmith.portal.registry import BUILTINS, Registry
 from bricksmith.portal.work import (
+    Deliveries,
+    Delivery,
     Epic,
     EpicMember,
     Progress,
@@ -52,6 +54,10 @@ NODES = (
 class FakeWork:
     def __init__(self, *, nodes: tuple[ScheduleNode, ...] = NODES) -> None:
         self.nodes = nodes
+        self.found = Deliveries()
+
+    def deliveries(self, since: str) -> Deliveries:  # noqa: ARG002
+        return self.found
 
     def specs(self) -> list[SpecSummary]:
         return _specs()
@@ -385,3 +391,82 @@ def test_availability_reports_a_project_without_a_store(
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(portal_portfolio_ctx.project.parent))
     assert panel_over(FakeWork()).available(portal_portfolio_ctx) is None
     assert "no quenching launcher" in (Portfolio().available(portal_portfolio_ctx) or "")
+
+
+def _delivered(*days: int, **kw: Any) -> Deliveries:  # noqa: ANN401 - the other fields of the answer
+    items = tuple(
+        Delivery(str(n), f"2026-01-{10 + d:02d}", "2026-01-10", ("ui",) if n else ()) for n, d in enumerate(days)
+    )
+    return Deliveries(items, **kw)
+
+
+def _figures_of(found: Deliveries, ctx: PortalContext, **query: str) -> dict[str, Any]:
+    work = FakeWork()
+    work.found = found
+    return panel_over(work).deliveries(ctx, query)
+
+
+def test_the_median_needs_five_deliveries_with_both_dates(portal_portfolio_ctx: PortalContext) -> None:
+    five = _figures_of(_delivered(1, 2, 3, 4, 5), portal_portfolio_ctx)
+    assert (five["count"], five["dated"], five["median_days"], five["since"]) == (5, 5, 3, "2025-12-17")
+    assert not isinstance(five, Partial)
+    four = _figures_of(_delivered(1, 2, 3, 4), portal_portfolio_ctx)
+    assert (four["count"], four["median_days"]) == (4, None)
+    undated = replace(_delivered(1, 2, 3, 4, 5), items=(*_delivered(1, 2, 3, 4).items, Delivery("9", "2026-01-12")))
+    found = _figures_of(undated, portal_portfolio_ctx)
+    assert (found["count"], found["dated"], found["median_days"]) == (5, 4, None)
+    assert _figures_of(_delivered(1, 2, 3, 4, 5), portal_portfolio_ctx, tag="ui")["count"] == 4
+    empty = _figures_of(Deliveries(), portal_portfolio_ctx)
+    assert (empty["count"], empty["median_days"], empty["partial"], empty["unread"]) == (0, None, [], "")
+
+
+def test_a_cut_or_untold_read_of_the_deliveries_is_partial(portal_portfolio_ctx: PortalContext) -> None:
+    cut = _figures_of(_delivered(1, cut=True, untold=2, skipped=1), portal_portfolio_ctx)
+    assert isinstance(cut, Partial)
+    assert cut["partial"] == [
+        "the activity read was cut",
+        "2 specs archived without a readable outcome",
+        "1 stored lines could not be read as events",
+    ]
+
+
+def test_a_failed_read_of_the_deliveries_is_refused_and_leaves_the_rows(portal_portfolio_ctx: PortalContext) -> None:
+    class NoFeed(FakeWork):
+        def deliveries(self, since: str) -> Deliveries:  # noqa: ARG002
+            raise WorkError("sp-git-fetch", "the store did not answer")
+
+    panel = panel_over(NoFeed())
+    with pytest.raises(Refused) as failed:
+        panel.deliveries(portal_portfolio_ctx, {})
+    assert "the store did not answer" in str(failed.value)
+    assert panel.portfolio(portal_portfolio_ctx, {})["rows"]
+    assert panel.summary(portal_portfolio_ctx).state == "attention"  # the tray reads no deliveries
+
+
+def test_a_row_carries_owner_team_quarter_and_the_next_step(portal_portfolio_ctx: PortalContext) -> None:
+    class Owned(FakeWork):
+        def epic(self, spec_id: str) -> Epic:
+            found = super().epic(spec_id)
+            return replace(found, summary=replace(found.summary, owner="ana", team="orchard"))
+
+    nodes = (*NODES, ScheduleNode("10", target="2026-04-01", title="Portal epic"))
+    row, broken = panel_over(Owned(nodes=nodes)).portfolio(portal_portfolio_ctx, {})["rows"]
+    assert (row["owner"], row["team"], row["quarter"]) == ("ana", "orchard", "Q2 2026")
+    assert (row["next"], row["all_waiting"]) == ({"label": "S1", "title": "Board", "spec": "11"}, False)
+    assert (broken["owner"], broken["team"], broken["quarter"], broken["next"]) == (None, None, None, None)
+    tagged = panel_over(Owned()).portfolio(portal_portfolio_ctx, {"tag": "ui"})["rows"][0]
+    assert tagged["next"]["label"] == "S1"  # the epic's next step, though the row shows only the tagged members
+    bare = panel_over(FakeWork()).portfolio(portal_portfolio_ctx, {})["rows"][0]
+    assert (bare["owner"], bare["team"], bare["quarter"]) == (None, None, None)
+
+
+def test_an_epic_whose_open_specs_all_wait_has_no_next_step(portal_portfolio_ctx: PortalContext) -> None:
+    class Held(FakeWork):
+        def epic(self, spec_id: str) -> Epic:
+            found = super().epic(spec_id)
+            return replace(found, members=tuple(replace(m, waiting_on=("S0",)) for m in found.members))
+
+    row = panel_over(Held()).portfolio(portal_portfolio_ctx, {})["rows"][0]
+    assert (row["next"], row["all_waiting"]) == (None, True)
+    done = panel_over(Calm(NODES, done=4)).portfolio(portal_portfolio_ctx, {})["rows"][0]
+    assert (done["next"], done["all_waiting"]) == (None, False)
