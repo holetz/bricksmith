@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -317,6 +318,11 @@ def test_creator_and_parameters_are_read_and_a_secret_shows_its_name_only() -> N
     assert found["parameters_partial"] is False
     nothing = job_shape(NS(settings=None))
     assert (nothing["creator"], nothing["parameters"], nothing["tasks"]["count"]) == ("", [], 0)
+
+
+def test_the_list_is_read_without_the_sdk_installed(source: JobsSource, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "databricks.sdk.service.jobs", None)  # the import then raises
+    assert [j["name"] for j in source.jobs()["jobs"]] == ["Daily load", "Hourly refresh"]
 
 
 def test_one_read_lists_once_and_run_as_asks_for_one_job_of_the_bundle(source: JobsSource) -> None:

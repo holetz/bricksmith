@@ -21,7 +21,8 @@ from itertools import islice
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from bricksmith.errors import ValidationError
+from bricksmith.clients import import_extra
+from bricksmith.errors import MissingExtraError, ValidationError
 from bricksmith.ops.redact import redact_text, sensitive_key
 
 if TYPE_CHECKING:
@@ -275,10 +276,12 @@ def _listed(jobs_api: Any) -> Any:  # noqa: ANN401 - the SDK's jobs service or a
     The SDK client's own ``list`` (``JobsExt``) calls ``jobs.get`` for every job with ``has_more``, another bundle's
     too, lets one refused job fail the whole list and removes ``has_more``. The service's base ``list`` does neither.
     """
-    from databricks.sdk.service.jobs import JobsAPI  # noqa: PLC0415 - loaded where used
-
-    if isinstance(jobs_api, JobsAPI):
-        return JobsAPI.list(jobs_api, expand_tasks=True)
+    try:
+        service = import_extra("databricks.sdk.service.jobs", "sdk")
+    except MissingExtraError:  # without the SDK, ``jobs_api`` cannot be its service
+        return jobs_api.list(expand_tasks=True)
+    if isinstance(jobs_api, service.JobsAPI):
+        return service.JobsAPI.list(jobs_api, expand_tasks=True)
     return jobs_api.list(expand_tasks=True)
 
 

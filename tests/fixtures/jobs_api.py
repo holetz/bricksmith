@@ -6,11 +6,13 @@ import json
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
-import requests
-from databricks.sdk import WorkspaceClient
+import pytest
+
+requests = pytest.importorskip("requests")
+sdk = pytest.importorskip("databricks.sdk")
 
 if TYPE_CHECKING:
-    import pytest
+    from databricks.sdk import WorkspaceClient  # pyright: ignore[reportMissingImports]
 
 #: How many tasks one answer of the Jobs API carries.
 PAGE = 100
@@ -53,7 +55,7 @@ class JobsApi:
     def client(self, monkeypatch: pytest.MonkeyPatch) -> WorkspaceClient:
         """Answer every HTTP request of ``requests`` from here and return a real client."""
 
-        def request(_session: object, method: str, url: str, **kwargs: Any) -> requests.Response:  # noqa: ANN401
+        def request(_session: object, method: str, url: str, **kwargs: Any) -> Any:  # noqa: ANN401
             status, body = self.answer(method, url, kwargs.get("params"))
             response = requests.Response()
             response.status_code, response.url = status, url
@@ -63,4 +65,4 @@ class JobsApi:
             return response
 
         monkeypatch.setattr(requests.Session, "request", request)
-        return WorkspaceClient(host="https://example.invalid", token="not-a-token", auth_type="pat")  # noqa: S106
+        return sdk.WorkspaceClient(host="https://example.invalid", token="not-a-token", auth_type="pat")  # noqa: S106

@@ -23,7 +23,6 @@ from bricksmith.portal.panels.runs import TRACES, Runs
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session, link
-from tests.fixtures.jobs_api import JobsApi
 from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.portal.browser.harness import serve
 from tests.unit.portal.test_portal_costs import DAILY, FakeSql
@@ -506,12 +505,10 @@ def test_the_job_says_who_runs_it_and_what_it_is_made_of(page: Page, jobs_runs_s
     page.shot("jobs-what-a-job-is")
 
 
-def test_the_sdk_client_shows_a_job_over_100_tasks_as_a_floor(
-    page: Page, jobs_runs_served: Portal, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    api = JobsApi({1: ("Big planting", "demo", 130)})
-    client: Any = api.client(monkeypatch)
-    jobs_runs_served.fake = client.jobs
+def test_a_job_the_list_cut_at_100_tasks_is_a_floor(page: Page, jobs_runs_served: Portal) -> None:
+    daily = jobs_runs_served.fake.jobs[0]  # as the base list answers: the first 100 tasks and ``has_more``
+    daily.settings.tasks = [SimpleNamespace(python_wheel_task=SimpleNamespace())] * 100
+    daily.has_more = True
     page.sign_in("#/jobs")
     expect(page.page.locator("[data-job='1'] td").first).to_contain_text("at least 100 tasks", use_inner_text=True)
     expect(page.page.locator("[data-job='1'] td").last).to_have_text("serverless (first 100)")
