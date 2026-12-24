@@ -98,6 +98,42 @@ def test_numbered_and_set_in_lists_are_read_and_a_comment_mark_in_a_text_hides_n
     assert found["skipped"] == 1
 
 
+@pytest.mark.parametrize(
+    "items",
+    [
+        *(f"{' ' * n}* **Bud** — a.\n{' ' * n}* **Sap** — b.\n" for n in (1, 2, 3)),
+        "  * **Bud** — a.\n\n  * **Sap** — b.\n",
+        "  * **Bud** —\n    a.\n  * **Sap** — b.\n",
+        "  1. **Bud** — a.\n  2. **Sap** — b.\n",
+        "* **Bud** — a.\n * **Sap** — b.\n",
+        "10. **Bud** — a.\n   11. **Sap** — b.\n",
+    ],
+    ids=["one space", "two", "three", "blank between", "continuation", "ordered", "after a flush one", "wide marker"],
+)
+def test_an_item_set_in_by_less_than_the_content_of_the_one_above_is_its_sibling(tmp_path: Path, items: str) -> None:
+    _write(tmp_path, f"## Terms\n\n{items}")
+    assert glossary.read(tmp_path) == {
+        "present": True,
+        "terms": [{"term": "Bud", "definition": "a."}, {"term": "Sap", "definition": "b."}],
+        "skipped": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        "* **Bud** — a.\n  * **Sap** — b.\n",
+        "  * **Bud** — a.\n\n    * **Sap** — b.\n",
+        "* **Bud** — a.\n\t* **Sap** — b.\n",
+    ],
+    ids=["flush", "set in", "tab"],
+)
+def test_a_nested_item_stays_in_the_definition_above(tmp_path: Path, items: str) -> None:
+    _write(tmp_path, f"## Terms\n\n{items}")
+    found = glossary.read(tmp_path)
+    assert (found["terms"], found["skipped"]) == ([{"term": "Bud", "definition": "a. **Sap** — b."}], 0)
+
+
 def test_a_long_line_of_marks_is_read_at_once(tmp_path: Path) -> None:
     for mark in ("[", "<!--", " "):
         _write(tmp_path, "# " + mark * 25_000 + "x\n* **Bud** — " + mark * 25_000 + "x\n")

@@ -28,7 +28,7 @@ _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _FENCE = re.compile(r"^\s{0,3}(```|~~~)")
 # a comment opens a line and may span several, or opens and closes inside one: "<!--" in the middle of a text is text
 _COMMENT = re.compile(r"^[ \t]*<!--.*?(?:-->|\Z)|<!--(?:(?!<!--)[^\n])*?-->", re.DOTALL | re.MULTILINE)
-_ITEM = re.compile(r"^(?:[-*+]|\d{1,9}[.)])\s+(.*)$")
+_ITEM = re.compile(r"^( *)((?:[-*+]|\d{1,9}[.)])\s+)(.*)$")  # the indent, the marker and its space, the content
 _NESTED = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _OPENS = ("**", "__", "[")
 _TERM = re.compile(r"^(?:\*\*(.+?)\*\*|__(.+?)__|\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\))\s*(.*)$")
@@ -112,10 +112,13 @@ def _terms_section(lines: list[str]) -> list[str] | None:
 def _blocks(lines: list[str]) -> Iterator[tuple[str, str]]:
     """Yield each top-level list item with its continuation lines (``item``) and each table body row (``row``)."""
     item: list[str] = []
-    blank, table = False, 0
+    blank, table, content = False, 0, 0
     for line in [*lines, "#"]:
-        # the first item of a list may be set in by up to three spaces; after it, a set-in line belongs to the item
-        found = _ITEM.match(line if item or line.startswith("    ") else line.lstrip(" "))
+        # as CommonMark has it: set in by less than the open item's content, a marker starts a sibling, else it is
+        # nested; with no item open, one set in by four or more is code
+        found = _ITEM.match(line.expandtabs(4))
+        if found and len(found[1]) >= (content if item else 4):
+            found = None
         indented = line[:1] in (" ", "\t")
         ends = found or _HEADING.match(line) or line == "#" or line.startswith(("|", ">")) or (blank and not indented)
         if item and ends and line.strip():
@@ -125,7 +128,10 @@ def _blocks(lines: list[str]) -> Iterator[tuple[str, str]]:
         if table > 2:  # noqa: PLR2004 - a header and its rule come first
             yield "row", line
         if found:
-            item = [found.group(1).strip()]
+            indent, marker = found[1], found[2]
+            spaced = len(marker) - len(marker.rstrip())
+            content = len(indent) + (len(marker) if spaced <= 4 else len(marker.rstrip()) + 1)  # noqa: PLR2004
+            item = [found[3].strip()]
         elif item and line.strip():
             item.append(_NESTED.sub("", line).strip())
         blank = not line.strip()

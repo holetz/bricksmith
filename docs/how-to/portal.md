@@ -276,8 +276,8 @@ The **Support** section holds these screens, which need no workspace, and **Abou
   command. The search box filters that table by any of those words; a section card narrows it to the section.
   A **Glossary** card shows the terms of the project's `docs/glossary.md`, which the same search box filters. A term is
   a list item with the term in bold or as a link, then a dash or a colon and its definition
-  (`* **Spine** — the population of keys.`); under a `Terms` heading, only that section is read, and an entry of another
-  shape there is counted as left out. The text is shown as text, and of its links only web addresses stay links. The
+  (`* **Spine** — the population of keys.`); under a `Terms` heading, only that section is read, and a list entry or a
+  table row of another shape there is counted as left out (a plain paragraph is not). The text is shown as text, and of its links only web addresses stay links. The
   file is read only when it is a file inside the project of at most 256 KB; otherwise the card says why.
 - **Settings** shows one group at a time, picked from a side list. It reads `bricksmith.toml` and edits the profile name, warehouse id, enabled panels, refresh interval,
   desktop notifications, the default AI provider and the default provider's model. **Preview change** shows the edit as
