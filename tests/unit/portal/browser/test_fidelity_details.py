@@ -218,9 +218,18 @@ def test_refresh_bars_and_run_bars_take_the_colours_of_their_legend(visitor: Pag
         go(visitor, "runs", run)
         dress(visitor, theme)
         legend = page.locator("[data-test=timeline-legend]").evaluate(LEGEND)
-        assert set(legend) == {"planned", *states}
+        assert set(legend) == {"planned duration, from the actual start", *states}
         drawn = page.locator("[data-test=timeline]").evaluate(DRAWN_BARS)
         assert drawn == {state: legend[state] for state in states}
+    go(visitor, "runs", "w1")
+    dress(visitor, theme)
+    legend = page.locator("[data-test=timeline-legend]").evaluate(LEGEND)
+    lanes = page.locator("[data-lane-task]").evaluate_all(
+        "(all) => all.map((r) => [r.dataset.state, getComputedStyle(r).fill])"
+    )
+    assert lanes
+    assert {state for state, _ in lanes} == set(legend)
+    assert [colour for _, colour in lanes] == [legend[state] for state, _ in lanes]
     assert visitor.console == []
 
 

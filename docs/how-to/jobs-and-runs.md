@@ -1,9 +1,9 @@
 ---
 type: how-to
 title: "Jobs and runs in the portal"
-description: "How to keep a durable run log, write a neutral execution trace from any executor, and read the portal's Jobs and Runs screens with the plan-versus-actual timeline."
-resource: "src/bricksmith/ops/runlog.py, src/bricksmith/ops/trace.py, src/bricksmith/portal/jobsource.py, src/bricksmith/portal/panels/jobs.py, src/bricksmith/portal/panels/runs.py"
-timestamp: "2026-12-23T21:00:00-03:00"
+description: "How to keep a durable run log, write a neutral execution trace from any executor, and read the portal's Jobs and Runs screens: who runs a job and what it is made of, and the workers, the plan-versus-actual timeline and the critical path of a run."
+resource: "src/bricksmith/ops/runlog.py, src/bricksmith/ops/trace.py, src/bricksmith/portal/jobsource.py, src/bricksmith/portal/panels/jobs.py, src/bricksmith/portal/panels/runs.py, src/bricksmith/portal/runplan.py"
+timestamp: "2026-12-23T23:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -77,10 +77,11 @@ A project's own queue, a Databricks job or any script can feed the timeline by w
 ```
 
 Offsets are seconds from `started`, so lanes from different clocks line up; `actual_start`/`actual_end` are `null`
-until they happen. States are `pending`, `running`, `succeeded`, `failed`, `blocked`, `skipped` and `not-run`.
+until they happen. A task may say where its planned duration comes from in `planned_from` (`history`, `run`, `file`,
+`default` or `skip`); without it, a duration the file gives is `file` and a missing one is `default`. States are `pending`, `running`, `succeeded`, `failed`, `blocked`, `skipped` and `not-run`.
 `bricksmith.ops.trace` validates a file (`load_trace`), derives a trace from a run-log run (`Trace.from_run`, with the
 planned start of each task scheduled from its dependencies and expected durations), and answers `critical_path` (the
-longest planned chain) and `progress` (done, total, failed, blocked, running, pending). A trace file that does not
+longest planned chain), `remaining_path` (what is left of it for a running run) and `progress` (done, total, failed, blocked, running, pending). A trace file that does not
 validate is listed on the Runs screen with the reason; it never breaks the screen.
 
 ## The Runs screen
@@ -90,15 +91,44 @@ validate is listed on the Runs screen with the reason; it never breaks the scree
 - **Head**: the run id, its state, the tasks that ran (succeeded or failed) of the total with the others by
   state, the elapsed time, origin and start, and the run picker.
 - **Figures**: the number of tasks in each state. Stuck tasks are called out below them.
-- **Plan versus actual**: one row per task; the planned interval is drawn as a dashed outline and the actual one as a
-  filled bar. Tasks on the critical path are marked `◆` on the axis and in the table, and the path is written out
-  above the chart; the legend below it names the state of each colour.
+- **Workers** (*By worker*): one lane per process that ran a task, with the class its queue worker declared, its tasks on
+  a time axis and its idle time, which is the gaps between its first and its last task. A lane reads *class not recorded*
+  when no worker event names its process. A task that another worker took over is on both lanes: the first part is an
+  outline that ends where the second one starts, because the log does not say when the first worker stopped. An attempt
+  with no end in the log, which the same worker then started again, is an outline up to the new start. A task
+  that an ended run left with no end in the log is an outline up to the end of the run. Idle time is then *at least*,
+  and it is *at most* when some task has no worker in the log, or a time there that cannot be read; the card counts each
+  of the two. The view is there when the log names the process of a task; without one, and for a trace file, the card
+  says why and shows the plan.
+- **Plan versus actual** (*Against the plan*): one row per task; the planned interval is drawn as a dashed outline and the
+  actual one as a filled bar. Tasks on the critical path are marked `◆` on the axis and in the table. The legend names the
+  state of each colour.
 - **Tasks**: a table filtered by state and by task id or lane, with attempts, actual and planned duration and the start
-  against the plan. The chosen task's side detail has its dependencies, the tasks it blocked and its error.
+  against the plan. For a running run its head says what is left of the critical path. The chosen task's side detail has
+  where its planned duration comes from, its weight and worker class, its dependencies, the tasks it blocked and its error.
+
+### Where the critical path comes from
+
+The run log does not hold the dependencies of a run, only the fingerprint of its plan, on every event. The screen builds
+the plan again from the project's files, for the process's target, for no target and for each target of
+`bricksmith.toml`, on the day the run started, and uses its dependencies only when a fingerprint is the same as the
+run's. Then the path is written above the timeline, and the detail shows planned starts, weights and classes. In any
+other case the path and the planned starts are *not known*, with the reason: the tasks or the settings changed since, the
+run was of a part of the project, the project cannot be read, the log holds no fingerprint or more than one, or the log
+lost a task of the plan. A trace file carries its own dependencies, so its path is always known.
+
+The plan is built once per run, by a read of its own when a person opens the run. It takes about 2.4 ms per task for each
+target tried, measured once on a shared machine. The periodic refresh, Home and the notifications never build it: when a
+refresh brings a new latest run whose plan was not found before, or when the read of the plan failed, the screen says so
+and waits. **Read again** looks for the plan of that run, and once more for a plan that did not match.
+
+What is left of the path counts nothing for a finished task, the plan less the time so far for a running one and the whole
+plan for a pending one. It is *at least* while a task runs past its plan, it leaves out the tasks behind a failure and
+counts them, and it says how many of its tasks use the default of one minute.
 
 For a run-log run, each task's planned duration is the one it took in the last earlier run where it succeeded; with no
-such run, the one it took in this run; with neither, one minute. A trace file gives its own, or one minute when it gives
-none. The screen says which rule applies below the task table.
+such run, the one it took in this run; with neither, one minute. A task the plan skips takes none. A trace file gives its
+own, or one minute when it gives none.
 
 The summary is `attention` while a run ended in failure in the last 24 hours, however many runs came after it, or a task
 is **stuck** — running for more than twice its expected duration and at least an hour — and each of those is an inbox
