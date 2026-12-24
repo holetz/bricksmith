@@ -176,17 +176,19 @@ function Legend({ targets, bars }) {
     <span>◆ critical: on the critical path</span>${targets ? html`<span><i class="swatch swatch-target" aria-hidden="true"></i>Epic target</span>` : null}</p>`;
 }
 
-const names = (list, partial) => (list.length
+const names = (list, why) => (list.length
   ? list.slice(0, 3).map((b) => `#${b.id} ${b.title}`).join(" · ") + (list.length > 3 ? ` · and ${list.length - 3} more` : "")
-  : partial ? "not known while an epic could not be read" : "none");
+  : why || "none");
 
 function Figures({ data }) {
   const late = data.bars.filter((b) => b.slip_days && !["done", "dropped"].includes(b.state));
   const blocked = data.bars.filter((b) => b.state === "blocked");
-  const partial = data.unreadable.length > 0; // what a spec of an unread epic waits on is not known
+  // what a spec of an unread epic waits on is not known, nor which spec of unread tasks is blocked
+  const why = [data.unreadable.length ? "an epic could not be read" : "", data.tasks_unread ? "tasks were not all read" : ""]
+    .filter(Boolean).join(" and ");
   return html`<${KpiRow} data-test="gantt-figures">
     <${Kpi} label="Slipping specs on the calendar" value=${late.length} tone=${late.length ? "critical" : undefined} text=${names(late)} />
-    <${Kpi} label="Blocked specs on the calendar" value=${atLeast(blocked.length, partial) ?? "—"} tone=${blocked.length ? "critical" : undefined} text=${names(blocked, partial)} />
+    <${Kpi} label="Blocked specs on the calendar" value=${atLeast(blocked.length, why) ?? "—"} tone=${blocked.length ? "critical" : undefined} text=${names(blocked, why && `not known while ${why}`)} />
     <${Kpi} label="Open specs without dates" value=${data.undated.length} text="listed below, not on the calendar" /><//>`;
 }
 

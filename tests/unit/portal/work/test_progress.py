@@ -272,3 +272,90 @@ def test_every_member_status_of_the_launcher_keeps_its_boxes_or_says_why_not(
     assert (member["checked"], member["total"], member["tasks_unread"]) == expected
     assert member["age_days"] is None
     assert "unchecked" not in epic["progress"]
+
+
+def test_a_board_of_sixty_cards_gives_each_its_age_and_progress_in_calls_of_twenty(
+    store: tuple[Path, Callable[..., None]],  # noqa: F811
+) -> None:
+    repo, run = store
+    expected: dict[str, tuple[int, dict[str, int]]] = {}
+    for n in range(1, 61):
+        run("new", f"s{n}", "--title", f"Bed {n}")
+        done, total = n % 4 + 1, n % 4 + 1 + n % 3
+        _tasks(run, str(n), *(f"- [{'x' if i < done else ' '}] 1.{i + 1} Weed" for i in range(total)))
+        expected[str(n)] = (0, {"done": done, "total": total})
+    run("push")
+    work = _source(repo)
+    real, asked = work._run, []  # noqa: SLF001
+
+    def spy(args: list[str], stdin: str | None = None) -> tuple[int, object]:
+        asked.append(args)
+        return real(args, stdin)
+
+    work._run = spy  # type: ignore[method-assign]  # noqa: SLF001
+    board = Tasks(cast("Any", work)).board(PortalContext(repo, None), {})  # type: ignore[arg-type]
+    assert not isinstance(board, Partial)
+    assert {i: (c["age_days"], c["progress"]) for i, c in _cards(board).items()} == expected
+    counted = [args[args.index("--specs") + 1].split(",") for args in asked if "--specs" in args]
+    assert [len(ids) for ids in counted] == [20, 20, 20]
+    assert sorted(i for ids in counted for i in ids) == sorted(expected)
+    assert sorted(args[0] for args in asked) == ["list", "rank", "status", "status", "status"]  # none per card
+
+
+def test_an_unmerged_member_whose_tasks_were_not_read_is_unchecked_for_the_health_too(
+    store: tuple[Path, Callable[..., None]],  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo, run = store
+    run("new", "grove", "--title", "Plant the grove", "--level", "epic")
+    run("new", "m2", "--title", "Graft the pears")
+    run("link", "add", "1", "2")
+    _close(run, "2")
+    run("record", "2", "pr", "--set", "number=7", "--set", "url=https://example.invalid/pr/7")
+    run("push")
+    _gh(tmp_path, monkeypatch)
+    work, ctx = _source(repo), PortalContext(repo, None)  # type: ignore[arg-type]
+    _older(work)
+    epic = Tasks(cast("Any", work)).epic(ctx, {"id": "1"})
+    assert [m["status"] for m in epic["members"]] == ["unmerged"]
+    assert (epic["progress"]["unchecked"], epic["health"]["key"]) == (1, "unread")
+    found = Portfolio(cast("Any", work)).portfolio(ctx, {})
+    assert (found["figures"]["unchecked"], found["rows"][0]["health"]["key"]) == (1, "unread")
+
+
+def test_an_epic_with_a_blocked_member_box_has_no_blocked_bar_of_its_own(
+    store: tuple[Path, Callable[..., None]],  # noqa: F811
+) -> None:
+    repo, run = store
+    run("new", "grove", "--title", "Plant the grove", "--level", "epic")
+    run("new", "m2", "--title", "Graft the pears")
+    run("link", "add", "1", "2")
+    _tasks(run, "1", "- [!] S1 Graft the pears \u2014 spec: #2")
+    run("target", "1", "2030-01-01")
+    run("push")
+    # the store branch counts the member's box and the launcher does not; only the launcher reads the dates
+    work = GitStoreSource(repo)
+    work.schedule = _source(repo).schedule  # type: ignore[method-assign]
+    rows = {s.id: s for s in work.specs()}
+    assert (rows["1"].is_epic, rows["1"].blocked, rows["1"].stage != "blocked") == (True, 1, True)
+    assert [w.spec for w in work.waiting()] == []
+    ctx = PortalContext(repo, None)  # type: ignore[arg-type]
+    bars = {b["id"]: b["state"] for b in Portfolio(cast("Any", work)).gantt(ctx, {})["bars"]}
+    assert bars["1"] == "open"
+
+
+def test_blocked_tasks_not_read_leave_the_summaries_saying_that_not_all_is_known(
+    store: tuple[Path, Callable[..., None]],  # noqa: F811
+) -> None:
+    repo, run = store
+    run("new", "grove", "--title", "Plant the grove", "--level", "epic")
+    run("new", "m2", "--title", "Graft the pears")
+    run("link", "add", "1", "2")
+    run("push")
+    work = _source(repo)
+    _older(work)
+    ctx = PortalContext(repo, None)  # type: ignore[arg-type]
+    for panel in (Tasks(cast("Any", work)), Portfolio(cast("Any", work))):
+        summary = panel.summary(ctx)
+        assert (summary.state, summary.waiting, summary.unread) == ("unknown", 0, True), panel.id

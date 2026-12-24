@@ -704,3 +704,24 @@ def test_the_epic_shows_progress_and_age_of_each_member(page: Page) -> None:
     expect(page.page.locator("tr[data-member=S2] [data-test=member-age]")).to_have_text("—")
     page.shot("tasks-epic-progress")
     assert page.console == []
+
+
+def test_an_epic_with_tasks_not_read_never_says_that_nothing_waits(page: Page) -> None:
+    work = _work(page)
+    real = work.epic
+
+    def unread(ref: str) -> Any:  # noqa: ANN401 - the fake's epic
+        found = real(ref)
+        reason = "work-timeout: launcher exceeded 30s"
+        return replace(found, members=tuple(replace(m, tasks_unread=reason, status="open") for m in found.members))
+
+    work.epic = unread  # type: ignore[method-assign]
+    work.waiting = list  # type: ignore[method-assign]
+    page.sign_in("#/tasks/epic%3A10")
+    waits = page.page.locator("[data-test=epic-waits]")
+    expect(waits).to_contain_text("Not known")
+    expect(waits).to_contain_text("not read")
+    expect(waits).not_to_contain_text("nothing waits")
+    expect(waits).not_to_contain_text("0 decisions")
+    page.shot("tasks-epic-waits-unread")
+    assert page.console == []

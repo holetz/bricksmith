@@ -19,7 +19,7 @@ const HEALTH = [["clear", "On track"], ["blocked", "Blocked"], ["slipping", "Sli
   ["unread", "Not known"], ["empty", "No specs"], ["unreadable", "Unreadable"]];
 const partsOf = (counts) => [...STATES, UNREAD].map(([kind, tone, word]) => [tone, counts[kind] || 0, word]);
 // What a count of an epic's specs leaves beside it: those given up and those whose state was not read.
-const asideOf = (c) => `${c.unread ? ` · ${c.unread} not read` : ""}${c.dropped ? ` · ${c.dropped} dropped` : ""}`;
+const asideOf = (c) => `${c.unread ? ` · ${c.unread} not read` : ""}${c.unchecked ? ` · tasks of ${c.unchecked} not read` : ""}${c.dropped ? ` · ${c.dropped} dropped` : ""}`;
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const epicHref = (id) => route("tasks", "epic:" + id);
 

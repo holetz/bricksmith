@@ -234,7 +234,7 @@ class Tasks(Panel):
             return Summary("attention" if count else "ok", count, text, self.source)
         said = f"at least {count} waiting for a decision" if count else "decisions not all known"
         text = f"{len(specs)} open · {said} · tasks of {specs_word(missed['count'])} not read"
-        return Summary("attention" if count else "unknown", count, text, self.source)
+        return Summary("attention" if count else "unknown", count, text, self.source, unread=True)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         """List the approvals and decisions waiting, each opening its spec, and one item when tasks were not read."""
@@ -417,11 +417,7 @@ class Tasks(Panel):
             for m in found.members
         ]
         # A closed or dropped member is not among the open specs: its boxes are one more read, taken only here.
-        closed = [
-            m["spec"]
-            for m in members
-            if m["spec"] and m["total"] is None and (m["kind"] in ("done", "dropped") or m["status"] == "unmerged")
-        ]
+        closed = [m["spec"] for m in members if m["spec"] and m["total"] is None and m["kind"] in ("done", "dropped")]
         if closed:
             try:
                 counted = self.work(ctx).tasks_of(closed)

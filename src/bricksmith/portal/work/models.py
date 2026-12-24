@@ -39,6 +39,11 @@ class SpecSummary:
     #: Why the boxes could not be counted: not a zero.
     tasks_unread: str = ""
 
+    @property
+    def stuck(self) -> bool:
+        """Tell whether it is blocked: its stage says so, or a task is. An epic's boxes speak of its members."""
+        return self.stage == "blocked" or bool(self.blocked and not self.is_epic)
+
 
 @dataclass(frozen=True)
 class Task:
@@ -247,6 +252,6 @@ def waiting_in(specs: Iterable[SpecSummary]) -> list[WaitingItem]:
             continue
         if s.stage == "ready" and "spec:approved" not in s.records:
             items.append(WaitingItem(s.id, "approval", "ready and not approved"))
-        elif s.stage == "blocked" or (s.blocked and not s.is_epic):  # an epic's boxes speak of its members
+        elif s.stuck:
             items.append(WaitingItem(s.id, "decision", "blocked and needs a decision"))
     return items

@@ -331,7 +331,9 @@ class Portfolio(Panel):
             r["health"]["key"] == "late" or (r["past_target"] and r["health"]["key"] != "done") for r in found["rows"]
         )
         state = "attention" if worse else "unknown" if partial else "ok"
-        return Summary(state, risk, " · ".join(p for p in parts if p), self.source)
+        said = " · ".join(p for p in parts if p)
+        # blocked tasks not read: what is at risk is not all known, so no surface says that nothing waits
+        return Summary(state, risk, said, self.source, unread=bool(unchecked))
 
     # -- reads --------------------------------------------------------------------------
 
@@ -405,7 +407,7 @@ class Portfolio(Panel):
             tagged = self._tagged(ctx, tag)
             opened = self._open_epics(ctx)
             rows = work.specs()
-            stages = {s.id: "blocked" if s.blocked else s.stage for s in rows}
+            stages = {s.id: "blocked" if s.stuck else s.stage for s in rows}
             uncounted = any(s.tasks_unread for s in rows if s.phase == "plans")
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
             _refuse(error)

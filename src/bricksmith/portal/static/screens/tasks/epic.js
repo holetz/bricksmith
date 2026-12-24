@@ -284,14 +284,18 @@ function Figures({ epic: e, waves, stale }) {
   const waiting = e.members.filter((m) => m.waits);
   const { done, total, ready, unchecked } = e.progress;
   const blocked = blockedIn(e);
-  const floor = atLeast(blocked, unchecked);
+  const hidden = (unchecked || 0) + (e.progress.unread || 0); // members that may wait or be blocked, unread
+  const floor = atLeast(blocked, hidden);
+  const known = atLeast(waiting.length, hidden);
+  const unseen = hidden ? `${plural(hidden, "spec")} not read` : "";
   return html`<${KpiRow} data-test="progress">
     <${Kpi} label="Specs done" value=${`${done} of ${total}`}><${SegBar} parts=${partsOf(e.members)} /><//>
     <${Kpi} label="Waves done" value=${`${closed} of ${waves.length}`} text=${`${floor === null ? "blocked: not known" : `${floor} blocked`} · ${ready} ready to start`} />
     ${e.critical_path.length ? html`<${Kpi} label="Critical path" value=${plural(e.critical_path.length, "spec")} text=${e.critical_path.join(" → ")} />` : null}
     <div class=${"kpi" + (waiting.length ? " kpi-waits" : "")} data-test="epic-waits"><span class="kpi-label">Waiting for you</span>
-      <span class="kpi-value">${plural(waiting.length, "decision")}</span>
-      <span class="kpi-text">${waiting.length ? waiting.map((m) => `#${m.spec} ${m.waits.kind}`).join(" · ") : stale ? "nothing waited at the last read that answered" : "nothing waits"}</span></div><//>`;
+      <span class="kpi-value">${known === null ? "Not known" : `${known} ${waiting.length === 1 ? "decision" : "decisions"}`}</span>
+      <span class="kpi-text">${waiting.length ? [...waiting.map((m) => `#${m.spec} ${m.waits.kind}`), unseen].filter(Boolean).join(" · ")
+        : unseen || (stale ? "nothing waited at the last read that answered" : "nothing waits")}</span></div><//>`;
 }
 
 export function EpicView({ panel, id, tick }) {

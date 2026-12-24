@@ -380,16 +380,25 @@ class QuenchingCliSource:
     def _with_tasks(self, members: tuple[EpicMember, ...]) -> tuple[EpicMember, ...]:
         """Add each open member's boxes and age, from the same reads as the board; a blocked box makes it blocked.
 
-        A closed, dropped or unknown member is left as the composition sends it.
+        A closed, dropped or unknown member is left as the composition sends it. An ``unmerged`` one is archived, so
+        it is not among the open specs: its boxes are one more read.
         """
         try:
             found, failed = {s.id: s for s in self.specs()}, ""
         except WorkError as error:
             found, failed = {}, one_line(str(error))
+        counted = self.tasks_of([m.spec for m in members if m.status == "unmerged" and m.spec])
         out = []
         for member in members:
-            # `unmerged` is archived like a closed one: its boxes are read with theirs.
-            if member.status in ("done", "dropped", "unmerged", *NOT_KNOWN) or not member.spec:
+            if member.status == "unmerged" and member.spec:
+                boxes = counted[member.spec]
+                out.append(
+                    replace(member, tasks_unread=failed or NOT_COUNTED)
+                    if boxes is None
+                    else replace(member, checked=boxes["checked"], total=boxes["total"])
+                )
+                continue
+            if member.status in ("done", "dropped", *NOT_KNOWN) or not member.spec:
                 out.append(member)
                 continue
             spec = found.get(member.spec)

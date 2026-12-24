@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 import uvicorn
-from playwright.sync_api import expect
+from playwright.sync_api import Route, expect
 
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panels.portfolio import Portfolio
@@ -534,4 +534,23 @@ def test_blocked_tasks_not_read_are_said_on_the_portfolio_and_the_gantt(
     page.page.goto(f"{page.portal.url}/#/portfolio/gantt")
     expect(page.page.locator("[data-test=tasks-unread]")).to_contain_text("Which specs are blocked was not all read")
     page.shot("gantt-tasks-unread")
+    assert page.console == []
+
+
+def test_the_gantt_never_says_no_spec_is_blocked_over_tasks_not_read(portfolio_over: Callable[..., Page]) -> None:
+    page = portfolio_over(Uncounted(), date(2025, 1, 15))
+
+    def none_known(route: Route) -> None:
+        # every epic read and no bar known to be blocked: only the tasks not read keep "none" from being said
+        sent = route.fetch()
+        data = sent.json()
+        data["unreadable"] = []
+        data["bars"] = [{**bar, "state": "open"} for bar in data["bars"]]
+        route.fulfill(response=sent, json=data)
+
+    page.page.route(re.compile(r"/gantt(\?|$)"), none_known)
+    page.sign_in("#/portfolio/gantt")
+    figures = page.page.locator("[data-test=gantt-figures]")
+    expect(figures).to_contain_text("not known while tasks were not all read", use_inner_text=True)
+    expect(figures).to_contain_text("—", use_inner_text=True)
     assert page.console == []
