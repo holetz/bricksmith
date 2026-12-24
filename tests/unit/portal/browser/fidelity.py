@@ -196,6 +196,14 @@ def _jobs() -> Jobs:
     fake = FakeJobs()
     for job in fake.jobs:
         job.settings.name = stretch(job.settings.name)
+        job.creator_user_name = f"{stretch('germination', glue='.')[:60]}@example.com"
+        job.settings.tasks = [SimpleNamespace(notebook_task=SimpleNamespace(warehouse_id=None))] * 100
+        job.settings.tasks[0] = SimpleNamespace(new_cluster=SimpleNamespace())
+        job.has_more = True
+        job.settings.parameters = [
+            SimpleNamespace(name=stretch("accession", glue="_")[:60], default=stretch("viability", glue="/")),
+            SimpleNamespace(name="vault_token", default="never-shown"),
+        ]  # fmt: skip
     return Jobs(lambda _profile: SimpleNamespace(jobs=fake), sdk=True)
 
 

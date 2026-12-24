@@ -4,11 +4,12 @@
 lists the bundle's jobs — a job belongs to the bundle when its deployment metadata path holds ``/.bundle/<name>/``, the
 name read from ``bundle.name`` in ``databricks.yml`` (:func:`bundle_name`); without a name every job the profile sees,
 capped — with their recent runs, the runs that failed in the last 24 hours and the next scheduled run, computed from
-the Quartz cron expression in the job's time zone (:func:`next_fire`). The API lists runs by start and keeps 60 days of
-them; a failure counts by its end, so each job is read until its runs prove that no older one ended inside the window,
-or up to :data:`RUNS_READ`, and the answer says when that was not enough (``partial``). :meth:`JobsSource.run_now` and
-:meth:`JobsSource.repair` start a run or repair the failed tasks of one; every answer carries the equivalent
-``databricks jobs`` command.
+the Quartz cron expression in the job's time zone (:func:`next_fire`). The same list call carries each job's creator,
+tasks, compute and parameters (:func:`job_shape`); only :meth:`JobsSource.run_as` asks for one job. The API lists runs
+by start and keeps 60 days of them; a failure counts by its end, so each job is read until its runs prove that no older
+one ended inside the window, or up to :data:`RUNS_READ`, and the answer says when that was not enough (``partial``).
+:meth:`JobsSource.run_now` and :meth:`JobsSource.repair` start a run or repair the failed tasks of one; every answer
+carries the equivalent ``databricks jobs`` command.
 """
 
 from __future__ import annotations
@@ -20,7 +21,9 @@ from itertools import islice
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from bricksmith.errors import ValidationError
+from bricksmith.clients import import_extra
+from bricksmith.errors import MissingExtraError, ValidationError
+from bricksmith.ops.redact import redact_text, sensitive_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -35,6 +38,11 @@ RUNS_PER_PAGE = 25
 #: How many runs of one job are read, at most, to cover :data:`FAILURE_WINDOW`.
 RUNS_READ = 4 * RUNS_PER_PAGE
 FAILURE_WINDOW = timedelta(hours=24)
+#: How many tasks or parameters of one job the list answer carries, at most.
+ARRAY_CAP = 100
+#: The task types that run on serverless jobs compute when the task names no cluster
+#: (https://docs.databricks.com/aws/en/jobs/compute).
+_SERVERLESS_TASKS = ("notebook_task", "spark_python_task", "python_wheel_task", "spark_jar_task", "dbt_task")
 #: The results of a run that did execute, so a job with one run at a time had finished every older run before it.
 _EXECUTED = frozenset({"SUCCESS", "SUCCESS_WITH_FAILURES", "FAILED", "TIMEDOUT"})
 _RUNNING = frozenset({"PENDING", "QUEUED", "RUNNING", "TERMINATING", "BLOCKED", "WAITING_FOR_RETRY"})
@@ -211,6 +219,72 @@ def _when(millis: object) -> str:
     return datetime.fromtimestamp(millis / 1000, UTC).isoformat(timespec="seconds")
 
 
+def _task_compute(task: object, clusters: dict[str, object], *, cut: bool) -> str:
+    """Return the compute one task runs on, or ``""`` when the task does not say (a warehouse, a pipeline, none).
+
+    ``cut`` says not every job cluster was read, so a key that is not among ``clusters`` says nothing either.
+    """
+    for field, kind in (("existing_cluster_id", "existing cluster"), ("new_cluster", "job cluster")):
+        if getattr(task, field, None):
+            return kind
+    if key := getattr(task, "job_cluster_key", None):
+        cluster = clusters.get(key)
+        if cluster is None:
+            return "" if cut else "job cluster"
+        serverless = getattr(cluster, "serverless_compute", None) or getattr(cluster, "serverless_compute_id", None)
+        return "serverless" if serverless else "job cluster"
+    if nested := getattr(getattr(task, "for_each_task", None), "task", None):
+        return _task_compute(nested, clusters, cut=cut)
+    if getattr(getattr(task, "notebook_task", None), "warehouse_id", None):
+        return ""
+    return "serverless" if any(getattr(task, kind, None) for kind in _SERVERLESS_TASKS) else ""
+
+
+def _parameter(parameter: object) -> dict[str, Any]:
+    """Return a job parameter: its name and default, the default ``None`` when the name looks like a secret."""
+    name = str(getattr(parameter, "name", "") or "")
+    default = None if sensitive_key(name) else redact_text(str(getattr(parameter, "default", "") or ""))
+    return {"name": name, "default": default}
+
+
+def job_shape(job: object) -> dict[str, Any]:
+    """Return who created a job and what it is made of, as far as one listed job says."""
+    settings = getattr(job, "settings", None)
+    more = bool(getattr(job, "has_more", False))
+    tasks = list(getattr(settings, "tasks", None) or [])
+    parameters = list(getattr(settings, "parameters", None) or [])
+    clusters = {c.job_cluster_key: c for c in getattr(settings, "job_clusters", None) or []}
+    cut = more and len(tasks) >= ARRAY_CAP
+    found = [_task_compute(task, clusters, cut=more) for task in tasks]
+    kinds = sorted(set(found) - {""})
+    return {
+        "creator": str(getattr(job, "creator_user_name", "") or ""),
+        "tasks": {"count": len(tasks), "partial": cut},
+        "compute": {
+            "kind": "mixed" if len(kinds) > 1 else "".join(kinds),
+            "other": found.count(""),
+            "partial": cut,
+        },
+        "parameters": [_parameter(p) for p in parameters],
+        "parameters_partial": more and len(parameters) >= ARRAY_CAP,
+    }
+
+
+def _listed(jobs_api: Any) -> Any:  # noqa: ANN401 - the SDK's jobs service or a fake
+    """Return the list answer as the platform sends it: the first 100 tasks of each job, ``has_more`` kept.
+
+    The SDK client's own ``list`` (``JobsExt``) calls ``jobs.get`` for every job with ``has_more``, another bundle's
+    too, lets one refused job fail the whole list and removes ``has_more``. The service's base ``list`` does neither.
+    """
+    try:
+        service = import_extra("databricks.sdk.service.jobs", "sdk")
+    except MissingExtraError:  # without the SDK, ``jobs_api`` cannot be its service
+        return jobs_api.list(expand_tasks=True)
+    if isinstance(jobs_api, service.JobsAPI):
+        return service.JobsAPI.list(jobs_api, expand_tasks=True)
+    return jobs_api.list(expand_tasks=True)
+
+
 class JobsSource:
     """Read a bundle's jobs and runs, and start or repair runs, through one workspace client."""
 
@@ -300,7 +374,7 @@ class JobsSource:
         uncovered: list[str] = []
         jobs: list[dict[str, Any]] = []
         capped = False
-        for job in self.workspace.jobs.list(expand_tasks=False) or []:
+        for job in _listed(self.workspace.jobs) or []:
             if not self._mine(job):
                 continue
             if len(jobs) >= self.cap:
@@ -322,6 +396,7 @@ class JobsSource:
                 "job_id": job_id, "name": name,
                 "schedule": self._schedule(settings), "runs": runs,
                 "last_state": runs[0]["state"] if runs else "no-run",
+                **job_shape(job),
                 "command": self.command_run_now(job_id) if isinstance(job_id, int) else "",
             })  # fmt: skip
         return {
@@ -331,6 +406,14 @@ class JobsSource:
             "partial": capped or bool(uncovered), "uncovered": sorted(uncovered, key=str.lower), "runs_read": RUNS_READ,
             "running": sum(r["state"] == "running" for j in jobs for r in j["runs"][:1]),
         }  # fmt: skip
+
+    def run_as(self, job_id: int) -> str | None:
+        """Return who the job runs as (``""`` when the answer has none), or ``None`` for a job outside the bundle.
+
+        One ``jobs.get``: the list answer does not carry it.
+        """
+        job = self.workspace.jobs.get(job_id=job_id)
+        return str(getattr(job, "run_as_user_name", "") or "") if self._mine(job) else None
 
     def command_run_now(self, job_id: int) -> str:
         """Return the CLI command equivalent to :meth:`run_now`."""
@@ -354,6 +437,16 @@ class JobsSource:
 
 
 __all__ = [
-    "FAILURE_WINDOW", "JOB_CAP", "RUNS_PER_JOB", "RUNS_PER_PAGE", "RUNS_READ", "JobsSource", "Quartz", "bundle_name",
-    "next_fire", "run_state",
-]  # fmt: skip
+    "ARRAY_CAP",
+    "FAILURE_WINDOW",
+    "JOB_CAP",
+    "RUNS_PER_JOB",
+    "RUNS_PER_PAGE",
+    "RUNS_READ",
+    "JobsSource",
+    "Quartz",
+    "bundle_name",
+    "job_shape",
+    "next_fire",
+    "run_state",
+]
