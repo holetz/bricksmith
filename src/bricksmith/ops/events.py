@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import IO, TYPE_CHECKING, Any, Protocol
 
-from bricksmith.errors import BricksmithError
+from bricksmith.errors import BricksmithError, ValidationError
 from bricksmith.ops.redact import redact_text, redact_value
 
 if TYPE_CHECKING:
@@ -209,10 +209,16 @@ class RunEvents:
         self.sink_failures = 0
 
     def emit(self, kind: str, **values: Any) -> None:  # noqa: ANN401 - Event keyword values
-        """Emit one event; extras go to redacted ``fields``. Sink errors are counted, never raised."""
+        """Emit one event; extras go to redacted ``fields``. An error, building or delivering it, is never raised."""
+        try:
+            self.sink.emit(self._event(kind, **values))
+        except Exception:  # noqa: BLE001 - observability must not fail the run
+            self.sink_failures += 1
+
+    def _event(self, kind: str, **values: Any) -> Event:  # noqa: ANN401 - Event keyword values
         extras = values.pop("fields", {})
         error = values.pop("error", None)
-        event = Event(
+        return Event(
             kind=kind,
             run_id=self.run_id,
             plan_fingerprint=self.plan_fingerprint,
@@ -222,13 +228,30 @@ class RunEvents:
             fields=redact_value(extras, self.secrets),
             **values,
         )
-        try:
-            self.sink.emit(event)
-        except Exception:  # noqa: BLE001 - observability must not fail the run
-            self.sink_failures += 1
+
+
+def events_of_run(
+    events: EventSink | RunEvents | None, plan_fingerprint: str, *, run_id: str | None, environment: str = ""
+) -> RunEvents | None:
+    """Return the one :class:`RunEvents` a run emits through: the given one as it is, or one built on the given sink.
+
+    A given :class:`RunEvents` keeps its own environment, clock and secrets. One made for another plan, or for another
+    run than ``run_id`` (``None``: the caller named no run, so any fits), is refused with both values.
+    """
+    if events is None:
+        return None
+    if not isinstance(events, RunEvents):
+        return RunEvents(events, plan_fingerprint, environment=environment, run_id=run_id)
+    asked = (("run id", events.run_id, run_id), ("plan fingerprint", events.plan_fingerprint, plan_fingerprint))
+    wrong = [f"{name} {has!r} is not this run's {want!r}" for name, has, want in asked if want and has != want]
+    if wrong:
+        msg = f"the given RunEvents is another run's: {'; '.join(wrong)}; pass its sink instead"
+        raise ValidationError(msg)
+    return events
 
 
 __all__ = [
     "CONFIGURATION", "ERROR_CLASSES", "MISSING_INPUT", "PLATFORM", "STATISTICAL_ALERT", "TASK_FAILURE", "Event",
     "EventSink", "JsonLinesSink", "ListSink", "LoggingSink", "RunEvents", "classify_error", "describe_error",
+    "events_of_run",
 ]  # fmt: skip

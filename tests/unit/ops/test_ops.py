@@ -17,7 +17,7 @@ import pytest
 
 from bricksmith.cli.main import main
 from bricksmith.context import ExecutionContext
-from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, ConfigError
+from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, ConfigError, ValidationError
 from bricksmith.graph import load_graph
 from bricksmith.ops import (
     ERROR_CLASSES,
@@ -31,6 +31,7 @@ from bricksmith.ops import (
     ListSink,
     LoggingSink,
     OpsConfigError,
+    RunEvents,
     StatisticalAlertError,
     TableStats,
     WebhookAdapter,
@@ -161,6 +162,22 @@ def test_sinks_json_lines_logging_and_a_broken_sink_never_fails_the_run(
 
     report = run_plan(plan, project_root=tmp_path, execution=CTX, table_io=InMemoryTableIO(), events=Broken())
     assert report.ok
+
+
+def test_run_plan_uses_the_run_events_it_is_given(tmp_path: Path) -> None:
+    project(tmp_path)
+    plan = build_plan(load_graph(tmp_path, context=CTX), roots=["main.sales.side"])
+    stream = io.StringIO()
+    given = RunEvents(JsonLinesSink(stream), plan.fingerprint, environment="qa", run_id="run-7")
+    run_plan(plan, project_root=tmp_path, execution=CTX, table_io=InMemoryTableIO(), events=given)
+    lines = [json.loads(line) for line in stream.getvalue().splitlines()]
+    assert [line["kind"] for line in lines] == ["run_started", "task_started", "task_finished", "run_finished"]
+    assert {(e["run_id"], e["plan_fingerprint"], e["environment"]) for e in lines} == {
+        ("run-7", plan.fingerprint, "qa")
+    }
+    with pytest.raises(ValidationError, match=r"run id 'run-7' is not this run's 'run-8'"):
+        run_plan(plan, project_root=tmp_path, execution=CTX, table_io=InMemoryTableIO(), events=given, run_id="run-8")
+    assert len(stream.getvalue().splitlines()) == 4
 
 
 def test_error_classes_are_distinct() -> None:

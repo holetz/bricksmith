@@ -61,8 +61,9 @@ class FakePool:
         self.stopped.append(worker_id)
 
 
+@pytest.mark.parametrize("form", ["a sink", "a RunEvents"])
 def test_the_loop_starts_for_ready_work_logs_each_cycle_and_ends_when_terminal(
-    caplog: pytest.LogCaptureFixture,
+    caplog: pytest.LogCaptureFixture, form: str
 ) -> None:
     plan = Plan(Selection(), "g", (entry("a"), entry("b", "a")))
     store = MemoryQueueStore()
@@ -70,6 +71,7 @@ def test_the_loop_starts_for_ready_work_logs_each_cycle_and_ends_when_terminal(
     clock = [1000.0]
     pool = FakePool(clock)
     sink = ListSink()
+    events = sink if form == "a sink" else RunEvents(sink, plan.fingerprint, run_id="run-1")
     script = iter(["claim a", "finish a", "claim b", "finish b"])
 
     def step(_seconds: float) -> None:
@@ -84,7 +86,7 @@ def test_the_loop_starts_for_ready_work_logs_each_cycle_and_ends_when_terminal(
     with caplog.at_level(logging.INFO, logger="bricksmith.runner.launcher"):
         report = run_launcher(
             plan, store, pool, run_id="run-1", settings=SETTINGS, durations={"a": 100.0, "b": 100.0},
-            poll_seconds=0, clock=lambda: clock[0], wait=step, events=RunEvents(sink, "fp", run_id="run-1"),
+            poll_seconds=0, clock=lambda: clock[0], wait=step, events=events,
         )  # fmt: skip
 
     assert pool.started == ["w1"]
@@ -92,6 +94,7 @@ def test_the_loop_starts_for_ready_work_logs_each_cycle_and_ends_when_terminal(
     assert report.stopped == ("w1",)
     assert report.cycles == 4
     assert [e.kind for e in sink.events] == ["launcher_cycle"] * 4
+    assert {(e.run_id, e.plan_fingerprint) for e in sink.events} == {("run-1", plan.fingerprint)}
     assert sink.events[0].fields["starts"][0]["reason"].startswith("backlog")
     assert any("cycle 1: start 1" in r.getMessage() for r in caplog.records)
     assert any("every task is terminal" in r.getMessage() for r in caplog.records)
@@ -134,6 +137,19 @@ def test_an_unfrozen_queue_is_refused() -> None:
     plan = Plan(Selection(), "g", (entry("a"),))
     with pytest.raises(ValidationError, match="freeze the plan"):
         run_launcher(plan, MemoryQueueStore(), FakePool([0.0]), run_id="none", settings=SETTINGS, durations={})
+
+
+def test_events_made_for_another_run_are_refused_before_a_worker_starts() -> None:
+    plan = Plan(Selection(), "g", (entry("a"),))
+    store = MemoryQueueStore()
+    freeze_plan(plan, store, "run-1")
+    pool = FakePool([0.0])
+    with pytest.raises(ValidationError, match=r"'run-2' is not this run's 'run-1'"):
+        run_launcher(
+            plan, store, pool, run_id="run-1", settings=SETTINGS, durations={},
+            events=RunEvents(ListSink(), plan.fingerprint, run_id="run-2"),
+        )  # fmt: skip
+    assert pool.started == []
 
 
 def test_stoppable_wait_ends_a_worker_only_once_stopped() -> None:
