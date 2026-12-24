@@ -68,6 +68,12 @@ function Worktrees({ sessions, roots, chosen, pick, partial, unlisted }) {
     })}</ul><//>`;
 }
 
+// The tokens in the context at the last reply, or why they are not known; nothing for a source that records totals only.
+const context = (s) => {
+  if (s.context != null) return [["Context", `${s.context.toLocaleString("en")} tokens at the last reply`]];
+  return s.context_gap ? [["Context", `— · ${s.context_gap}`]] : [];
+};
+
 function Detail({ session: s }) {
   return html`<${Card} data-test="detail">
     <div class="detail-head">
@@ -81,6 +87,7 @@ function Detail({ session: s }) {
       ["Directory", html`<code>${s.directory}</code>`],
       ["Last activity", when(s.last_activity)],
       ["Subagents", s.subagents],
+      ...context(s),
       ["Tokens", s.tokens == null ? "—" : s.tokens.toLocaleString("en")],
       ["Cost", s.cost == null ? "—" : money(s.cost)],
     ]} />
