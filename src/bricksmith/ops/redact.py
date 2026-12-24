@@ -42,12 +42,17 @@ _NON_SECRET_PASS_PREFIXES = (
     "im",
 )
 _OPEN_PASS = "(?<=[a-z])" + "".join(f"(?<!^{w})(?<![^a-z]{w})" for w in _NON_SECRET_PASS_PREFIXES) + "pass"
+_CONNECTION_WORD = r"conn(?:ection)?[._-]?str(?:ing)?s?(?-i:(?![a-z]))"
+_SAS_WORD = r"(?-i:(?<![A-Za-z])[Ss][Aa][Ss]|(?<=[a-z])S(?:as|AS))(?-i:(?![a-z]))"  # never "disaster"
+_CONNECTION = re.compile(_CONNECTION_WORD, re.IGNORECASE)
+_REST_OF_LINE = re.compile(r"[^\r\n]*")
 _KEYWORD = (
     r"(?:(?-i:(?<![a-z])|(?<=[a-z])(?=[A-Z]))"
     r"(?:pass(?:word|wd|phrase|code)?s?|pwd|secrets?|token|credentials?|authorization|(?:api[ _-]?|private[_-]?)key"
-    r"|(?:access|account|encryption|signing)[_-]?key)"
+    r"|(?:access|account|encryption|signing)[._-]?key)"
     rf"|{_OPEN_PASS}|(?<=[a-z])pwd"
-    r"|(?:secrets?|token)(?:[_-]?key)?|secretkeys?|passwords?|passwds?|passphrases?|apikeys?)(?-i:(?![a-z]))"
+    r"|(?:secrets?|token)(?:[_-]?key)?|secretkeys?|passwords?|passwds?|passphrases?|apikeys?"
+    rf"|{_CONNECTION_WORD}|{_SAS_WORD})(?-i:(?![a-z]))"
 )
 _SEP = r"[ \t]*(?:=>|:=|==|=|:)[ \t]*"
 _HEADER = re.compile(
@@ -232,6 +237,9 @@ def _mask_assignments(text: str) -> str:
             replacement = (REDACTED, _block_scalar_end(text, block.end(), match.start()))
         elif quoted := _quoted_value(text, prefix.end() if (prefix := _PREFIX.match(text, i)) else i):
             replacement = quoted
+        elif _CONNECTION.search(match.group()):  # its parts are split by ";": the whole line is the value
+            end = _REST_OF_LINE.match(text, i).end()  # pyright: ignore[reportOptionalMemberAccess] - matches empty
+            replacement = (REDACTED, end) if end > i else None
         elif _after_semicolon(text, match.start()):
             bare = _SEMICOLON_VALUE.match(text, i)
             replacement = (REDACTED, bare.end()) if bare else None
