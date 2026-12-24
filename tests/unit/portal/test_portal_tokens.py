@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -38,6 +39,8 @@ NAMES = frozenset(
 #: A property, key, attribute or variable that holds a colour, by its name: `fill`, `borderTopColor`, `text-shadow`.
 HOLDER = r"[\w-]*(?:colou?r|background|fill|stroke|shadow|border|outline|gradient)[\w-]*"
 STRING = r"\"[^\"\n]*\"|'[^'\n]*'|`[^`$]*`"
+#: The names that are also the words of a light: a state, unless a constant holds the word by itself.
+LIGHTS = frozenset({"red", "yellow", "green"})
 
 
 def _named(value: str) -> list[str]:
@@ -90,12 +93,28 @@ def _in_script(text: str) -> list[str]:
     return found
 
 
+def _held(text: str) -> list[str]:
+    """Return the named colours a script holds in a text of their own: in a constant, a list or an argument of a call.
+
+    Nothing here says the text is a colour, so the name of a light counts only when a constant holds it by itself; a
+    text that is compared with or looked up by is a word.
+    """
+    text = re.sub(rf"[=!]==?\s*(?:{STRING})|(?:{STRING})\s*[=!]==?|(?<=[\w)\]])\[(?:{STRING})\]", " ", text)
+    constants = re.findall(rf"\b(?:const|let|var)\s+[\w$]+\s*=\s*({STRING})", text)
+    found = [value[1:-1] for value in constants if value[1:-1].lower() in LIGHTS]
+    return found + [v[1:-1] for v in re.findall(STRING, text) if v[1:-1].lower() in NAMES - LIGHTS]
+
+
 def colours(name: str, text: str) -> list[str]:
     """Return the colours ``text`` writes itself, in the sheet, script or page called ``name``."""
     text = re.sub(r"/\*.*?\*/|<!--.*?-->", "", text, flags=re.DOTALL)
     if name.endswith(".js"):
         text = re.sub(r"^\s*//.*$", "", text, flags=re.MULTILINE)
-    return re.findall(f"{HEX}|{FUNCTION}", text) + (_in_sheet(text) if name.endswith(".css") else _in_script(text))
+    if name.endswith(".css"):
+        return re.findall(f"{HEX}|{FUNCTION}", text) + _in_sheet(text)
+    # the two readings of a script see the same colour, so it counts once
+    named = Counter(_in_script(text)) | Counter(_held(text) if name.endswith(".js") else [])
+    return re.findall(f"{HEX}|{FUNCTION}", text) + list(named.elements())
 
 
 def test_the_served_tokens_are_the_design_build_projection() -> None:
@@ -154,6 +173,10 @@ def test_the_colour_check_knows_every_named_colour(name: str) -> None:
         'el.setAttribute("stroke", "navy");',
         'html`<rect class="bar" fill=${on ? "gold" : t.bar} />`',
         'const css = "display: flex; color: linen";',
+        'const LATE = "tomato";',
+        'const LATE = "red";',
+        'const INKS = ["plum", "x"];',
+        'draw(context, "navy");',
     ],
 )
 def test_the_colour_check_reads_scripts(text: str) -> None:
@@ -182,6 +205,8 @@ def test_the_colour_check_reads_pages(text: str) -> None:
         'html`<p title="border">The red limit, in snow and linen</p>`',
         'const o = { fill: "none", stroke: "currentColor", color: "transparent" };',
         'const help = "green up to: 3, red beyond: 4";',
+        'const LIST = ["name", "red", "yellow"]; count("green"); const late = tone === "red";',
+        'const tone = found ? "plum-coloured" : "";',
     ],
 )
 def test_the_colour_check_leaves_ordinary_words(text: str) -> None:

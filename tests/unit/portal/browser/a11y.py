@@ -17,10 +17,12 @@ The contrast check leaves out these texts, and no other:
   tooltip of a drawing, a script, a style sheet): there is nothing to see until a test opens the state that draws it;
 - the labels of an SVG drawing, what a field holds and its placeholder: their colour is not the ``color`` of a text on
   the page, so ``INK`` in ``fidelity.py`` measures them, on every built-in route;
-- what a canvas or an image draws (the axes of a monitoring chart, a project's logo): pixels, which neither check reads.
+- what a chart draws on its canvas (axes, legends, cells): ``CHARTS`` in ``fidelity.py`` measures the colours given to
+  the chart against its background;
+- what an image draws (a project's logo): pixels, which no check reads.
 
-Only the opacity of the text's own element counts. An opacity of 0 counts as 1, so a control that shows only under the
-pointer is measured as it looks when shown.
+The opacity of the text's element and of each of its ancestors counts. An opacity of 0 counts as 1, so a control that
+shows only under the pointer is measured as it looks when shown.
 """
 
 # ruff: noqa: E501 - the embedded JavaScript keeps its own line lengths
@@ -42,8 +44,9 @@ from tests.unit.portal.browser.harness import TOKEN, Harness
 if TYPE_CHECKING:
     from pathlib import Path
 
-#: What both checks below share: the name of an element and the contrast of its text over what is behind it.
-_CONTRAST = """
+#: What every contrast check shares: the name of an element, the colour behind it and the ratio of an ink over it, faded
+#: by the opacity of the element and of each of its ancestors.
+CONTRAST = """
   const label = (el) => `${el.tagName.toLowerCase()}${el.id ? "#" + el.id : ""}${el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\\s+/)[0] : ""}`;
   const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
   const rgba = (css) => {
@@ -69,17 +72,24 @@ _CONTRAST = """
     const [r, g, b] = c.slice(0, 3).map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
-  const contrast = (el) => {
-    const style = getComputedStyle(el), bg = background(el);
-    const fg = over(rgba(style.color).map((v, i) => (i === 3 ? v * (parseFloat(style.opacity) || 1) : v)), bg);
+  const ratio = (el, ink, under) => {
+    let fg = over(ink, under), bg = under;
+    // an element with an opacity fades its text and its own background together into what lies behind it
+    for (let n = el; n; n = n.parentElement) {
+      const opacity = parseFloat(getComputedStyle(n).opacity);
+      if (!(opacity > 0 && opacity < 1)) continue;
+      const behind = n.parentElement ? background(n.parentElement) : [255, 255, 255, 1];
+      [fg, bg] = [fg, bg].map((c) => c.map((v, i) => (i === 3 ? 1 : v * opacity + behind[i] * (1 - opacity))));
+    }
     const [hi, lo] = [lum(fg), lum(bg)].sort((x, y) => y - x);
     return (hi + 0.05) / (lo + 0.05);
   };
+  const contrast = (el) => ratio(el, rgba(getComputedStyle(el).color), background(el));
 """
 
 _CHECK = (
     "() => {"
-    + _CONTRAST
+    + CONTRAST
     + """
   const out = [];
   const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) &&
@@ -132,9 +142,9 @@ _CHECK = (
     const unseen = el.closest(".sr-only");
     if (unseen && unseen.offsetWidth <= 1 && unseen.offsetHeight <= 1) continue;
     checked.add(el);
-    const ratio = contrast(el);
+    const found = contrast(el);
     // one limit for every size: the portal's design asks more of large text than the 3:1 of WCAG AA
-    if (ratio < 4.5) out.push(`low contrast ${ratio.toFixed(2)} on ${label(el)}: "${node.nodeValue.trim().slice(0, 30)}"`);
+    if (found < 4.5) out.push(`low contrast ${found.toFixed(2)} on ${label(el)}: "${node.nodeValue.trim().slice(0, 30)}"`);
   }
   return out;
 }
@@ -145,12 +155,12 @@ _CHECK = (
 #: The skip link while it has the keyboard's focus: it is inside the window, and its text reads at 4.5:1.
 _SKIP_LINK = (
     "(el) => {"
-    + _CONTRAST
+    + CONTRAST
     + """
   if (!el.matches(":focus-visible")) return [`the keyboard does not reach ${label(el)}`];
-  const out = [], at = el.getBoundingClientRect(), ratio = contrast(el);
+  const out = [], at = el.getBoundingClientRect(), found = contrast(el);
   if (at.left < 0 || at.top < 0 || at.right > innerWidth || at.bottom > innerHeight) out.push(`${label(el)} is out of sight with the focus on it`);
-  if (ratio < 4.5) out.push(`low contrast ${ratio.toFixed(2)} on the focused ${label(el)}: "${el.textContent.trim().slice(0, 30)}"`);
+  if (found < 4.5) out.push(`low contrast ${found.toFixed(2)} on the focused ${label(el)}: "${el.textContent.trim().slice(0, 30)}"`);
   return out;
 }
 """

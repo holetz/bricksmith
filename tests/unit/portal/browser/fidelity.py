@@ -14,7 +14,7 @@ import datetime as dt
 import json
 import socket
 import threading
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
@@ -24,6 +24,7 @@ import uvicorn
 from bricksmith.app.access import Access
 from bricksmith.mlops.store import ModelStore
 from bricksmith.portal import jobsource, monitoring
+from bricksmith.portal.assistant import Assistant, ConversationStore, Limits
 from bricksmith.portal.bi.semantic import Model
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.models import StoreRegistry
@@ -41,6 +42,8 @@ from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
 from bricksmith.portal.work import Epic, Schedule, SpecDetail, SpecSummary, WorkError
 from tests.unit.app.browser.harness import FakeModel, FakeSettings, FakeStability, Probe
+from tests.unit.portal.browser.a11y import CONTRAST
+from tests.unit.portal.browser.assistant_harness import PROVIDERS, Fake
 from tests.unit.portal.browser.harness import TOKEN, Harness, Point
 from tests.unit.portal.browser.test_costs import NOW as COSTS_NOW
 from tests.unit.portal.browser.test_quality import ENTRY, REVISIONS
@@ -291,6 +294,10 @@ class Everything(Harness):
             self.registry, project=project, allowed_hosts=(f"127.0.0.1:{self.port}",), session=self.session,
             config=PortalConfig(profile="free", warehouse="wh1", refresh_seconds=refresh_seconds, tables=tables),
             access=Access(local_author="ana@example.com"),
+            assistant=lambda portal: Assistant(
+                portal, limits=Limits(), store_for=lambda _who: ConversationStore(root / "state"),
+                make=lambda _name: Fake(), providers=lambda: PROVIDERS,
+            ),
         )  # fmt: skip
         self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
         self._thread = threading.Thread(target=self.server.run, daemon=True)
@@ -314,28 +321,14 @@ LAYOUT = """
 #: The text the shared accessibility check does not read: SVG labels over the shape drawn under them, what a field holds
 #: and its placeholder. A label is measured at its two ends and its middle, over the last filled shape there. A disabled
 #: field is left out, as every disabled control is (``a11y.py`` lists what the two checks leave out, and why).
-INK = """
-() => {
+INK = (
+    "() => {"
+    + CONTRAST
+    + """
   const out = [];
-  const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-  const rgba = (css) => {
-    canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = "#000"; canvas.fillStyle = css; canvas.fillRect(0, 0, 1, 1);
-    const d = canvas.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255];
-  };
-  const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3])).concat(1);
-  const behind = (el) => {
-    const stack = [];
-    for (let n = el; n; n = n.parentElement) stack.push(rgba(getComputedStyle(n).backgroundColor));
-    return stack.reverse().reduce((under, layer) => over(layer, under), [255, 255, 255, 1]);
-  };
-  const light = (c) => {
-    const [r, g, b] = c.map((v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  };
-  const say = (what, ink, under) => {
-    const [hi, lo] = [light(over(ink, under)), light(under)].sort((a, b) => b - a);
-    const ratio = (hi + 0.05) / (lo + 0.05);
-    if (ratio < 4.5) out.push(`${what} reads at ${ratio.toFixed(2)}`);
+  const say = (el, what, ink, under) => {
+    const found = ratio(el, ink, under);
+    if (found < 4.5) out.push(`${what} reads at ${found.toFixed(2)}`);
   };
   const seen = (el) => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden";
   const off = (el) => el.closest("[disabled], [aria-disabled=true]");
@@ -346,26 +339,131 @@ INK = """
       if (text.tagName !== "text" || !text.textContent.trim()) return;
       const box = text.getBoundingClientRect();
       for (const x of [box.left + 1, (box.left + box.right) / 2, box.right - 1]) {
-        let under = behind(svg);
+        let under = background(svg);
         for (const shape of drawn.slice(0, at)) {
           const style = getComputedStyle(shape), b = shape.getBoundingClientRect();
           if (shape.tagName === "text" || style.fill === "none" || style.display === "none") continue;
           const y = (box.top + box.bottom) / 2;
           if (b.left <= x && x <= b.right && b.top <= y && y <= b.bottom) under = over(rgba(style.fill), under);
         }
-        say(`the label "${text.textContent.trim().slice(0, 30)}"`, rgba(getComputedStyle(text).fill), under);
+        say(text, `the label "${text.textContent.trim().slice(0, 30)}"`, rgba(getComputedStyle(text).fill), under);
       }
     });
   }
   for (const field of document.querySelectorAll("input:not([type=checkbox]):not([type=radio]), select, textarea")) {
     if (!seen(field) || off(field)) continue;
     const name = field.getAttribute("aria-label") || field.dataset.test || field.name || field.tagName;
-    say(`what "${name}" holds`, rgba(getComputedStyle(field).color), behind(field));
-    if (field.placeholder) say(`the placeholder of "${name}"`, rgba(getComputedStyle(field, "::placeholder").color), behind(field));
+    say(field, `what "${name}" holds`, rgba(getComputedStyle(field).color), background(field));
+    if (field.placeholder) say(field, `the placeholder of "${name}"`, rgba(getComputedStyle(field, "::placeholder").color), background(field));
   }
   return [...new Set(out)];
 }
 """
+)
+
+#: The text a chart draws on its canvas, from the colours the chart was given and the background behind it, never from
+#: pixels: axis labels and names, legends, the zoom slider's and the light scale's words, the labels of a series (a heat map
+#: cell over the colour of its light) and of a mark. The argument names the charts the route has to show.
+CHARTS = (
+    "(expected) => {"
+    + CONTRAST
+    + """
+  const out = [];
+  const hosts = [...document.querySelectorAll("[_echarts_instance_]")].filter((h) => h.getClientRects().length);
+  for (const name of expected || []) {
+    if (!hosts.some((h) => h.dataset.test === name)) out.push(`the chart "${name}" is not on the screen`);
+  }
+  for (const host of hosts) {
+    const option = window.echarts.getInstanceByDom(host).getOption(), under = background(host);
+    let measured = 0;
+    const say = (what, ink, behind = under) => {
+      measured += 1;
+      const found = ink ? ratio(host, rgba(ink), behind) : 0;
+      if (found < 4.5) out.push(`${what} of the chart "${host.dataset.test}" reads at ${found.toFixed(2)}`);
+    };
+    const shown = (part) => part && part.show !== false;
+    for (const kind of ["xAxis", "yAxis"]) {
+      for (const axis of (option[kind] || []).filter(shown)) {
+        if (shown(axis.axisLabel)) say(`the labels of the ${kind}`, axis.axisLabel.color);
+        if (axis.name) say(`the name of the ${kind}`, (axis.nameTextStyle || {}).color);
+      }
+    }
+    for (const legend of (option.legend || []).filter((l) => shown(l) && (l.data || []).length)) {
+      say("the legend", (legend.textStyle || {}).color);
+    }
+    for (const scale of (option.visualMap || []).filter(shown)) say("the light scale", (scale.textStyle || {}).color);
+    for (const zoom of (option.dataZoom || []).filter((z) => z.type === "slider" && shown(z))) {
+      say("the zoom slider", (zoom.textStyle || {}).color);
+    }
+    const scale = (option.visualMap || [])[0];
+    option.series.forEach((series) => {
+      const label = series.label || {};
+      (series.data || []).forEach((item, at) => {
+        const own = (item && item.label) || {};
+        if (!(own.show ?? label.show)) return;
+        const given = own.formatter || label.formatter;
+        const text = typeof given === "function" ? given({ value: item.value, data: item, dataIndex: at }) : item.value;
+        if (text === "" || text === undefined || text === null) return;
+        let behind = under;
+        const piece = series.type === "heatmap" && scale.pieces.find((p) => p.value === item.value[2]);
+        if (piece) behind = over(rgba(piece.color), under);
+        say(`the label "${text}"`, own.color || label.color, behind);
+      });
+      const mark = series.markPoint;
+      if (mark && (mark.data || []).length) say("the label of a mark", (mark.label || {}).color, over(rgba(mark.itemStyle.color), under));
+    });
+    if (!measured) out.push(`the chart "${host.dataset.test}" has no text to measure`);
+  }
+  return [...new Set(out)];
+}
+"""
+)
+
+#: The charts a route draws.
+CHARTED: dict[tuple[str, str], tuple[str, ...]] = {
+    ("costs", ""): ("daily-chart", "burn-cost"),
+    ("runs", ""): ("timeline",),
+    ("stability", "orders~series"): ("chart",),
+    ("stability", f"{LONG_DATASET}~series"): ("chart",),
+    ("model-monitoring", "churn~series"): ("chart",),
+}
+
+#: The controls with a gap of their own that a route has to show, so that :data:`GAPS` cannot pass over nothing.
+SPACED: dict[tuple[str, str], tuple[str, ...]] = {("settings", ""): (".groups",), ("tasks", ""): (".card-moves",)}
+
+
+@dataclass(frozen=True)
+class State:
+    """A state no route opens: what a person presses on a route, and what must then be on the screen."""
+
+    panel: str
+    view: str
+    press: tuple[str, ...]
+    shows: str
+    fill: tuple[tuple[str, str], ...] = ()
+    then: str = ""
+    charts: tuple[str, ...] = ()
+
+
+_ALERT = "[data-test=alerts-table] tbody tr:not(.group) td:nth-child(3)"
+STATES: dict[str, State] = {
+    "palette": State("help", "", ("[data-test=open-palette]",), "[data-test=palette] input"),
+    "task note": State("tasks", "decide", ("[data-test=decide-note]",), "[data-test=note-text]"),
+    "model review": State("models", "", ("[data-test=review-open]",), "[data-test=review-reason]"),
+    "alert in focus": State("stability", "orders~alerts", (_ALERT,), "[data-test=panel-chart] canvas", charts=("panel-chart",)),
+    "heat map": State("stability", "orders~series", ("[data-test=view-heatmap]",), "[data-test=heatmap] canvas", charts=("heatmap",)),
+    "periods": State("stability", "orders~series", ("[data-test=view-periods]",), "[data-test=periods] canvas", charts=("periods",)),
+    "preview": State(
+        "model-monitoring", "churn~settings", (), "[data-test=preview-chart] canvas",
+        fill=(("kind", "limits"), ("key", "auc"), ("green", "0.7"), ("red", "0.8"), ("reason", "x")),
+        then="[data-test=settings-form] button[value=preview]", charts=("preview-chart",),
+    ),
+    "assistant": State(
+        "help", "", ("[data-test=assistant-open]", "[data-test=assistant-settings] summary"),
+        "[data-test=assistant-model]",
+    ),
+}  # fmt: skip
+
 
 #: The blocks of a screen (cards, figures, tables, boards) reach both edges of the page. Blocks laid out together (a
 #: grid, a list with its detail) count as one, so a last row that is not full is no finding. The edges are the content
@@ -404,14 +502,18 @@ WIDTH = """
 #: with a gap of its own, held here to that gap: the menu of setting groups is a list whose rows stand 2 px apart, and the
 #: two rank arrows of a board card share its last line, 4 px apart.
 GAPS = """
-() => {
+(required) => {
   const out = [];
   const name = (el) => (el.getAttribute("aria-label") || el.textContent).trim().slice(0, 30);
   const buttons = [...document.querySelectorAll(".screen .btn, .screen button")].filter((b) => b.getClientRects().length
     && getComputedStyle(b).visibility !== "hidden" && !b.closest(".segmented, .chips, .tabs, .groups, .card-moves")
     && (b.classList.contains("btn") || getComputedStyle(b).borderTopStyle !== "none"));
   for (const [control, gap] of [[".groups", 2], [".card-moves", 4]]) {
-    for (const box of document.querySelectorAll(`.screen ${control}`)) {
+    const boxes = [...document.querySelectorAll(`.screen ${control}`)];
+    if ((required || []).includes(control) && !boxes.some((box) => box.querySelectorAll("button").length > 1)) {
+      out.push(`there is no ${control} with two buttons to measure`);
+    }
+    for (const box of boxes) {
       const parts = [...box.querySelectorAll("button")].map((b) => [b, b.getBoundingClientRect()]).filter(([, r]) => r.width);
       parts.slice(1).forEach(([b, at], i) => {
         const before = parts[i][1], apart = Math.max(at.left - before.right, at.top - before.bottom);
