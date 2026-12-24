@@ -7,7 +7,7 @@ tags: [design, portal, states, errors]
 audience: both
 authority: current
 maintainer: project
-timestamp: "2026-12-24T10:20:30-03:00"
+timestamp: "2026-12-24T12:02:35-03:00"
 ---
 
 # Read outcomes
@@ -42,8 +42,9 @@ empty message says what the read behind it proved, and no more.
   whole like a panel that is not set up; a source or an entry that could not be read keeps it not known.
 - **A text cut for a reader carries a mark of the cut**, whether the reader is a person or a model.
 - **"Read again" reads the source.** A press by a person goes past every cache on the way, the portal's and the panel's
-  own, once per press; the periodic refresh may use them. A screen calls the `again` of its resource and keeps no mark of
-  its own for a fresh read.
+  own, once per press; the periodic refresh may use them. The billing figures are the one exception: a press outside
+  Costs does not renew them, because billing statements start only from Costs. A screen calls the `again` of its
+  resource and keeps no mark of its own for a fresh read.
 - **Two places that say the same thing take it from one function.** The bell, its badge, Home and its footer use
   `whatWaits`; two of them that count alone will disagree the day a read fails.
 - **Every surface has a look for "not known".** It is never the look of all clear, in the tray as in the page.

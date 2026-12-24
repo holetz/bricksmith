@@ -128,6 +128,18 @@ def test_missing_profile_never_becomes_default(tmp_path: Path) -> None:
         require_profile_defined("absent", environ)
 
 
+def test_a_config_file_under_the_home_folder_is_found_as_the_sdk_finds_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "profiles.cfg").write_text("[other]\nhost = https://example.invalid\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    environ = {"DATABRICKS_CONFIG_FILE": "~/profiles.cfg"}
+    require_profile_defined("other", environ)
+    with pytest.raises(ConfigError, match="'absent' is not defined"):
+        require_profile_defined("absent", environ)
+
+
 def test_invalid_settings_rejected() -> None:
     with pytest.raises(ConfigError):
         resolve_context(environ={}, environment="Bad Name")

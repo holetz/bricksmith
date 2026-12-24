@@ -17,9 +17,10 @@ monitoring app's own files (decision 0028), served under ``/static/vendor``.
 A person's "Read again" sends one id in the header :data:`READ_AGAIN`: the first request that carries an id a panel has
 not seen from this caller drops the caller's cached reads of that panel and what the panel itself keeps
 (:meth:`bricksmith.portal.panel.Panel.renew`). On ``/api/panels`` and ``/api/inbox`` it does so for every panel and
-computes the caller's summaries again; a panel drops what it keeps once per id, on whichever route comes first. The
-parallel reads of one screen share the id and so one bypass; the periodic refresh sends none. A mounted application
-reads the same header for the cache of its own.
+computes the caller's summaries again; a panel drops what it keeps once per id, on whichever route comes first. Costs
+keeps its billing figures: a press renews them only on its own screen. The parallel reads of one screen share the
+id and so one bypass; the periodic refresh sends none. A mounted application reads the same header for the cache of its
+own.
 
 FastAPI is imported inside :func:`create_portal`, so the module imports without the ``portal`` extra.
 """
@@ -132,7 +133,8 @@ class Portal:
         """Drop the caller's cache of ``panel_id`` when the request carries a "Read again" not seen there; say so.
 
         ``""`` stands for the summaries and for what every panel keeps. What a panel keeps is dropped once per press,
-        by whichever request comes first: a second drop would throw away what the press has just read.
+        by whichever request comes first: a second drop would throw away what the press has just read. The billing
+        figures are the exception: Costs keeps them, and a press renews them only on its own screen.
         """
         mark, identity = request.headers.get(READ_AGAIN, ""), ctx.identity
         for panel in self.registry.panels:

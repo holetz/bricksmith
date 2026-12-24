@@ -194,7 +194,10 @@ class Panel:
         return []
 
     def renew(self, ctx: PortalContext) -> None:
-        """Drop what the panel keeps between reads: a person asked to read again. It must be quick and read nothing."""
+        """Drop what the panel keeps between reads: a person asked to read again. It must be quick and read nothing.
+
+        The exception is Costs, which keeps its billing figures here: only a press on its own screen renews them.
+        """
 
     def reads(self) -> Mapping[str, Read]:
         """Return the named reads the server mounts under ``/api/panels/<id>/<name>``."""

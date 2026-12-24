@@ -55,7 +55,7 @@ def sources(ctx: PortalContext) -> list[Source]:
     if opencode_db and opencode_db.is_dir():
         msg = f"[portal.sessions] opencode_db must be a file, and {table['opencode_db']!r} is a folder"
         raise ConfigError(msg)
-    if url and not url.startswith(("http://", "https://")):
+    if url and not url.lower().startswith(("http://", "https://")):
         msg = f"[portal.sessions] opencode_url must start with http:// or https://, not {url!r}"
         raise ConfigError(msg)
     return [Claude(claude_home), OpenCode(opencode_db, url, active)]

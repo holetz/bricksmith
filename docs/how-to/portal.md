@@ -3,7 +3,7 @@ type: how-to
 title: "Project portal"
 description: "How to serve the project portal locally or as a Databricks App, read its one-line desktop handshake, configure it from bricksmith.toml and add a panel of your own."
 resource: "src/bricksmith/portal/**"
-timestamp: "2026-12-24T10:20:30-03:00"
+timestamp: "2026-12-24T12:02:35-03:00"
 audience: both
 authority: current
 ---
@@ -187,8 +187,9 @@ panel drops its summary. `bricksmith portal serve` starts computing every summar
 page and the first tray poll usually find them ready.
 
 **Read again**, at the foot of the navigation or in a notice, reads the sources past the portal's cache and past what a
-panel keeps itself (the answers of the spec launcher, the billing figures, the reads of the monitoring screens), once per
-press.
+panel keeps itself (the answers of the spec launcher, the reads of the monitoring screens), once per press. The billing
+figures are the one exception: billing statements start only from Costs, which keeps an answer for five minutes, and a
+press on any other screen does not renew it. Press **Read again** on the Costs screen for new figures.
 The periodic refresh uses the cache. A program asks for the same with the header `x-read-again: <any new id>` on
 `/api/panels`, on `/api/inbox` or on a panel's read; requests that carry the same id share one bypass per panel.
 
@@ -218,7 +219,8 @@ Every triage is appended as one line of JSON to `genie-triage.jsonl` in the user
 repository and never rewritten; the latest row of a message is its current triage and earlier rows stay as history. A
 `fix` refused by the work source (a read-only store, a viewer role) appends nothing. `[portal.genie]` accepts
 `triage_path` (another file), `provider` (an `[ai]` provider name) and `limit` (conversations listed per space). A wrong
-value there, or a `profile` this machine does not have, makes the panel *not known* with the reason.
+value there makes the panel *not known* with the reason; an empty string is a wrong value, so leave the key out to keep
+its default. The same holds for `claude_home`, `opencode_db` and `opencode_url` in `[portal.sessions]`.
 
 ## Configure it in `bricksmith.toml`
 
@@ -230,6 +232,10 @@ panels = ["about"]            # omit to show every registered panel
 refresh_seconds = 60          # at least 5
 notifications = true          # desktop tray alerts; the tray reads it, the portal stores and validates it
 ```
+
+A `profile` this machine does not have makes Jobs, Costs and Genie *not known*, and also each panel whose own setting is
+there and needs the profile: Stability and Model monitoring with a `scope`, Models with `scopes`, BI with `dashboards`.
+Without that setting (no `scope`, no `scopes`, nothing declared for BI) those panels are still *not set up*.
 
 A missing file or table gives the defaults; an unknown key is refused. The flags `--profile`, `--warehouse`, `--panel`
 and `--refresh-seconds` override the table.

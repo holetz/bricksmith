@@ -63,6 +63,13 @@ def test_an_unknown_key_or_bad_active_seconds_is_refused(tmp_path: Path) -> None
         PANEL.list(context(tmp_path, tmp_path, tmp_path / "x.db", active_seconds=0), {})
 
 
+@pytest.mark.parametrize("url", ["HTTP://127.0.0.1:4096", "Https://example.invalid"])
+def test_the_scheme_of_the_opencode_address_is_accepted_in_any_case(tmp_path: Path, url: str) -> None:
+    home = tmp_path / "home"
+    write_claude(home, tmp_path.resolve(), "c1")
+    assert PANEL.available(context(tmp_path, home, tmp_path / "x.db", opencode_url=url)) is None
+
+
 def test_the_summary_says_what_could_not_be_read(tmp_path: Path) -> None:
     project, home = tmp_path / "proj", tmp_path / "home"
     project.mkdir()
