@@ -211,7 +211,8 @@ def test_the_board_groups_open_specs_by_stage_in_rank_order(tmp_path: Path, port
     assert board_card == {
         "id": "11", "title": "Board screen", "stage": "executing", "rank": 2, "complexity": "high", "epic": "10",
         "assignee": "ana", "tags": ["portal", "ui"], "claimed": "host-a", "blocked": False, "waiting_on": [],
-        "approved": True, "waits": None,
+        "approved": True, "waits": None, "age_days": None, "started": True, "progress": None, "blocked_tasks": None,
+        "tasks_unread": "",
     }  # fmt: skip
     assert board["columns"][6]["cards"][0]["blocked"] is True
     waits = {card["id"]: card["waits"] for c in board["columns"] for card in c["cards"] if card["waits"]}

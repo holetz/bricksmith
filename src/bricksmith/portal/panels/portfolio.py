@@ -104,10 +104,14 @@ def _empty_reason(schedule: Schedule, bars: list[dict[str, Any]]) -> str | None:
     return None if bars else "no spec in this view has a start, target or end date"
 
 
-def _figures(rows: list[dict[str, Any]], unreadable: int, members: Mapping[str, tuple[str, bool]]) -> dict[str, int]:
+def _figures(
+    rows: list[dict[str, Any]], unreadable: int, members: Mapping[str, tuple[str, bool, bool]]
+) -> dict[str, int]:
     """Count the open epics and their specs, each spec once however many epics list it."""
-    kinds = [kind for kind, _ in members.values()]
-    return {
+    kinds = [kind for kind, _, _ in members.values()]
+    unchecked = sum(1 for _, _, missed in members.values() if missed)
+    found = {"unchecked": unchecked} if unchecked else {}  # specs whose blocked tasks were not read
+    return found | {
         "epics": len(rows),
         "unreadable": unreadable,
         "past_target": sum(1 for r in rows if r["past_target"]),
@@ -115,8 +119,8 @@ def _figures(rows: list[dict[str, Any]], unreadable: int, members: Mapping[str, 
         "done": kinds.count("done"),
         "unread": kinds.count("unread"),
         "blocked": kinds.count("blocked"),
-        "slipping": sum(1 for _, slips in members.values() if slips),
-        "at_risk": sum(1 for kind, slips in members.values() if kind == "blocked" or slips),
+        "slipping": sum(1 for _, slips, _ in members.values() if slips),
+        "at_risk": sum(1 for kind, slips, _ in members.values() if kind == "blocked" or slips),
     }
 
 
@@ -223,9 +227,9 @@ class Portfolio(Panel):
         summary: SpecSummary,
         schedule: Schedule,
         tagged: set[str] | None,
-        seen: dict[str, tuple[str, bool]],
+        seen: dict[str, tuple[str, bool, bool]],
     ) -> dict[str, Any] | None:
-        """Return one epic's row and add its members to ``seen`` as ``{spec: (kind, slipping)}``."""
+        """Return one epic's row and add its members to ``seen`` as ``{spec: (kind, slipping, tasks not read)}``."""
         own = dates_of(summary.id, (), schedule)
         target = own.target or day(summary.target)
         head = {
@@ -248,6 +252,7 @@ class Portfolio(Panel):
             seen[m.spec or f"{summary.id}:{m.label}"] = (
                 kind,
                 kind not in ("done", "dropped") and (m.spec or "") in slips,
+                bool(m.tasks_unread) and kind in ("open", "building"),
             )
         counts, dates, today = counts_of(members), dates_of(summary.id, members, schedule), self._today()
         step, all_waiting, next_unread = _next_step(list(epic.members))  # the epic's, whatever tag filters the row
@@ -309,8 +314,8 @@ class Portfolio(Panel):
         found = self.portfolio(ctx, {})
         figures, unread = found["figures"], found["dates_unread"]
         risk, late, missing = figures["at_risk"], figures["past_target"], figures["unreadable"]
-        hidden = figures["unread"]
-        partial = bool(missing or unread or hidden)
+        hidden, unchecked = figures["unread"], figures.get("unchecked", 0)
+        partial = bool(missing or unread or hidden or unchecked)
         floor = "at least " if partial else ""
         parts = [
             f"{figures['epics']} epics",
@@ -318,6 +323,7 @@ class Portfolio(Panel):
             f"{floor}{late} past target" if late else "",
             f"{missing} could not be read" if missing else "",
             f"{specs_word(hidden)} not read" if hidden else "",
+            f"blocked tasks of {specs_word(unchecked)} not read" if unchecked else "",
             unread,
         ]
         worse = risk or any(
@@ -339,13 +345,13 @@ class Portfolio(Panel):
             tags = sorted({t for s in work.specs() for t in s.tags})
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
             _refuse(error)
-        seen: dict[str, tuple[str, bool]] = {}
+        seen: dict[str, tuple[str, bool, bool]] = {}
         rows = [r for e in epics if (r := self._row(ctx, e, schedule, tagged, seen)) is not None]
         unreadable = sum(1 for r in rows if r["error"])
         if tagged is not None:
             rows = [r for r in rows if not r["error"]]  # nobody knows whether it has the tag: counted, not listed
         figures = _figures(rows, unreadable, seen)
-        return (Partial if unreadable or figures["unread"] else dict)({
+        return (Partial if unreadable or figures["unread"] or "unchecked" in figures else dict)({
             "rows": rows, "figures": figures, "tags": tags, "filters": {"tag": tag},
             "dates_unread": schedule.unread,
             "people_unread": getattr(work, "people_unread", ""),
@@ -397,7 +403,9 @@ class Portfolio(Panel):
                 members = {m.spec for m in chosen.members if m.spec}
             tagged = self._tagged(ctx, tag)
             opened = self._open_epics(ctx)
-            stages = {s.id: s.stage for s in work.specs()}
+            rows = work.specs()
+            stages = {s.id: "blocked" if s.blocked else s.stage for s in rows}
+            uncounted = any(s.tasks_unread for s in rows if s.phase == "plans")
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
             _refuse(error)
         nodes = [
@@ -430,7 +438,7 @@ class Portfolio(Panel):
         # An epic without dates of its own is on the calendar through its specs, so it is not listed as undated.
         grouped = {g["id"] for g in groups if g["bars"]}
         undated = [u for u in undated if u["id"] not in grouped]
-        return (Partial if unreadable or "unread" in kinds.values() else dict)({
+        return (Partial if unreadable or uncounted or "unread" in kinds.values() else dict)({
             "bars": bars,
             "edges": [{"from": d, "to": b["id"]} for b in bars for d in b["depends_on"] if d in bar_ids],
             "critical_path": list(schedule.critical_path), "undated": undated,
@@ -439,6 +447,7 @@ class Portfolio(Panel):
             "zoom": zoom, "epics": [{"id": e.id, "title": e.title} for e in opened],
             "filters": {"epic": epic_id, "tag": tag}, "reason": _empty_reason(schedule, bars),
             "dates_unread": schedule.unread,
+            **({"tasks_unread": next(s.tasks_unread for s in rows if s.tasks_unread)} if uncounted else {}),
             "cli": f"{CQ} schedule --all --json",
         })  # fmt: skip
 

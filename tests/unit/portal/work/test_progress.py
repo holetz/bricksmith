@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import subprocess
+from typing import TYPE_CHECKING, Any, cast
 
+import pytest
+
+from bricksmith.portal.panel import Partial, PortalContext
+from bricksmith.portal.panels.portfolio import Portfolio
+from bricksmith.portal.panels.tasks import Tasks, _commit_page
 from bricksmith.portal.work import GitStoreSource
 
 from .test_deliveries import _close, _source, store  # noqa: F401 - the fixture over the real launcher
@@ -103,3 +109,119 @@ def test_an_epic_gives_each_member_its_boxes_and_a_blocked_box_blocks_it(
             "3": {"checked": 0, "blocked": 0, "total": 0},
             "4": {"checked": 0, "blocked": 0, "total": 0},
         }, type(work).__name__
+
+
+def _older(work: Any) -> None:  # noqa: ANN401 - the launcher source
+    """Make the launcher refuse ``status --specs``, as one from before it does."""
+    real = work._run  # noqa: SLF001
+
+    def run(args: list[str], stdin: str | None = None) -> tuple[int, object]:
+        return (2, None) if "--specs" in args else real(args, stdin)
+
+    work._run = run  # noqa: SLF001
+
+
+def _cards(board: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {c["id"]: c for column in board["columns"] for c in column["cards"]}
+
+
+def test_the_board_the_queue_and_the_spec_say_a_blocked_task_on_both_sources(
+    store: tuple[Path, Callable[..., None]],  # noqa: F811
+) -> None:
+    repo, run = store
+    _seed(run)
+    ctx = PortalContext(repo, None)  # type: ignore[arg-type]
+    for work in (_source(repo), GitStoreSource(repo)):
+        panel = Tasks(cast("Any", work))
+        board = panel.board(ctx, {})
+        cards = _cards(board)
+        assert not isinstance(board, Partial)
+        assert (cards["2"]["blocked"], cards["2"]["progress"]) == (True, {"done": 1, "total": 3}), type(work).__name__
+        assert (cards["3"]["started"], cards["3"]["progress"]) == (True, {"done": 1, "total": 2})
+        assert (cards["1"]["started"], cards["1"]["progress"], cards["1"]["age_days"]) == (False, None, 0)
+        assert cards["2"]["waits"]["kind"] == "decision"
+        assert [i["spec"] for i in panel.decide(ctx, {})["items"]] == ["2"]
+        assert [i.id for i in panel.inbox(ctx)] == ["decision-2"]
+        assert panel.summary(ctx).waiting == 1
+        spec = panel.spec(ctx, {"id": "2"})
+        assert (spec["blocked"], spec["waits"]["kind"]) == (True, "decision")
+        assert [t.get("commit") for t in spec["tasks"]] == [SHA, None, None]
+
+
+def test_counts_that_were_not_read_are_never_none_waiting(
+    store: tuple[Path, Callable[..., None]],  # noqa: F811
+) -> None:
+    repo, run = store
+    _seed(run)
+    work = _source(repo)
+    _older(work)
+    panel, ctx = Tasks(cast("Any", work)), PortalContext(repo, None)  # type: ignore[arg-type]
+    board, decide, summary = panel.board(ctx, {}), panel.decide(ctx, {}), panel.summary(ctx)
+    assert isinstance(board, Partial)
+    assert isinstance(decide, Partial)
+    assert board["tasks_unread"]["count"] == 3
+    assert decide["tasks_unread"]["count"] == 3
+    assert summary.state == "unknown"
+    assert "decisions not all known" in summary.text
+    assert [i.kind for i in panel.inbox(ctx)] == ["unread"]
+    card = _cards(board)["2"]
+    assert (card["progress"], card["blocked_tasks"]) == (None, None)
+    assert card["tasks_unread"]
+
+
+def test_an_epic_and_the_portfolio_do_not_say_on_track_over_boxes_not_read(
+    store: tuple[Path, Callable[..., None]],  # noqa: F811
+) -> None:
+    repo, run = store
+    run("new", "grove", "--title", "Plant the grove", "--level", "epic")
+    run("new", "m2", "--title", "Graft the pears")
+    run("link", "add", "1", "2")
+    run("push")
+    work = _source(repo)
+    _older(work)
+    ctx = PortalContext(repo, None)  # type: ignore[arg-type]
+    epic = Tasks(cast("Any", work)).epic(ctx, {"id": "1"})
+    assert isinstance(epic, Partial)
+    assert (epic["health"]["key"], epic["progress"]["unchecked"]) == ("unread", 1)
+    found = Portfolio(cast("Any", work)).portfolio(ctx, {})
+    assert isinstance(found, Partial)
+    assert found["figures"]["unchecked"] == 1
+    assert found["rows"][0]["health"]["key"] == "unread"
+    assert Portfolio(cast("Any", work)).summary(ctx).state == "unknown"
+
+
+def test_the_epic_screen_gives_open_and_closed_members_their_boxes(
+    store: tuple[Path, Callable[..., None]],  # noqa: F811
+) -> None:
+    repo, run = store
+    run("new", "grove", "--title", "Plant the grove", "--level", "epic")
+    for n, title in enumerate(("Graft the pears", "Mulch the paths"), 2):
+        run("new", f"m{n}", "--title", title)
+        run("link", "add", "1", str(n))
+    _tasks(run, "2", "- [!] 1.1 Bind")
+    _tasks(run, "3", "- [x] 1.1 Spread")
+    _close(run, "3")
+    run("push")
+    for work in (_source(repo), GitStoreSource(repo)):
+        epic = Tasks(cast("Any", work)).epic(PortalContext(repo, None), {"id": "1"})  # type: ignore[arg-type]
+        found = {m["spec"]: (m["kind"], m["checked"], m["total"], m["age_days"]) for m in epic["members"]}
+        assert found == {"2": ("blocked", 0, 1, 0), "3": ("done", 1, 1, None)}, type(work).__name__
+        assert epic["progress"]["blocked"] == 1
+
+
+@pytest.mark.parametrize(
+    ("url", "page"),
+    [
+        ("git@github.com:acme/orchard.git", "https://github.com/acme/orchard/commit/"),
+        ("https://user:secret@github.com/acme/orchard", "https://github.com/acme/orchard/commit/"),
+        ("ssh://git@gitlab.com:22/acme/beds/orchard.git", "https://gitlab.com/acme/beds/orchard/-/commit/"),
+        ("git@bitbucket.org:acme/orchard.git", "https://bitbucket.org/acme/orchard/commits/"),
+        ("https://git.example.invalid/acme/orchard.git", ""),
+        ("/srv/git/orchard.git", ""),
+    ],
+)
+def test_a_commit_links_only_where_the_host_is_known(tmp_path: Path, url: str, page: str) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "remote", "add", "origin", url], check=True)
+    assert _commit_page(tmp_path) == page
+    assert "secret" not in _commit_page(tmp_path)
