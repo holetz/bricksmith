@@ -13,7 +13,12 @@ REDACTED = "<redacted>"
 MAX_TEXT = 500
 _MAX_SCAN = 32_768  # patterns scan at most this many characters, whatever the limit
 _SENSITIVE_KEY = re.compile(
-    r"pass|secret|token|api[_-]?key|credential|authorization|auth|private[_-]?key|cookie|dsn", re.IGNORECASE
+    r"pass|pwd|secret|token|api[_-]?key|credential|authorization|auth|private[_-]?key|cookie|dsn"
+    r"|(?:access|account|encryption|signing)[._ -]?key"
+    r"|conn(?:ection)?[._ -]?(?:string|str(?-i:(?![a-z])))"
+    # "sas" only as a word of its own (snake, kebab or camel), never inside one such as "disaster"
+    r"|(?-i:(?<![A-Za-z])[Ss][Aa][Ss](?![a-z])|(?<=[a-z])S(?:as|AS)(?![a-z]))",
+    re.IGNORECASE,
 )
 _ROW_KEYS = frozenset(
     {"row", "rows", "record", "records", "sample", "samples", "values", "data", "payload", "content", "body", "frame"}
@@ -39,8 +44,9 @@ _NON_SECRET_PASS_PREFIXES = (
 _OPEN_PASS = "(?<=[a-z])" + "".join(f"(?<!^{w})(?<![^a-z]{w})" for w in _NON_SECRET_PASS_PREFIXES) + "pass"
 _KEYWORD = (
     r"(?:(?-i:(?<![a-z])|(?<=[a-z])(?=[A-Z]))"
-    r"(?:pass(?:word|wd|phrase|code)?s?|secrets?|token|credentials?|authorization|(?:api[ _-]?|private[_-]?)key)"
-    rf"|{_OPEN_PASS}"
+    r"(?:pass(?:word|wd|phrase|code)?s?|pwd|secrets?|token|credentials?|authorization|(?:api[ _-]?|private[_-]?)key"
+    r"|(?:access|account|encryption|signing)[_-]?key)"
+    rf"|{_OPEN_PASS}|(?<=[a-z])pwd"
     r"|(?:secrets?|token)(?:[_-]?key)?|secretkeys?|passwords?|passwds?|passphrases?|apikeys?)(?-i:(?![a-z]))"
 )
 _SEP = r"[ \t]*(?:=>|:=|==|=|:)[ \t]*"
@@ -60,6 +66,7 @@ _NON_SPACE = re.compile(r"\S+")
 _PORT = re.compile(r"\d{1,5}(?:[/?#]|$)")
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bdapi[0-9a-f]{12,}\b"), REDACTED),
+    (re.compile(r"(?i)([?&;]sig=)[^&;\s\"'<]+"), rf"\1{REDACTED}"),  # the signature of a shared access URL
     (re.compile(r"\b(?:eyJ[A-Za-z0-9_-]{8,}\.){1,2}[A-Za-z0-9_-]{8,}\b"), REDACTED),
     (re.compile(r"\bRow\((?:[^()]|\([^()]*\))*\)"), f"Row({REDACTED})"),
     (

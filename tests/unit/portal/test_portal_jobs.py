@@ -291,6 +291,24 @@ def test_diagnose_read_refuses_foreign_runs_and_bad_ids(
     assert "Diagnose" in portal_jobs_client.get("/screens/jobs.js", headers=BEARER).text
 
 
+def test_the_api_answer_and_the_command_carry_no_secret_parameter(
+    portal_jobs_project: Path, portal_jobs_panel: Jobs, portal_jobs_fake: FakeJobs
+) -> None:
+    portal_jobs_fake.jobs[0].settings.parameters = [
+        SimpleNamespace(name="region", default="north"),
+        SimpleNamespace(name="storageAccountKey", default="frost-1111"),
+        SimpleNamespace(name="note", default="run with dapi0123456789abcdef"),
+        SimpleNamespace(name="source", default="Server=db.example.invalid;Pwd=frost-2222"),
+    ]
+    found = portal_jobs_panel.read_jobs(_ctx(portal_jobs_project), {})
+    for leaked in ("frost-1111", "frost-2222", "dapi0123456789abcdef"):
+        assert leaked not in str(found)
+    daily = found["jobs"][0]
+    assert [p["name"] for p in daily["parameters"]] == ["region", "storageAccountKey", "note", "source"]
+    assert [p["default"] for p in daily["parameters"]][:2] == ["north", None]
+    assert daily["command"] == "databricks jobs run-now 1 --profile free"
+
+
 def test_the_job_read_answers_run_as_for_a_job_of_the_bundle_only(
     portal_jobs_panel: Jobs, portal_jobs_fake: FakeJobs, portal_jobs_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

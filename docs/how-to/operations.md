@@ -22,6 +22,12 @@ row contents are redacted before they reach any event, report or alert. A quoted
 `password="two words"` is masked whole, including any whitespace inside the quotes; an unterminated quote masks the
 rest of the text.
 
+A field or parameter is hidden by its name when the name says password (`password`, `pwd`), secret, token, credential,
+authorization, cookie, DSN, connection string, SAS, or an API, private, access, account, encryption or signing key, in
+snake, kebab or camel case. `primary_key`, `key_columns` and `partition_key` stay visible. Inside a text, assignments to
+such names, bearer tokens, credentials in a URL and the `sig=` of a shared access URL are masked. The rule reads names
+and known shapes: a secret under a harmless name in no known shape is not recognised.
+
 ## Reports and diagnosis
 
 ```bash
