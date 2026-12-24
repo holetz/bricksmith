@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from tests.fixtures.app_browser import NETWORK_CHANGED, FirstRenderRetried, Session, TransportErrorIgnored
+from tests.fixtures.app_browser import Session
+from tests.fixtures.browser_session import NETWORK_CHANGED, FirstRenderRetried, TransportErrorIgnored
+from tests.fixtures.portal_browser import Page
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -113,9 +115,11 @@ class _Context:
         return self.page
 
 
-def _stub(tmp_path: Path) -> tuple[Session, _Page]:
+@pytest.fixture(params=[Session, Page], ids=["app", "portal"])
+def stub(request: pytest.FixtureRequest, tmp_path: Path) -> tuple[Session | Page, _Page]:
+    """A session of each browser harness over a page whose events the test fires."""
     context = _Context()
-    return Session(context, None, tmp_path), context.page  # type: ignore[arg-type]
+    return request.param(context, None, tmp_path), context.page
 
 
 def _console(page: _Page, text: str, kind: str = "error") -> None:
@@ -123,24 +127,24 @@ def _console(page: _Page, text: str, kind: str = "error") -> None:
 
 
 def _fail(page: _Page, url: str, error: str) -> None:
-    page.handlers["requestfailed"](type("Request", (), {"url": url, "failure": error})())
+    page.handlers["requestfailed"](type("Request", (), {"method": "GET", "url": url, "failure": error})())
 
 
 LINE = f"Failed to load resource: {NETWORK_CHANGED}"
 
 
 def test_a_network_changed_console_error_explained_by_a_failed_request_is_left_out_with_a_warning(
-    tmp_path: Path,
+    stub: tuple[Session | Page, _Page],
 ) -> None:
-    session, page = _stub(tmp_path)
+    session, page = stub
     _fail(page, "http://127.0.0.1/api/series", NETWORK_CHANGED)
     _console(page, LINE)
     with pytest.warns(TransportErrorIgnored, match="ERR_NETWORK_CHANGED"):
         assert session.console == []
 
 
-def test_the_exemption_stays_as_narrow_as_one_error_per_failed_request(tmp_path: Path) -> None:
-    session, page = _stub(tmp_path)
+def test_the_exemption_stays_as_narrow_as_one_error_per_failed_request(stub: tuple[Session | Page, _Page]) -> None:
+    session, page = stub
     _console(page, LINE)  # no failed request explains it
     assert session.console == [f"error: {LINE}"]
     _fail(page, "http://127.0.0.1/api/series", NETWORK_CHANGED)
