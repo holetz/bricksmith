@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.portal import glossary
-from bricksmith.portal.panel import Panel, Summary
+from bricksmith.portal.panel import Panel, Partial, Summary
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -46,9 +46,10 @@ class Help(Panel):
         from bricksmith.portal.registry import Unavailable  # noqa: PLC0415 - the registry imports the panels
 
         try:
-            return glossary.read(ctx.project)
+            found = glossary.read(ctx.project)
         except glossary.Unreadable as error:
             raise Unavailable(str(error)) from None
+        return Partial(found) if found["skipped"] else found  # a partial answer is not held by the read cache
 
     @staticmethod
     def guide(ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:

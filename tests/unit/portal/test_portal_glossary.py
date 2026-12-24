@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bricksmith.portal import glossary
-from bricksmith.portal.panel import PortalContext
+from bricksmith.portal.panel import Partial, PortalContext
 from bricksmith.portal.panels.help import PANEL as HELP
 from bricksmith.portal.registry import Unavailable
 
@@ -71,6 +71,7 @@ def test_the_terms_of_the_terms_section_are_read(tmp_path: Path) -> None:
 def test_an_entry_without_the_shape_is_counted_and_not_shown(tmp_path: Path) -> None:
     _write(tmp_path, "## Terms\n\n* **Bud** — a shoot not yet open.\n* Sap, the juice\n* **Bark**\n")
     assert glossary.read(tmp_path)["skipped"] == 2
+    assert isinstance(HELP.glossary(_ctx(tmp_path), {}), Partial)
     _write(tmp_path, "## Terms\n\n| Term | Meaning |\n| --- | --- |\n| Bud | a shoot |\n| Sap | a juice |\n")
     assert glossary.read(tmp_path) == {"present": True, "terms": [], "skipped": 2}
 
