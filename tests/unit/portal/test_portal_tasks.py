@@ -301,7 +301,7 @@ def test_the_epic_reads_carry_waves_members_edges_and_blocked_members(
     assert epic["edges"] == [{"from": "S1", "to": "S3"}, {"from": "S2", "to": "S3"}]
     assert [m["blocked"] for m in epic["members"]] == [False, False, True]
     assert [bool(m["waits"]) for m in epic["members"]] == [False, True, False]
-    assert epic["progress"] == {"done": 0, "total": 3, "blocked": 1, "ready": 1}
+    assert epic["progress"] == {"done": 0, "total": 3, "blocked": 1, "ready": 1, "dropped": 0, "unread": 0}
     assert epic["critical_path"] == ["S1", "S3"]
     assert epic["cli"] == "cq specs status 10 --json"
     with pytest.raises(Refused, match="work-not-epic"):

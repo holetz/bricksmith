@@ -35,11 +35,17 @@ function wavesOf(epic) {
 }
 
 const BUILDING = ["approved", "executing"];
-const kindOf = (m) => (m.done ? "done" : m.blocked ? "blocked" : BUILDING.includes(m.stage) ? "building" : "open");
-const partsOf = (members) => [["ok", "done", "done"], ["accent", "building", "building"], ["pale", "open", "not started"], ["critical", "blocked", "blocked"]]
+// The server classifies; only a member it calls blocked for a wait is told apart here.
+const kindOf = (m) => (m.kind === "dropped" || m.kind === "unread" ? m.kind
+  : m.done ? "done" : m.blocked ? "blocked" : BUILDING.includes(m.stage) ? "building" : "open");
+const partOf = (members) => members.filter((m) => m.kind !== "dropped");
+const wordOf = (m) => (m.kind === "dropped" ? "Dropped" : m.kind === "unread" ? "Not read" : m.done ? "Done" : m.blocked ? "Blocked" : "");
+const partsOf = (members) => [["ok", "done", "done"], ["accent", "building", "building"], ["pale", "open", "not started"], ["critical", "blocked", "blocked"],
+  ["neutral", "unread", "not read"]]
   .map(([tone, kind, word]) => [tone, members.filter((m) => kindOf(m) === kind).length, word]);
 
 function MemberTag({ m }) {
+  if (m.kind === "dropped" || m.kind === "unread") return html`<${Tag}>${wordOf(m)}<//>`;
   if (m.done) return html`<${Tag} tone="ok">Done<//>`;
   if (m.blocked) return html`<${Tag} tone="critical">Blocked<//>`;
   return html`<${StageTag} stage=${m.stage || m.status} />`;
@@ -48,11 +54,13 @@ function MemberTag({ m }) {
 function Wave({ wave, open, toggle, focus, setFocus }) {
   const done = wave.members.filter((m) => m.done).length;
   const parts = partsOf(wave.members);
-  const rest = parts.filter(([, n, word]) => n && word !== "done").map(([, n, word]) => `${n} ${word}`).join(" · ");
+  const listed = partOf(wave.members).length, dropped = wave.members.length - listed;
+  const rest = [...parts.filter(([, n, word]) => n && word !== "done").map(([, n, word]) => `${n} ${word}`),
+    ...(dropped ? [`${dropped} dropped`] : [])].join(" · ");
   return html`<tbody data-wave=${wave.n}><tr class="wave"><th colspan="5" scope="rowgroup"><button type="button" aria-expanded=${open} onClick=${toggle}>
       <span class="caret" aria-hidden="true">${open ? "▾" : "▸"}</span>
       <span class="wave-name"><span>${wave.n ? `WAVE ${two(wave.n)}` : "NO WAVE"}</span><strong>${wave.title}</strong></span>
-      <span class="wave-bar"><${SegBar} parts=${parts} height=${6} /><span>${done} of ${plural(wave.members.length, "spec")}</span></span>
+      <span class="wave-bar"><${SegBar} parts=${parts} height=${6} /><span>${done} of ${plural(listed, "spec")}</span></span>
       <span class="wave-rest">${rest || "all done"}</span></button></th></tr>
     ${open ? wave.members.map((m) => html`<tr class=${"member" + (m.label === focus ? " selected" : "")} data-member=${m.label} key=${m.label}>
       <td>${m.spec ? html`<a href=${viewHref("spec:" + m.spec)} aria-label=${`Open #${m.spec}`}><code>${m.spec}</code></a>` : html`<code>${m.label}</code>`}</td>
@@ -85,7 +93,7 @@ function Linked({ title, members, empty }) {
 function Focus({ member: m, wave, epic, gantt }) {
   const critical = epic.critical_path.includes(m.label);
   return html`<${Card} class="card member-detail" data-test="member-detail">
-    <div><span class="kicker-quiet">${m.label} · ${m.done ? "Done" : m.blocked ? "Blocked" : capital(m.stage || m.status || "unknown")}</span><h2>${m.title}</h2>
+    <div><span class="kicker-quiet">${m.label} · ${wordOf(m) || capital(m.stage || m.status || "unknown")}</span><h2>${m.title}</h2>
       <p class="note">${[m.spec ? `#${m.spec}` : "no spec yet", wave.title, critical ? "on the critical path" : ""].filter(Boolean).join(" · ")}</p></div>
     <${Linked} title="Depends on" members=${epic.members.filter((x) => m.after.includes(x.label))} empty="Nothing." />
     <${Linked} title="Unblocks" members=${epic.members.filter((x) => x.after.includes(m.label))} empty="Nothing waits on it." />
@@ -226,7 +234,7 @@ function EpicGraph({ epic, waves }) {
         <rect x=${p.x} y=${p.y} width=${g.w} height=${g.h} rx="8" />
         <text x=${p.x + 10} y=${p.y + 18} class="node-label">${m.label}${m.spec ? ` · #${m.spec}` : ""}</text>
         ${twoLines(m.title, chars).map((line, i) => html`<text x=${p.x + 10} y=${p.y + 35 + i * 15}>${line}</text>`)}
-        <text x=${p.x + 10} y=${p.y + 66} class="node-stage">${m.blocked ? "■ blocked" : m.done ? "✓ done" : m.stage || m.status || ""}</text>
+        <text x=${p.x + 10} y=${p.y + 66} class="node-stage">${m.kind === "dropped" ? "dropped" : m.kind === "unread" ? "not read" : m.blocked ? "■ blocked" : m.done ? "✓ done" : m.stage || m.status || ""}</text>
       </g>`;
       return m.spec ? html`<a href=${viewHref("spec:" + m.spec)}>${node}</a>` : node;
     })}
@@ -256,7 +264,7 @@ function Goal({ resource }) {
 const blockedIn = (epic) => epic.members.filter((m) => kindOf(m) === "blocked").length;
 
 function Figures({ epic: e, waves, stale }) {
-  const closed = waves.filter((w) => w.members.length && w.members.every((m) => m.done)).length;
+  const closed = waves.filter((w) => partOf(w.members).length && partOf(w.members).every((m) => m.done)).length;
   const waiting = e.members.filter((m) => m.waits);
   const { done, total, ready } = e.progress;
   const blocked = blockedIn(e);
@@ -280,9 +288,9 @@ export function EpicView({ panel, id, tick }) {
   if (!e) return html`<div class="stack tasks-epic"><${PageHead} panel=${panel} title=${`Epic ${id}`} crumbs=${crumbs} lead="" /><${ResourceView} resource=${epic} /></div>`;
   const gantt = Boolean(panels.data && panels.data.panels.some((p) => p.id === "portfolio"));
   const waves = wavesOf(e);
-  const member = e.members.find((m) => m.label === picked) || e.members.find((m) => m.waits) || e.members.find((m) => !m.done) || e.members[0];
+  const member = e.members.find((m) => m.label === picked) || e.members.find((m) => m.waits) || e.members.find((m) => !m.done && m.kind !== "dropped") || e.members[0];
   return html`<div class="stack tasks-epic" data-test="epic-view">
-    <${PageHead} panel=${panel} title=${e.title} crumbs=${crumbs} lead=${`${plural(waves.length, "wave")} · ${plural(e.members.length, "spec")} · ${e.health.reason}`}
+    <${PageHead} panel=${panel} title=${e.title} crumbs=${crumbs} lead=${`${plural(waves.length, "wave")} · ${plural(e.progress.total, "spec")}${e.progress.dropped ? ` · ${e.progress.dropped} dropped` : ""} · ${e.health.reason}`}
       badges=${html`<span class="tag tag-kind tag-dark">EPIC · ${e.id}</span><${StageTag} stage=${e.stage} />
         <${Tag} tone=${e.health.tone} data-test="epic-health" data-health=${e.health.key}>${e.health.label}<//>
         ${blockedIn(e) && e.health.key !== "blocked" ? html`<${Tag} tone="attention">${blockedIn(e)} blocked<//>` : null}`}

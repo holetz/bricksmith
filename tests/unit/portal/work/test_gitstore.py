@@ -192,16 +192,28 @@ def test_a_blocked_task_blocks_its_spec_and_waits_for_a_decision(make_store: Cal
         make_store({
             "specs/1.md": EPIC.replace("- [ ] S3 Polish", "- [!] S3 Polish"),
             "specs/3.md": spec("Water the beds", APPROVED, FULL + BLOCKED),
+            "specs/4.md": spec("Polish the gate"),
             "specs/archive/2.md": spec("Closed", APPROVED + "outcome: done\n", BLOCKED),
         })
     )  # fmt: skip
     stages = {s.id: s.stage for s in store.specs()}
-    assert stages == {"1": "designed", "2": "archive", "3": "blocked"}  # a member's box does not block the epic
+    assert stages == {
+        "1": "designed",
+        "2": "archive",
+        "3": "blocked",
+        "4": "captured",
+    }  # a member's box does not block the epic
     assert [(t.checked, t.blocked) for t in store.spec("3").tasks] == [(True, False), (False, True)]
     assert [(w.spec, w.kind) for w in store.waiting()] == [("3", "decision")]
     epic = store.epic("1")
     assert [m.status for m in epic.members] == ["done", "blocked", "blocked"]
     assert (epic.progress.blocked, epic.progress.ready) == (2, 0)
+
+
+def test_a_listed_spec_the_store_does_not_hold_is_not_known(make_store: Callable[[dict[str, str]], Path]) -> None:
+    store = GitStoreSource(make_store({"specs/1.md": EPIC, "specs/3.md": spec("Captured")}))
+    epic = store.epic("1")
+    assert [m.status for m in epic.members] == ["missing", "open", "missing"]
 
 
 def test_the_store_branch_says_that_it_reads_no_dates(gitstore_store: GitStoreSource) -> None:
