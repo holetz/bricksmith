@@ -40,7 +40,16 @@ from bricksmith.portal.panels.tasks import Tasks
 from bricksmith.portal.registry import BUILTINS, Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
-from bricksmith.portal.work import Epic, Schedule, SpecDetail, SpecSummary, WorkError
+from bricksmith.portal.work import (
+    Deliveries,
+    Delivery,
+    Epic,
+    Schedule,
+    ScheduleNode,
+    SpecDetail,
+    SpecSummary,
+    WorkError,
+)
 from tests.unit.app.browser.harness import FakeModel, FakeSettings, FakeStability, Probe
 from tests.unit.portal.browser.a11y import CONTRAST
 from tests.unit.portal.browser.assistant_harness import PROVIDERS, Fake
@@ -121,7 +130,10 @@ class LongWork(FakeWork):
         """Stretch every title and give the epic a tag, an owner and an unreadable neighbour."""
         super().__init__()
         self.rows = [_long(r) for r in self.rows]
-        self.rows.append(SpecSummary("20", stretch("Herbarium labels"), stage="designed", is_epic=True, rank=7))
+        self.rows.append(SpecSummary(
+            "20", stretch("Herbarium labels"), stage="designed", is_epic=True, rank=7, owner="bartholomew-evergreen",
+            team="herbarium-and-living-collections",
+        ))  # fmt: skip
 
     def epic(self, spec_id: str) -> Epic:
         """Return the epic with long members and waves; the second one cannot be read."""
@@ -130,7 +142,12 @@ class LongWork(FakeWork):
             raise WorkError(code, "cannot read this epic")
         found = super().epic(spec_id)
         members = tuple(replace(m, title=stretch(m.title)) for m in found.members)
-        return replace(found, groups=tuple(stretch(g) for g in found.groups), members=members)
+        summary = replace(found.summary, owner="wilhelmina-thornberry", team="germination-laboratory")
+        return replace(found, summary=summary, groups=tuple(stretch(g) for g in found.groups), members=members)
+
+    def deliveries(self, since: str) -> Deliveries:
+        """Return a cut read of the deliveries, long enough for a median."""
+        return Deliveries(tuple(Delivery(str(n), since, since) for n in range(100, 1340)), untold=3, cut=True)
 
     def spec(self, spec_id: str) -> SpecDetail:
         """Return the spec with a long task."""
@@ -140,6 +157,7 @@ class LongWork(FakeWork):
     def schedule(self) -> Schedule:
         """Return every state of a bar, one of them late."""
         nodes = tuple(replace(n, title=stretch(n.title)) for n in NODES)
+        nodes = (*nodes, ScheduleNode("10", target="2026-04-01", title=stretch("Portal epic")))
         return Schedule(nodes=nodes, critical_path=("11", "13"))
 
 

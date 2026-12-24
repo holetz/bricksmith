@@ -9,6 +9,16 @@
 .pf-table .col-progress { width: 22%; }
 .pf-table .col-dates { width: 15%; }
 .pf-table .col-health { width: 24%; }
+.pf-table.pf-wide .col-team, .pf-table.pf-wide .col-owner { width: 96px; }
+.pf-table.pf-wide .col-progress { width: 130px; }
+.pf-table.pf-wide .col-dates { width: 108px; }
+.pf-table .col-quarter { width: 76px; }
+.pf-table.pf-wide .col-health { width: 160px; }
+.pf-table .col-next { width: 160px; }
+.pf-table .pf-then td { padding-left: 68px; font-size: 12px; }
+.pf-table .pf-word { overflow-wrap: anywhere; }
+.pf-table .pf-group th { background: var(--surface-2); color: var(--text); font-size: 12px; text-align: left; }
+.portfolio .pf-note { padding: 8px 16px; border-bottom: 1px solid var(--line); }
 .pf-table .pf-row > td { font-size: 12px; }
 .pf-table tbody tr.pf-open td, .pf-table tbody tr.pf-open:hover td { padding: 12px 16px 14px 68px; background: var(--surface-2); }
 .pf-epic { display: grid; grid-template-columns: 24px 20px minmax(0, 1fr); gap: 6px; align-items: start; }

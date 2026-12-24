@@ -52,6 +52,8 @@ NODES = (
 
 
 class FakeWork:
+    people_unread = ""
+
     def __init__(self, *, nodes: tuple[ScheduleNode, ...] = NODES) -> None:
         self.nodes = nodes
         self.found = Deliveries()

@@ -6,6 +6,7 @@ import os
 import re
 import socket
 import threading
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -19,7 +20,7 @@ from bricksmith.portal.panels.portfolio import Portfolio
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
-from bricksmith.portal.work import GitStoreSource, ScheduleNode
+from bricksmith.portal.work import Deliveries, Delivery, Epic, GitStoreSource, ScheduleNode, SpecSummary, WorkError
 from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.harness import TOKEN, Harness
@@ -281,6 +282,8 @@ def test_without_the_launcher_no_screen_speaks_of_dates_it_did_not_read(
     page = portfolio_over(GitStoreSource(store))
     page.sign_in("#/portfolio")
     expect(page.page.locator("[data-test=dates-unread]")).to_contain_text("Dates are not read without the launcher.")
+    expect(page.page.locator("[data-test=pf-delivered]")).to_contain_text("Not read: deliveries are not read without")
+    expect(page.page.locator("[data-test=people-unread]")).to_contain_text("written on each epic")
     expect(page.page.locator("[data-test=epic-dates]")).to_have_text("Not read")
     figures = page.page.locator("[data-test=pf-figures]")
     expect(figures).to_contain_text("at least 1")
@@ -341,4 +344,137 @@ def test_the_calendar_holds_many_specs_without_a_date(portfolio_over: Callable[.
     page.page.click("[data-test=undated] summary")
     assert page.page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
     page.shot("gantt-many-undated")
+    assert page.console == []
+
+
+def _sown(*days: int, **kw: Any) -> Deliveries:  # noqa: ANN401 - the other fields of the answer
+    return Deliveries(tuple(Delivery(str(n), f"2026-01-{2 + d:02d}", "2026-01-02") for n, d in enumerate(days)), **kw)
+
+
+class Harvest(Calm):
+    """Two readable epics with their own owner, team and target, and the deliveries a test sets."""
+
+    def __init__(self, found: Deliveries | None = None, *, people: bool = True) -> None:
+        garden = _garden("2026-04-01", "2026-02-10", "2026-02-10", "2026-02-10", "2026-02-10")
+        super().__init__((*garden, ScheduleNode("30", target="2026-07-15", title="Orchard epic")))
+        self.found, self.people = found or Deliveries(), people
+        self.fails = False
+
+    def deliveries(self, since: str) -> Deliveries:
+        if self.fails:
+            code = "sp-git-fetch"
+            raise WorkError(code, "the store did not answer")
+        return super().deliveries(since)
+
+    def epics(self) -> list[SpecSummary]:
+        first = super().epics()
+        return [*first, replace(first[0], id="30", title="Orchard epic")]
+
+    def epic(self, spec_id: str) -> Epic:
+        found = super().epic("10")
+        owner, team = ("ana", "nursery") if spec_id == "10" else ("bruno", "orchard")
+        summary = replace(
+            found.summary, id=spec_id, owner=owner if self.people else None, team=team if self.people else None
+        )
+        return replace(found, summary=summary)
+
+
+def test_the_deliveries_and_lead_time_say_what_was_read(portfolio_over: Callable[..., Page]) -> None:
+    work = Harvest(_sown(1, 2, 3, 4, 5, 6))
+    page = portfolio_over(work, date(2026, 1, 15))
+    page.sign_in("#/portfolio")
+    delivered, lead = page.page.locator("[data-test=pf-delivered]"), page.page.locator("[data-test=pf-lead]")
+    expect(delivered.locator(".kpi-value")).to_have_text("6")
+    expect(delivered).to_contain_text("specs closed as done since 2025-12-17")
+    expect(lead.locator(".kpi-value")).to_have_text("3.5")
+    expect(lead).to_contain_text("creation to delivery, over 6 deliveries")
+    page.shot("portfolio-delivered")
+    _themes(page)
+    reads = (
+        (_sown(1, 2, 3, 4), "4", "—", "4 deliveries with a creation day; a median needs 5"),
+        (Deliveries(), "0", "—", "no delivery since 2025-12-17"),
+        (_sown(1, 2, 3, 4, 5, cut=True), "at least 5", "3", "not all deliveries were read"),
+        (Deliveries(cut=True), "—", "—", "0 deliveries read with a creation day; a median needs 5"),
+        (Deliveries(unread="deliveries are not read without the launcher"), "—", "—",
+         "Not read: deliveries are not read without the launcher"),
+    )  # fmt: skip
+    for found, count, days, text in reads:
+        work.found = found
+        page.page.click("[data-test=refresh]")
+        expect(lead).to_contain_text(text)
+        expect(delivered.locator(".kpi-value")).to_have_text(count)
+        expect(lead.locator(".kpi-value")).to_have_text(days)
+    work.found = Deliveries(cut=True)
+    page.page.click("[data-test=refresh]")
+    expect(delivered).to_contain_text("Not all read: the activity read was cut")
+    assert "no spec closed" not in delivered.inner_text()
+    assert page.console == []
+
+
+def test_a_failed_read_of_the_deliveries_keeps_the_table_and_a_failed_refresh_keeps_the_figures(
+    portfolio_over: Callable[..., Page],
+) -> None:
+    work = Harvest(_sown(1, 2, 3, 4, 5))
+    work.fails = True
+    page = portfolio_over(work, date(2026, 1, 15))
+    page.sign_in("#/portfolio")
+    delivered, lead = page.page.locator("[data-test=pf-delivered]"), page.page.locator("[data-test=pf-lead]")
+    for card in (delivered, lead):
+        expect(card).to_contain_text("Not read: sp-git-fetch: the store did not answer")
+        expect(card.locator(".kpi-value")).to_have_text("—")
+    expect(page.page.locator("[data-epic='10']")).to_be_visible()
+    page.shot("portfolio-deliveries-failed")
+    work.fails = False
+    delivered.locator("button").click()
+    expect(delivered.locator(".kpi-value")).to_have_text("5")
+    work.fails = True
+    page.page.click("[data-test=refresh]")
+    expect(page.page.locator("[data-test=behind]")).to_contain_text("may be out of date")
+    expect(delivered.locator(".kpi-value")).to_have_text("5")  # what was read stays
+    expect(lead.locator(".kpi-value")).to_have_text("3")
+
+
+def test_owner_team_quarter_and_next_step_show_filter_and_group(portfolio_over: Callable[..., Page]) -> None:
+    page = portfolio_over(Harvest(), date(2026, 1, 15))
+    page.page.set_viewport_size({"width": 1440, "height": 900})
+    page.sign_in("#/portfolio")
+    first, second = page.page.locator("[data-epic='10']"), page.page.locator("[data-epic='30']")
+    expect(first.locator("[data-test=epic-team]")).to_have_text("nursery")
+    expect(first.locator("[data-test=epic-owner]")).to_have_text("ana")
+    expect(first.locator("[data-test=epic-quarter]")).to_have_text("Q2 2026")
+    expect(second.locator("[data-test=epic-quarter]")).to_have_text("Q3 2026")
+    expect(page.page.locator("th", has_text="Next step")).to_have_count(1)
+    link = first.locator("[data-test=epic-next] a")
+    expect(link).to_have_text("S2 Bed 2")
+    expect(link).to_have_attribute("href", "#/tasks/spec%3A12")
+    page.shot("portfolio-owned")
+    _themes(page)
+    page.page.select_option("[data-test=filter-team]", "orchard")
+    expect(first).to_have_count(0)
+    page.page.select_option("[data-test=filter-team]", "")
+    page.page.select_option("[data-test=filter-owner]", "ana")
+    expect(second).to_have_count(0)
+    page.page.select_option("[data-test=filter-owner]", "")
+    page.page.click("[data-test=group-by] [data-value=quarter]")
+    groups = page.page.locator("[data-quarter]")
+    expect(groups).to_have_count(2)
+    expect(groups.first).to_have_text("Q2 2026 · 1 epic", use_inner_text=True)
+    page.shot("portfolio-by-quarter")
+    page.page.set_viewport_size({"width": 980, "height": 900})
+    expect(page.page.locator("th", has_text="Next step")).to_have_count(0)  # folded into the other cells
+    for hook, text in (("epic-team", "team nursery"), ("epic-owner", "owner ana"), ("epic-quarter", "Q2 2026")):
+        expect(first.locator(f"[data-test={hook}]")).to_have_text(text)
+    expect(first.locator("[data-test=epic-next] a")).to_have_text("S2 Bed 2")
+    assert page.console == []
+
+
+def test_what_no_epic_has_is_absent_and_offers_no_filter(portfolio_over: Callable[..., Page]) -> None:
+    work = Harvest(people=False)
+    work.nodes = tuple(replace(n, target=None) for n in work.nodes)
+    page = portfolio_over(work, date(2026, 1, 15))
+    page.sign_in("#/portfolio")
+    page.page.wait_for_selector("[data-epic='30']")
+    for hook in ("epic-team", "epic-owner", "epic-quarter", "filter-team", "filter-owner", "group-by", "people-unread"):
+        expect(page.page.locator(f"[data-test={hook}]")).to_have_count(0)
+    assert "unassigned" not in page.page.locator("main").inner_text().lower()
     assert page.console == []

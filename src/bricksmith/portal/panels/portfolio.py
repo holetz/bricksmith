@@ -327,6 +327,7 @@ class Portfolio(Panel):
         return (Partial if unreadable else dict)({
             "rows": rows, "figures": _figures(rows, unreadable, seen), "tags": tags, "filters": {"tag": tag},
             "dates_unread": schedule.unread,
+            "people_unread": getattr(work, "people_unread", ""),
             "cli": f"{CQ} status <epic> --json",
         })  # fmt: skip
 

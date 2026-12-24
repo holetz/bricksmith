@@ -126,6 +126,9 @@ def _filled(text: str) -> bool:
 class GitStoreSource:
     """Reads `specs/<id>.md` and `specs/archive/<id>.md` from the store branch with plain git."""
 
+    #: What a screen says beside team and owner: only the written ones are read.
+    people_unread = "Team and owner are the ones written on each epic. One that the launcher derives is not read."
+
     def __init__(self, root: Path | str, *, branch: str = "quenching", timeout: float = 30.0) -> None:
         """Bind a repository root and the store branch to read."""
         self.root = str(root)
