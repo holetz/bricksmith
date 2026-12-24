@@ -3,7 +3,7 @@
 // beside the chosen task's detail. Status is always a word and a symbol; the critical path is marked "◆" and listed in
 // text, so nothing depends on colour.
 import {
-  html, useResource, ResourceView, useState, useEffect, useRef, PageHead, Card, Split, KpiRow, Kpi, Table, Facts,
+  html, api, isAsked, useResource, ResourceView, useState, useEffect, useRef, PageHead, Card, Split, KpiRow, Kpi, Table, Facts,
   Select, Segmented, SearchField, DecisionStrip, Legend, Behind, plural, stylesheet,
 } from "/static/js/kit.js";
 
@@ -192,8 +192,9 @@ const delay = (task) => {
 function pathWords(run, looking) {
   if (run.critical_path) return `◆ Critical path: ${run.critical_path.join(" → ") || "none"}`;
   if (run.plan.state !== "unlooked") return `Critical path and planned starts not known: ${run.plan.reason}.`;
-  if (looking.error) return `Critical path and planned starts not known: the local plan could not be read (${looking.error.message})`;
-  return "Critical path: reading the local plan…";
+  if (looking.run === run.run_id && looking.error) return `Critical path and planned starts not known: the local plan could not be read (${looking.error.message})`;
+  if (looking.run === run.run_id && looking.busy) return "Critical path: reading the local plan…";
+  return "Critical path and planned starts not known: the periodic refresh does not look for the plan of a run. Read again looks for it.";
 }
 
 // A task ran when it succeeded or failed; the others are named by their own state, never counted as run.
@@ -314,6 +315,38 @@ function RunDetail({ run, looking }) {
     <${Tasks} run=${run} key=${run.run_id} />`;
 }
 
+// The lookup of a run's plan, which may take seconds: it starts when a person opens a run or asks to read again, never on
+// the periodic refresh. `asked` marks a person's request, spent by the next answer about the run.
+function usePlanLookup(base, run, chosen, tick, after) {
+  const [looking, setLooking] = useState({ run: "", busy: false, error: null });
+  const asked = useRef(false);
+  const seen = useRef(tick);
+  const latest = useRef(0);
+  useEffect(() => { asked.current = true; }, [chosen]);
+  useEffect(() => {
+    if (seen.current !== tick) asked.current = isAsked(tick);
+    seen.current = tick;
+  }, [tick]);
+  const look = async (id) => {
+    const mine = ++latest.current;
+    const say = (busy, error) => { if (mine === latest.current) setLooking({ run: id, busy, error }); };
+    say(true, null);
+    try {
+      await api(`${base}/plan?run_id=${encodeURIComponent(id)}`);
+      await after();
+      say(false, null);
+    } catch (error) {
+      say(false, error);
+    }
+  };
+  useEffect(() => {
+    if (!run.data || !asked.current) return;
+    asked.current = false;
+    if (run.data.plan.state === "unlooked") look(run.data.run_id);
+  }, [run.data]);
+  return [looking, () => { asked.current = true; }];
+}
+
 export default function RunsScreen({ panel, view, tick }) {
   const base = `/api/panels/${encodeURIComponent(panel.id)}`;
   const history = useResource(`${base}/runs`, tick);
@@ -322,9 +355,9 @@ export default function RunsScreen({ panel, view, tick }) {
   const recorded = Boolean(history.data && history.data.runs.length);
   const run = useResource(recorded ? `${base}/run${chosen ? `?run_id=${encodeURIComponent(chosen)}` : ""}` : null, tick);
   const data = recorded ? run.data : null;
-  // The plan of a run is looked for once, by a read of its own; the periodic refresh asks for it only while that read failed.
-  const plan = useResource(data && data.plan.state === "unlooked" ? `${base}/plan?run_id=${encodeURIComponent(data.run_id)}` : null, tick);
-  useEffect(() => { if (plan.data) { run.reload(); history.reload(); } }, [plan.data]);
+  const [looking, ask] = usePlanLookup(base, run, chosen, tick, () => Promise.all([run.reload(), history.reload()]));
+  // A person's "Read again" on one read of this screen asks for the plan too.
+  const [listRead, runRead] = [history, run].map((read) => ({ ...read, again: () => { ask(); return read.again(); } }));
   const open = (id) => { location.hash = "#/" + panel.id + (id ? "/" + id : ""); };
   return html`<div class="runs stack" data-test="runs">
     <${PageHead} panel=${panel} view=${view} badges=${data ? html`<code data-test="run-id">${data.run_id}</code>` : null}
@@ -332,12 +365,12 @@ export default function RunsScreen({ panel, view, tick }) {
       actions=${recorded ? html`<${Select} label="Run" data-test="run-picker" value=${chosen} onPick=${open} all="latest"
         options=${history.data.runs.map((r) => [r.run_id, `${r.run_id} · ${r.state} · ${plural(r.progress.total, "task")}${named(
           NOT_RUN_YET.map((s) => [s, r.progress[s]]))} · ${r.origin}`])} />` : null} />
-    <${Behind} resources=${[history, run]} />
-    <${ResourceView} resource=${history} isEmpty=${(d) => !d.runs.length && !d.problems.length && !d.skipped}
+    <${Behind} resources=${[listRead, runRead]} />
+    <${ResourceView} resource=${listRead} isEmpty=${(d) => !d.runs.length && !d.problems.length && !d.skipped}
       empty="No run recorded yet: pass a RunLogSink as the runner's events, or write a trace file.">${(found) => html`
       ${found.problems.length ? html`<${Card} title="Trace files that did not load">
         <ul data-test="problems">${found.problems.map((p) => html`<li>${p.file}: ${p.error}</li>`)}</ul><//>` : null}
       ${found.skipped ? html`<p class="notice" role="status" data-test="skipped">${plural(found.skipped, "line")} of the run log could not be read, so a run may be missing or incomplete.</p>` : null}
-      ${found.runs.length ? html`<${ResourceView} resource=${run}>${(one) => html`<${RunDetail} run=${one} looking=${plan} />`}<//>` : null}`}<//>
+      ${found.runs.length ? html`<${ResourceView} resource=${runRead}>${(one) => html`<${RunDetail} run=${one} looking=${looking} />`}<//>` : null}`}<//>
   </div>`;
 }

@@ -730,3 +730,99 @@ def test_a_run_whose_times_cannot_be_read_does_not_say_that_no_worker_is_named(
     expect(page.page.locator("[data-test=no-lanes]")).to_have_text(
         "The log names a worker and no time that can be read for its tasks, so there is no view by worker."
     )
+
+
+def refresh_periodically(page: Page) -> None:
+    """Make the shell's periodic refresh run now, as its timer does, and wait for the run it reads."""
+    with page.page.expect_response(re.compile(r"/api/panels/runs/run(\?|$)")):
+        page.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+
+
+def plan_reads(page: Page) -> list[str]:
+    """Return the list that collects each plan read the page asks for from now on."""
+    asked: list[str] = []
+    page.page.on("request", lambda r: asked.append(r.url) if "/panels/runs/plan" in r.url else None)
+    return asked
+
+
+def test_a_new_latest_run_waits_for_a_person_to_look_for_its_plan(page: Page, jobs_runs_served: Portal) -> None:
+    project = jobs_runs_served.project
+    write_tasks(project)
+    asked = plan_reads(page)
+    page.sign_in("#/runs")
+    path = page.page.locator("[data-test=critical-path]")
+    expect(path).to_contain_text("no plan of this project has this run's fingerprint")
+    assert len(asked) == 1  # a person opened the screen
+    log_run(project, "g1", plan_of(project).fingerprint, FULL, start=START + timedelta(hours=1))
+    refresh_periodically(page)
+    expect(page.page.locator("[data-test=run-id]")).to_have_text("g1")
+    expect(path).to_have_text(
+        "Critical path and planned starts not known: the periodic refresh does not look for the plan "
+        "of a run. Read again looks for it."
+    )
+    page.shot("runs-plan-not-looked-for")
+    refresh_periodically(page)
+    assert len(asked) == 1
+    page.page.click("[data-test=refresh]")
+    expect(path).to_have_text(f"◆ Critical path: {SOAK} → {WEIGH}")
+    assert len(asked) == 2
+    log_run(project, "g2", plan_of(project).fingerprint, FULL, start=START + timedelta(hours=2))
+    refresh_periodically(page)
+    expect(page.page.locator("[data-test=run-id]")).to_have_text("g2")
+    expect(path).to_have_text(f"◆ Critical path: {SOAK} → {WEIGH}")  # the same plan, found before
+    assert len(asked) == 2
+    assert page.console == []
+
+
+def test_a_plan_read_that_failed_is_not_tried_again_by_the_periodic_refresh(
+    page: Page, jobs_runs_served: Portal
+) -> None:
+    project = jobs_runs_served.project
+    write_tasks(project)
+    log_run(project, "g1", plan_of(project).fingerprint, FULL, start=START)
+    page.page.route("**/api/panels/runs/plan*", lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    asked = plan_reads(page)
+    page.sign_in("#/runs/g1")
+    path = page.page.locator("[data-test=critical-path]")
+    expect(path).to_contain_text("the local plan could not be read (source down)")
+    page.page.unroute("**/api/panels/runs/plan*")
+    for _ in range(2):
+        refresh_periodically(page)
+    expect(path).to_contain_text("the local plan could not be read (source down)")
+    assert len(asked) == 1
+    page.page.click("[data-test=refresh]")
+    expect(path).to_have_text(f"◆ Critical path: {SOAK} → {WEIGH}")
+
+
+def test_a_press_whose_run_read_fails_leaves_no_lookup_to_the_periodic_refresh(
+    page: Page, jobs_runs_served: Portal
+) -> None:
+    project = jobs_runs_served.project
+    file = write_tasks(project)
+    log_run(project, "g1", plan_of(project).fingerprint, FULL, start=START)
+    file.write_text(TASKS.replace('ctx.read("sprout")', 'ctx.read("weigh")'), encoding="utf-8")
+    page.sign_in("#/runs/g1")
+    path = page.page.locator("[data-test=critical-path]")
+    expect(path).to_contain_text("no plan of this project has this run's fingerprint")
+    file.write_text(TASKS, encoding="utf-8")
+
+    def lost(route: Any) -> None:  # noqa: ANN401 - Playwright's route: the server answers and the answer is lost
+        route.fetch()
+        route.fulfill(status=503, json={"error": "source down"})
+
+    asked = plan_reads(page)
+    page.page.route("**/api/panels/runs/run?*", lost)
+    page.page.click("[data-test=refresh]")
+    behind = page.page.locator("[data-test=behind]")
+    expect(behind).to_be_visible()
+    page.page.unroute("**/api/panels/runs/run?*")
+    refresh_periodically(page)
+    expect(behind).to_have_count(0)
+    expect(path).to_contain_text("the periodic refresh does not look for the plan of a run")
+    assert asked == []
+    page.page.route("**/api/panels/runs/run?*", lost)
+    page.page.click("[data-test=refresh]")
+    expect(behind).to_be_visible()
+    page.page.unroute("**/api/panels/runs/run?*")
+    behind.locator("button").click()  # the notice's own button is a person asking too
+    expect(path).to_have_text(f"◆ Critical path: {SOAK} → {WEIGH}")
