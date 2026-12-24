@@ -8,6 +8,7 @@ import pytest
 
 from bricksmith.ops.redact import redact_text, redact_value, sensitive_key
 
+STORAGE = "fs.azure.account.key.seeds.dfs.example.invalid"
 HIDDEN = [
     "pwd", "db_pwd", "db-pwd", "dbPwd", "DB_PWD",
     "access_key", "access-key", "accessKey", "aws_access_key_id", "storageAccessKeys",
@@ -83,7 +84,7 @@ def test_the_wider_rule_stays_fast_on_long_text(unit: str) -> None:
         ("conn_str=Server=a;Database=frost-1234\nrows: 3", "conn_str=<redacted>\nrows: 3"),
         ('connStr="Server=a;Database=frost 1234" retry=1', 'connStr="<redacted>" retry=1'),
         ('{"connection_string": "a;frost-1234", "ok": 1}', '{"connection_string": "<redacted>", "ok": 1}'),
-        ("fs.azure.account.key.seeds.dfs.example.invalid=frost-1234+/==", "fs.azure.account.key.seeds.dfs.example.invalid=<redacted>"),
+        (f"{STORAGE}=frost-1234+/==", f"{STORAGE}=<redacted>"),
         ("spark.hadoop.fs.s3a.access.key: frost-1234", "spark.hadoop.fs.s3a.access.key: <redacted>"),
         ("fs.azure.sas.crate.seeds.example.invalid=frost-1234", "fs.azure.sas.crate.seeds.example.invalid=<redacted>"),
     ],
