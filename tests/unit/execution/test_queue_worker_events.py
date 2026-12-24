@@ -138,6 +138,23 @@ def test_a_pinned_worker_logs_the_fingerprint_of_the_plan_it_runs(tmp_path: Path
     assert {e.plan_fingerprint for e in sink.events} == {plan_of(old).fingerprint}
 
 
+def test_a_pinned_worker_refuses_run_events_built_from_the_callers_own_plan(tmp_path: Path) -> None:
+    old, new = diamond(tmp_path / "v1"), diamond(tmp_path / "v2")
+    (new / "catalogs" / "main" / "flow" / "d.py").unlink()
+    frozen, own = plan_of(old), plan_of(new)
+    store, sink = MemoryQueueStore(), ListSink()
+    freeze_plan(frozen, store, "run-1", revision="v1")
+    policy = RevisionPolicy(PIN, lambda _: PinnedRevision(frozen, old))
+    events = RunEvents(sink, own.fingerprint, run_id="run-1")
+
+    with pytest.raises(ValidationError) as refused:
+        work(own, store, new, InMemoryTableIO(), revision="v2", revision_policy=policy, startup=given(), events=events)
+
+    assert f"{own.fingerprint!r} is not this run's {frozen.fingerprint!r}; pass its sink instead" in str(refused.value)
+    assert {(r.state, r.claims) for r in store.rows("run-1")} == {(PENDING, 0)}
+    assert sink.events == []
+
+
 def test_a_claim_outlives_a_startup_record_that_cannot_be_written(tmp_path: Path) -> None:
     """The first claim is taken before the record is emitted, so an error there would leave the row claimed."""
     store, root = queued(tmp_path)

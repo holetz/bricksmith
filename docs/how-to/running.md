@@ -674,7 +674,8 @@ policy decides:
   `PinnedRevision(plan, root)`: the opening revision's plan and the directory its task code loads from (an unpacked
   versioned wheel or a checkout of that commit). The worker runs the frozen tasks from that code and records the
   opening revision as provenance. The pin is refused when the opening revision is `unknown` or `+dirty` (it names no
-  code), when `resolve` raises, or when the pinned plan is not the frozen one.
+  code), when `resolve` raises, or when the pinned plan is not the frozen one. Pass the sink itself as `events`: a
+  `RunEvents` built from your own, different plan is refused before the first claim.
 
 Each worker logs its decision once on the `bricksmith.runner.queue` logger (a warning when refused) and returns it on
 `WorkerSummary.revision`, with the opening revision, its own, the policy and the reason. Open production queues from a
