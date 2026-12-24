@@ -329,11 +329,12 @@ def test_the_classes_of_real_queue_workers_are_on_their_lane(tmp_path: Path, for
         )  # fmt: skip
         assert summary.sink_failures == 0
 
-    threads = [threading.Thread(target=worker, args=(name,)) for name in ("default", "large")]
+    threads = [threading.Thread(target=worker, args=(name,), daemon=True) for name in ("default", "large")]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join(timeout=60)
+    assert not any(thread.is_alive() for thread in threads)
 
     assert len(sink.path.read_text(encoding="utf-8").splitlines()) == 2 + 2 * 4
     runs, ctx = Runs(), ctx_of(tmp_path)
