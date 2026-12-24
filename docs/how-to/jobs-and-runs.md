@@ -155,7 +155,8 @@ parameters with their defaults and its DBU of the last 30 days.
 - **Tasks and compute** come from the list call, which carries the first 100 tasks: past them the count reads *at least
   100*. Compute is what the tasks name: `serverless`, `job cluster`, `existing cluster` or `mixed`. A task on a SQL
   warehouse or a pipeline, or with no compute of its own, names none and is counted apart.
-- **Run as** takes one `jobs.get`, asked when the job is opened and on *Read again*.
+- **Run as** takes a `jobs.get` of the opened job, asked when it is opened and on *Read again*. The list itself asks for
+  no job one by one, so a job over 100 tasks or one you may not read in full does not add requests or break the list.
 - **DBU** is read from the answer the Costs panel keeps, with the time it was read. Opening Jobs starts no billing
   statement. A job outside the 20 costliest says so.
 - **A parameter** whose name looks like a secret shows its name only.

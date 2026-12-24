@@ -269,6 +269,19 @@ def job_shape(job: object) -> dict[str, Any]:
     }
 
 
+def _listed(jobs_api: Any) -> Any:  # noqa: ANN401 - the SDK's jobs service or a fake
+    """Return the list answer as the platform sends it: the first 100 tasks of each job, ``has_more`` kept.
+
+    The SDK client's own ``list`` (``JobsExt``) calls ``jobs.get`` for every job with ``has_more``, another bundle's
+    too, lets one refused job fail the whole list and removes ``has_more``. The service's base ``list`` does neither.
+    """
+    from databricks.sdk.service.jobs import JobsAPI  # noqa: PLC0415 - loaded where used
+
+    if isinstance(jobs_api, JobsAPI):
+        return JobsAPI.list(jobs_api, expand_tasks=True)
+    return jobs_api.list(expand_tasks=True)
+
+
 class JobsSource:
     """Read a bundle's jobs and runs, and start or repair runs, through one workspace client."""
 
@@ -358,7 +371,7 @@ class JobsSource:
         uncovered: list[str] = []
         jobs: list[dict[str, Any]] = []
         capped = False
-        for job in self.workspace.jobs.list(expand_tasks=True) or []:
+        for job in _listed(self.workspace.jobs) or []:
             if not self._mine(job):
                 continue
             if len(jobs) >= self.cap:

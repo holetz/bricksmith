@@ -23,6 +23,7 @@ from bricksmith.portal.panels.runs import TRACES, Runs
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session, link
+from tests.fixtures.jobs_api import JobsApi
 from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.portal.browser.harness import serve
 from tests.unit.portal.test_portal_costs import DAILY, FakeSql
@@ -503,6 +504,18 @@ def test_the_job_says_who_runs_it_and_what_it_is_made_of(page: Page, jobs_runs_s
     expect(page.page.locator("body")).not_to_contain_text("frost-1234")
     expect(detail.locator("[data-test=dbu]")).to_have_text("no Costs panel in this portal")
     page.shot("jobs-what-a-job-is")
+
+
+def test_the_sdk_client_shows_a_job_over_100_tasks_as_a_floor(
+    page: Page, jobs_runs_served: Portal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api = JobsApi({1: ("Big planting", "demo", 130)})
+    client: Any = api.client(monkeypatch)
+    jobs_runs_served.fake = client.jobs
+    page.sign_in("#/jobs")
+    expect(page.page.locator("[data-job='1'] td").first).to_contain_text("at least 100 tasks", use_inner_text=True)
+    expect(page.page.locator("[data-job='1'] td").last).to_have_text("serverless (first 100)")
+    expect(page.page.locator("[data-test=detail] [data-test=run-as]")).to_have_text("loader@example.com")
 
 
 def test_a_job_the_answer_says_nothing_of_says_so(page: Page) -> None:
