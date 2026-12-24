@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
+import time
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -20,8 +22,16 @@ from bricksmith.portal.panel import Partial, PortalContext
 from bricksmith.portal.panels.runs import Runs
 from bricksmith.portal.runplan import DIFFERS, MATCHED, MIXED, UNLOOKED, UNREAD, UNRECORDED, Plans
 from bricksmith.runner import InMemoryTableIO
+from bricksmith.runner.fingerprint import (
+    DEFAULT_DIR,
+    FileFingerprintStore,
+    FingerprintRecorder,
+    InputFingerprint,
+)
+from bricksmith.runner.launcher import ClassPolicy, LauncherSettings, ThreadWorkerPool, run_launcher, stoppable_wait
 from bricksmith.runner.queue import MemoryQueueStore, freeze_plan, run_worker
 from bricksmith.runner.startup import WorkerStartup
+from tests.unit.execution.test_input_guard import FakeInspector
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -229,11 +239,13 @@ def test_a_plan_that_cannot_be_built_or_was_not_recorded_says_so(tmp_path: Path)
     toml.write_text("[targets.dev\n", encoding="utf-8")
     broken = runs.read_plan(ctx, {"run_id": "g1"})
     assert broken["state"] == UNREAD
-    assert broken["reason"].startswith("the local plan could not be built: ")
+    assert broken["reason"].startswith(f"{runplan.NOT_SAVED}, and the local plan could not be built: ")
     toml.write_text('[targets.dev]\nschema_prefix = "{user}_"\n', encoding="utf-8")
     partly = Plans().look(tmp_path, RunRecord("g1", "some plan", started=START.isoformat()))
     assert partly.state == UNREAD
-    assert partly.reason.startswith("not every local plan could be built, and the others are not this run's: ")
+    assert partly.reason.startswith(
+        f"{runplan.NOT_SAVED}, and not every local plan could be built, and the others are not this run's: "
+    )
 
 
 def test_the_tasks_a_running_run_has_not_started_take_their_place_on_the_path(tmp_path: Path) -> None:
@@ -370,3 +382,194 @@ def test_a_run_of_two_plans_has_no_path_and_says_so(tmp_path: Path) -> None:
     run = runs.read_run(ctx, {"run_id": "g1"})
     assert (run["critical_path"], run["sizes"]) == (None, {})
     assert run["plan"]["reason"] == "the run log holds more than one plan fingerprint for this run"
+
+
+class NoTables:
+    """The platform side of a fingerprint: every table is where it was."""
+
+    def fingerprint(self, physical: str) -> InputFingerprint:
+        return InputFingerprint(physical, version="1")
+
+
+def part_run(project: Path, run_id: str) -> Plan:
+    """Queue and run sprout with what it needs, as the runner does: the saved record, then the workers' log."""
+    plan, store = plan_of(project, roots=[SPROUT]), MemoryQueueStore()
+    records = FileFingerprintStore(project / DEFAULT_DIR)
+    freeze_plan(plan, store, run_id, fingerprints=FingerprintRecorder(NoTables(), records))
+    run_worker(
+        plan, store, run_id=run_id, project_root=project, execution=ExecutionContext("dev"),
+        table_io=InMemoryTableIO(), events=RunLogSink.for_project(project), poll_seconds=0.01, revision="r1",
+    )  # fmt: skip
+    return plan
+
+
+def test_a_run_of_part_of_the_project_gets_its_path_from_its_saved_plan(tmp_path: Path) -> None:
+    write_tasks(tmp_path)
+    plan = part_run(tmp_path, "part")
+    assert [e.task_id for e in plan.entries] == [SOAK, SPROUT]
+    runs, ctx = Runs(), ctx_of(tmp_path)
+    assert runs.read_plan(ctx, {"run_id": "part"}) == {"run_id": "part", "state": MATCHED, "reason": ""}
+    run = runs.read_run(ctx, {"run_id": "part"})
+    assert run["critical_path"] == [SOAK, SPROUT]
+    assert run["sizes"][SPROUT] == {"weight": 3, "worker_class": "large"}
+
+
+def _rewritten(record: Path, **values: Any) -> None:  # noqa: ANN401 - the record's fields
+    record.write_text(json.dumps({**json.loads(record.read_text(encoding="utf-8")), **values}), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("damage", "said"),
+    [
+        (lambda record: record.unlink(), runplan.NOT_SAVED),
+        (lambda record: record.write_text("{torn", encoding="utf-8"), runplan.UNREADABLE_RECORD),
+        (lambda record: record.write_bytes(b"\xff\xfe"), runplan.UNREADABLE_RECORD),
+        (lambda record: _rewritten(record, inputs=7), runplan.UNREADABLE_RECORD),
+        (lambda record: _rewritten(record, version=99), runplan.OTHER_VERSION),
+        (lambda record: _rewritten(record, plan={"version": 99}), runplan.OTHER_VERSION),
+        (lambda record: _rewritten(record, run_id="another"), runplan.OTHER_PLAN),
+    ],
+)
+def test_a_saved_plan_that_cannot_be_used_is_said_and_never_guessed(tmp_path: Path, damage: Any, said: str) -> None:  # noqa: ANN401
+    write_tasks(tmp_path)
+    part_run(tmp_path, "part")
+    damage(tmp_path / DEFAULT_DIR / "part.json")
+    runs, ctx = Runs(), ctx_of(tmp_path)
+    found = runs.read_plan(ctx, {"run_id": "part"})
+    assert found["state"] == DIFFERS
+    assert found["reason"].startswith(f"{said}, and no plan of this project has this run's fingerprint")
+    run = runs.read_run(ctx, {"run_id": "part"})
+    assert (run["critical_path"], run["sizes"]) == (None, {})
+
+
+def test_a_run_of_the_whole_project_still_gets_the_rebuilt_plan_without_a_usable_record(tmp_path: Path) -> None:
+    write_tasks(tmp_path)
+    log_run(tmp_path, "g1", plan_of(tmp_path).fingerprint, FULL)
+    record = tmp_path / DEFAULT_DIR / "g1.json"
+    record.parent.mkdir(parents=True)
+    record.write_text("{torn", encoding="utf-8")
+    assert panel_at(500).read_plan(ctx_of(tmp_path), {"run_id": "g1"})["state"] == MATCHED
+
+
+def _floors(project: Path, run_id: str) -> dict[str, tuple[int, bool]]:
+    """Return each logged task's attempts and whether they are a floor."""
+    run = read_runs(RunLogSink.for_project(project).path).get(run_id)
+    assert run is not None
+    return {tid: (task.attempts, task.at_least) for tid, task in run.tasks.items()}
+
+
+def test_the_complete_log_of_a_launched_run_is_not_late(tmp_path: Path) -> None:
+    """The launcher logs its first cycle before the worker it starts has logged anything."""
+    write_tasks(tmp_path)
+    plan, store, sink = plan_of(tmp_path), MemoryQueueStore(), RunLogSink.for_project(tmp_path)
+    freeze_plan(plan, store, "q1")
+    launched = threading.Event()
+
+    def work(worker_id: str, stopped: threading.Event) -> None:
+        assert launched.wait(timeout=30)
+        run_worker(
+            plan, store, run_id="q1", project_root=tmp_path, execution=ExecutionContext("dev"),
+            table_io=InMemoryTableIO(), worker_id=worker_id, events=sink, poll_seconds=0.01,
+            wait=stoppable_wait(stopped), revision="r1",
+        )  # fmt: skip
+
+    def wait(seconds: float) -> None:
+        launched.set()
+        time.sleep(seconds)
+
+    pool = ThreadWorkerPool(work)
+    settings = LauncherSettings(10.0, default=ClassPolicy(max_workers=1))
+    run_launcher(
+        plan, store, pool, run_id="q1", settings=settings,
+        durations={e.task_id: 1.0 for e in plan.entries}, poll_seconds=0.01, wait=wait, events=sink,
+    )  # fmt: skip
+    pool.join(30)
+    assert pool.errors == []
+    lines = sink.path.read_text(encoding="utf-8").splitlines(keepends=True)
+    assert json.loads(lines[0])["kind"] == "launcher_cycle"
+    assert set(_floors(tmp_path, "q1").values()) == {(1, False)}
+
+    # a cycle tells nothing of what came before it: the next event still says the log starts late
+    ends = [line for line in lines if json.loads(line)["kind"] == TASK_FINISHED]
+    sink.path.write_text(lines[0] + "".join(ends), encoding="utf-8")
+    assert set(_floors(tmp_path, "q1").values()) == {(1, True)}
+
+
+def test_a_log_that_opens_with_a_task_a_guard_blocked_is_not_late(tmp_path: Path) -> None:
+    """A worker without a startup record logs nothing before the end of a task that never starts."""
+    write_tasks(tmp_path)
+    plan = plan_of(tmp_path, roots=[SPROUT], done=(SOAK,))  # soak counts as done, and its table is not there
+    store, sink = MemoryQueueStore(), RunLogSink.for_project(tmp_path)
+    freeze_plan(plan, store, "q1")
+    run_worker(
+        plan, store, run_id="q1", project_root=tmp_path, execution=ExecutionContext("dev"),
+        table_io=InMemoryTableIO(), input_inspector=FakeInspector(), events=sink, poll_seconds=0.01, revision="r1",
+    )  # fmt: skip
+    first = json.loads(sink.path.read_text(encoding="utf-8").splitlines()[0])
+    assert (first["kind"], first["state"]) == (TASK_FINISHED, "blocked")
+    assert _floors(tmp_path, "q1") == {SPROUT: (0, False)}
+
+
+@pytest.mark.parametrize("ended_as", ["running", "abandoned"])
+@pytest.mark.parametrize("damage", ["starts late", "unreadable line"])
+def test_a_planned_task_an_incomplete_log_never_names_has_no_count(tmp_path: Path, ended_as: str, damage: str) -> None:
+    write_tasks(tmp_path)
+    steps = [began(0, SOAK), ended(10, SOAK, 10.0)]
+    if ended_as == "abandoned":
+        steps.append((20, RUN_FINISHED, {"state": "abandoned"}))
+    log_run(tmp_path, "g1", plan_of(tmp_path).fingerprint, steps)
+    log = RunLogSink.for_project(tmp_path).path
+    lines = log.read_text(encoding="utf-8").splitlines(keepends=True)
+    log.write_text("".join(lines[2:]) if damage == "starts late" else "torn{\n" + "".join(lines), encoding="utf-8")
+    runs, ctx = panel_at(50), ctx_of(tmp_path)
+    assert runs.read_plan(ctx, {"run_id": "g1"})["state"] == MATCHED
+    run = runs.read_run(ctx, {"run_id": "g1"})
+    assert run["state"] == ended_as
+    attempts = {t["id"]: t["attempts"] for t in run["trace"]["tasks"]}
+    assert (attempts[SPROUT], attempts[WEIGH], attempts[HARVEST]) == (0, 0, 0)
+    assert {SPROUT, WEIGH, HARVEST} <= set(run["attempts_at_least"])
+
+
+def test_a_saved_plan_in_a_folder_nobody_may_enter_reads_as_unreadable(tmp_path: Path) -> None:
+    write_tasks(tmp_path)
+    part_run(tmp_path, "part")
+    folder = tmp_path / DEFAULT_DIR
+    folder.chmod(0)
+    try:
+        if os.access(folder / "part.json", os.R_OK):
+            pytest.skip("this user reads through file permissions")
+        found = Runs().read_plan(ctx_of(tmp_path), {"run_id": "part"})
+    finally:
+        folder.chmod(0o755)
+    assert found["state"] == DIFFERS
+    assert found["reason"].startswith(f"{runplan.UNREADABLE_RECORD}, and no plan of this project")
+
+
+#: An invented secret, in the form a configured address carries one.
+SECRET = "https://ana:s3cr3t-token@garden.example/beds"  # noqa: S105 - invented
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda data: data["inputs"].update(seed={"physical": "seed", "partitions": {"a": SECRET}}),
+        lambda data: data["plan"].update(version=SECRET),
+        lambda data: data.update(inputs=[[SECRET]]),
+    ],
+)
+def test_a_saved_plan_that_does_not_load_repeats_nothing_of_it(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    damage: Any,  # noqa: ANN401
+) -> None:
+    write_tasks(tmp_path)
+    part_run(tmp_path, "part")
+    record = tmp_path / DEFAULT_DIR / "part.json"
+    data = json.loads(record.read_text(encoding="utf-8"))
+    damage(data)
+    record.write_text(json.dumps(data), encoding="utf-8")
+    runs, ctx = Runs(), ctx_of(tmp_path)
+    found = runs.read_plan(ctx, {"run_id": "part"})
+    assert found["state"] == DIFFERS
+    assert "s3cr3t" not in caplog.text + json.dumps([found, runs.read_run(ctx, {"run_id": "part"})])
+    assert "the saved plan of run part could not be read" in caplog.text

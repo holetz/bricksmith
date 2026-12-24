@@ -4,7 +4,7 @@
 // text, so nothing depends on colour.
 import {
   html, api, isAsked, readAgain, useResource, ResourceView, useState, useEffect, useRef, PageHead, Card, Split, KpiRow, Kpi, Table, Facts,
-  Select, Segmented, SearchField, DecisionStrip, Legend, Behind, plural, stylesheet,
+  Select, Segmented, SearchField, DecisionStrip, Legend, Behind, atLeast, plural, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/runs.css");
@@ -240,8 +240,37 @@ function leftWords(run) {
   return `critical path left: ${left.at_least ? "at least " : ""}${seconds(left.seconds)}${guessed}${stopped}`;
 }
 
+// A task's attempts over all its claims; a floor when the log may have lost one.
+function attempts(run, task) {
+  return atLeast(task.attempts, (run.attempts_at_least || []).includes(task.id)) ?? "not known";
+}
+
+// Task ids from the plan's edges; without the plan the log only shows the ones a failure left behind.
+function fromEdges(run, ids) {
+  if (run.critical_path) return ids.join(", ") || "—";
+  return atLeast(ids.join(", "), true) ?? "not known";
+}
+
+// The class of the worker that held a task, which is the worker's own and not the one the task declares.
+function ranOn(run, task) {
+  if (run.origin !== "run log") return "not in a trace file";
+  const classes = run.ran_on[task.id];
+  if (classes) return classes.join(" or ");
+  // "—" says the task never started, which only a log whose attempt count is exact can show
+  const never = task.actual_start === null && attempts(run, task) === 0;
+  return never ? "—" : "not known";
+}
+
+// The weight and the class a task declares, in one cell of the table.
+function sizeCell(run, task) {
+  const size = run.sizes[task.id];
+  return size ? `${size.worker_class ?? "not valid"} · ${size.weight ?? "not valid"}` : "not known";
+}
+
 function TaskDetail({ run, task }) {
   const took = ran(task, run);
+  const releases = run.trace.tasks.filter((t) => t.depends_on.includes(task.id)).map((t) => t.id);
+  const stopped = run.blocks[task.id];
   return html`<${Card} data-test="task-detail">
     <div class="detail-head">${task.lane ? html`<span class="note">${task.lane}</span>` : null}<h2>${task.id}</h2><${TaskState} state=${task.state} /></div>
     <${Facts} tiles items=${[
@@ -254,10 +283,11 @@ function TaskDetail({ run, task }) {
       ["Planned from", ORIGIN[task.planned_from] || "not recorded", { "data-test": "planned-from" }],
       ["Weight", sizeOf(run, task, "weight"), { "data-test": "weight" }],
       ["Worker class", sizeOf(run, task, "worker_class"), { "data-test": "worker-class" }],
-      ["Attempts", task.attempts],
-      ["Depends on", run.critical_path ? task.depends_on.join(", ") || "—"
-        : task.depends_on.length ? `at least ${task.depends_on.join(", ")}` : "not known", { "data-test": "depends" }],
-      ["Blocks", (run.blocks[task.id] || []).join(", ") || "—", { "data-test": "blocks" }],
+      ["Ran on class", ranOn(run, task), { "data-test": "ran-on" }],
+      ["Attempts", attempts(run, task), { "data-test": "attempts" }],
+      ["Depends on", fromEdges(run, task.depends_on), { "data-test": "depends" }],
+      ["Releases", fromEdges(run, releases), { "data-test": "releases" }],
+      stopped ? ["Stopped downstream", atLeast(stopped.join(", "), run.incomplete), { "data-test": "stopped" }] : null,
     ]} />
     ${task.error ? html`<div><h3>Error</h3><pre class="error-text" data-test="task-error">${task.error}</pre></div>` : null}<//>`;
 }
@@ -279,7 +309,10 @@ function Tasks({ run }) {
     { key: "id", label: "Task", className: "col-task", render: (t) => html`${critical.has(t.id)
       ? html`<span title="on the critical path">◆\u00a0</span>` : null}<span data-test="task-name">${t.id}</span>${t.lane ? html`<span class="sub" data-test="lane">${t.lane}</span>` : null}` },
     { key: "state", label: "State", render: (t) => html`<${TaskState} state=${t.state} />` },
-    { key: "attempts", label: "Attempts", className: "num" },
+    // a task's weight and class are known only with the plan, and a trace file has neither
+    ...(run.origin === "run log" && run.critical_path
+      ? [{ key: "size", label: "Class · weight", className: "col-size", render: (t) => sizeCell(run, t) }] : []),
+    { key: "attempts", label: "Attempts", className: "num", render: (t) => attempts(run, t) },
     { key: "duration", label: "Actual · planned", className: "num", render: (t) =>
       `${seconds(ran(t, run))} · ${seconds(t.planned_seconds)}` },
     { key: "late", label: "Start vs plan", className: "col-late", render: delay },
@@ -307,7 +340,9 @@ function RunDetail({ run, looking }) {
   return html`
     <${KpiRow} data-test="figures">${TASK_STATES.map((state) => {
       const count = countOf(run, state);
-      return html`<${Kpi} key=${state} label=${WORDS[state]} value=${count} text=${count === 1 ? "task" : "tasks"}
+      const label = html`<svg class="kpi-mark" width="8" height="8" aria-hidden="true"><rect class=${FILL[state] || "fill-neutral"}
+        width="8" height="8" rx="2" /></svg> ${WORDS[state]}`;
+      return html`<${Kpi} key=${state} label=${label} value=${count} text=${count === 1 ? "task" : "tasks"}
         tone=${count ? INK[state] : undefined} data-test=${`count-${state}`} />`;
     })}<//>
     ${run.stuck.length ? html`<${DecisionStrip} data-test="stuck" kicker="Stuck"

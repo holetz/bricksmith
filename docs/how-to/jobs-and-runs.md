@@ -104,18 +104,31 @@ validate is listed on the Runs screen with the reason; it never breaks the scree
   actual one as a filled bar. Tasks on the critical path are marked `◆` on the axis and in the table. The legend names the
   state of each colour.
 - **Tasks**: a table filtered by state and by task id or lane, with attempts, actual and planned duration and the start
-  against the plan. For a running run its head says what is left of the critical path. The chosen task's side detail has
-  where its planned duration comes from, its weight and worker class, its dependencies, the tasks it blocked and its error.
+  against the plan. When the run's plan is known it also has the worker class and the weight each task declares; that
+  column is not shown in a window of 1100 px or less. For a running run its head says what is left of the critical path.
+  The chosen task's side detail has where its planned duration comes from, its weight and worker class, the class of the
+  worker that ran it, what it depends on and what it releases (both from the plan's edges), what its failure stopped when
+  the log says so, and its error. The class of the worker is *not known* when no worker that held the task recorded one,
+  and when the log may be incomplete and holds no start of the task; a complete log shows *—* for a task that never
+  started. What a failure stopped starts with *at least* when the log may be incomplete.
+  Without the plan, *depends on* and *releases* say *at least* what the log shows a failure left behind, or *not known*.
+- **Attempts** are the starts the log holds for the task, over every claim of it. They are *at least* that many when the
+  log starts late, holds a line nobody could read, or has an attempt number with no start for it, and *not known* when
+  such a log holds none.
 
 ### Where the critical path comes from
 
-The run log does not hold the dependencies of a run, only the fingerprint of its plan, on every event. The screen builds
-the plan again from the project's files, for the process's target, for no target and for each target of
-`bricksmith.toml`, on the day the run started, and uses its dependencies only when a fingerprint is the same as the
-run's. Then the path is written above the timeline, and the detail shows planned starts, weights and classes. In any
-other case the path and the planned starts are *not known*, with the reason: the tasks or the settings changed since, the
-run was of a part of the project, the project cannot be read, the log holds no fingerprint or more than one, or the log
-lost a task of the plan. A trace file carries its own dependencies, so its path is always known.
+The run log does not hold the dependencies of a run, only the fingerprint of its plan, on every event. The screen first
+reads the plan the run opened with from its saved record, `.bricksmith/fingerprints/<run_id>.json`, which a queue writes
+when it is opened with a [fingerprint recorder](running.md#input-fingerprints-and-the-minimal-rerun). It holds the run of a part of the project as it was. Without
+a usable record the screen builds the plan again from the project's files, for the process's target, for no target and
+for each target of `bricksmith.toml`, on the day the run started. It uses the dependencies of either only when the
+fingerprint is the same as the run's. Then the path is written above the timeline, and the detail shows planned starts,
+weights and classes. In any other case the path and the planned starts are *not known*, with the reason: what is wrong
+with the record (none saved, unreadable, of another version, of another plan) and why the rebuild did not serve (the
+tasks or the settings changed since, the run was of a part of the project, or the project cannot be read), or that the
+log holds no fingerprint or more than one, or lost a task of the plan. A trace file carries its own dependencies, so its
+path is always known.
 
 The plan is built once per run, by a read of its own when a person opens the run. It takes about 2.4 ms per task for each
 target tried, measured once on a shared machine. The periodic refresh, Home and the notifications never build it: when a

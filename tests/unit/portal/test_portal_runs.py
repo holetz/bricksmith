@@ -291,7 +291,9 @@ def test_the_routes_serve_the_history_one_run_and_the_screen(portal_runs_client:
     assert "export default function RunsScreen" in portal_runs_client.get("/screens/runs.js", headers=BEARER).text
     listed = portal_runs_client.get("/api/panels", headers=BEARER).json()["panels"][0]
     assert listed["cli"].startswith("bricksmith portal panels --panel runs --project ")
-    assert listed["source"] == ".bricksmith/runlog/events.jsonl and .bricksmith/traces/*.json"
+    assert listed["source"] == (
+        ".bricksmith/runlog/events.jsonl, .bricksmith/traces/*.json and .bricksmith/fingerprints/*.json"
+    )
 
 
 def test_the_summary_counts_no_blocked_skipped_or_not_run_task_as_done(tmp_path: Path) -> None:
