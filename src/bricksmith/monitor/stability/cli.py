@@ -33,6 +33,8 @@ from bricksmith.monitor.stability.tables import (
 if TYPE_CHECKING:
     import argparse
 
+    from bricksmith.monitor.operations import SeriesRead
+
 
 def _plain(value: object) -> object:
     return value.isoformat() if isinstance(value, (date, datetime)) else value
@@ -72,6 +74,15 @@ def _series(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _older_note(read: SeriesRead) -> str:
+    """Return what the limit left out of a read of written rows, in words (empty: nothing)."""
+    if not read.cut:
+        return ""
+    if read.partial:
+        return f"; only a part of the ones written at {read.since}, and none older"
+    return f"; the ones written before {read.since} were not read"
+
+
 def _actions(args: argparse.Namespace) -> int:
     ops = _ops(args)
     if args.queue:
@@ -79,9 +90,11 @@ def _actions(args: argparse.Namespace) -> int:
         cols = ("dataset", "alert_id", "severity", "effective_state", "action", "message")
         emit(args, {"alerts": rows}, f"{len(rows)} open alert(s)\n" + _table(rows, cols))
     else:
-        rows = ops.actions(args.dataset)
+        read = ops.read_actions(args.dataset)
+        rows = read.points
+        note = _older_note(read)
         cols = ("created_at", "dataset", "alert_id", "action", "resolution", "author", "reason")
-        emit(args, {"actions": rows}, f"{len(rows)} action(s)\n" + _table(rows, cols))
+        emit(args, {"actions": rows, "cut": read.cut}, f"{len(rows)} action(s){note}\n" + _table(rows, cols))
     return EXIT_OK
 
 
@@ -253,10 +266,7 @@ def _marks(args: argparse.Namespace) -> int:
     if args.warehouse:
         read = _ops(args).read_marks(args.dataset, as_of)
         found, cut = read.points, read.cut
-        if cut and read.partial:
-            note = f"; only a part of the ones written at {read.since}, and none older"
-        elif cut:
-            note = f"; the ones written before {read.since} were not read"
+        note = _older_note(read)
     elif args.state:
         found = effective_marks(_state_of(args.state).get(MARKS, []), as_of, args.dataset)
     else:

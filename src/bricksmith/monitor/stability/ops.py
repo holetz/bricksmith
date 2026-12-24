@@ -17,11 +17,14 @@ from bricksmith.monitor.actions import RESOLUTIONS, action_row
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.operations import (
     SERIES_LIMIT,
+    ListRead,
     Response,
     SeriesRead,
     Sql,
     count_of,
+    first_rows,
     lacks_column,
+    latest_decisions_statement,
     newest_periods,
     response_of,
     response_since,
@@ -51,7 +54,6 @@ if TYPE_CHECKING:
 
 _PERIODS = re.compile(r"^[\w.\- :]+(,[\w.\- :]+)*$")
 _SERIES_FILTERS = ("column", "metric", "segment")
-_LIMIT = 5000
 # The runs read leaves out the column a table of an earlier release does not have until its next run.
 _RUN_COLUMNS = tuple(c for c in SCHEMAS[RUNS] if c != "cadence")
 
@@ -141,7 +143,8 @@ class Operations:
         """Return the open alerts with their latest action (the queue)."""
         where = {"dataset": dataset} if dataset else {}
         table = self._t(SERVING_ALERTS) if self.serving else self._t("open_alerts")
-        return self._read(table, VIEW_COLUMNS["open_alerts"], where, " ORDER BY `severity_rank` DESC, `alert_id`")
+        columns = SERVING_COLUMNS[SERVING_ALERTS][:-3]  # the view has them too: the queue names and filters by them
+        return self._read(table, columns, where, " ORDER BY `severity_rank` DESC, `alert_id`")
 
     def incidents(self, dataset: str | None = None) -> list[dict[str, Any]]:
         """Return the incidents (alerts per dataset and opening period), newest first; needs ``serving``."""
@@ -149,11 +152,17 @@ class Operations:
         return self._read_serving(INCIDENTS, where, " ORDER BY `severity_rank` DESC, `period` DESC, `dataset`")
 
     def series_index(self, dataset: str | None = None) -> list[dict[str, Any]]:
-        """Return one row per series with its extent and latest status; needs ``serving``."""
+        """Return one row per series with its extent and latest status; needs ``serving``.
+
+        An index longer than one read keeps its first rows; :meth:`read_series_index` also says that there are more.
+        """
+        return self.read_series_index(dataset).rows
+
+    def read_series_index(self, dataset: str | None = None) -> ListRead:
+        """Return the first rows of the index of series and whether it goes on."""
         where = {"dataset": dataset} if dataset else {}
-        return self._read_serving(
-            SERIES_INDEX, where, f" ORDER BY `dataset`, `column`, `metric`, `segment` LIMIT {_LIMIT}"
-        )
+        tail = f" ORDER BY `dataset`, `column`, `metric`, `segment` LIMIT {SERIES_LIMIT + 1}"
+        return first_rows(self._read_serving(SERIES_INDEX, where, tail))
 
     def _read_serving(self, kind: str, where: dict[str, str], tail: str) -> list[dict[str, Any]]:
         if not self.serving:
@@ -176,11 +185,23 @@ class Operations:
         return replace(read, points=effective_marks(read.points, as_of or self._now()[:10], dataset))
 
     def actions(self, dataset: str | None = None) -> list[dict[str, Any]]:
-        """Return the action history, newest first."""
+        """Return the action history, newest first.
+
+        A history longer than one read keeps its newest rows; :meth:`read_actions` also says where it then starts.
+        """
+        return self.read_actions(dataset).points
+
+    def read_actions(self, dataset: str | None = None) -> SeriesRead:
+        """Return the newest actions, newest first, with their first ``created_at`` when older were left out."""
         where = {"dataset": dataset} if dataset else {}
-        return self._read(
-            self._t(ACTIONS), tuple(SCHEMAS[ACTIONS]), where, f" ORDER BY `created_at` DESC LIMIT {_LIMIT}"
-        )
+        newest = f" ORDER BY `created_at` DESC, `action_id` DESC LIMIT {SERIES_LIMIT + 1}"
+        read = newest_periods(self._read(self._t(ACTIONS), tuple(SCHEMAS[ACTIONS]), where, newest), "created_at")
+        return replace(read, points=read.points[::-1])
+
+    def latest_decisions(self, dataset: str | None = None) -> list[dict[str, Any]]:
+        """Return the latest action of each alert, of one dataset or of all, whatever the length of the history."""
+        statement = latest_decisions_statement(self._t(ACTIONS), tuple(SCHEMAS[ACTIONS]), "dataset", one=bool(dataset))
+        return self.sql.run(statement, {"dataset": dataset} if dataset else {})
 
     def runs(self, dataset: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
         """Return the latest runs, newest first."""

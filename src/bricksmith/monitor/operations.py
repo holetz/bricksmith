@@ -116,6 +116,37 @@ def lacks_column(error: BaseException, column: str) -> bool:
     return "UNRESOLVED_COLUMN" in str(error) and re.search(rf"name `(?:[^`]+`\.`)*{column}`", str(error)) is not None
 
 
+@dataclass(frozen=True)
+class ListRead:
+    """The rows of a list in its own order; ``more`` says that the list goes on past the read's limit."""
+
+    rows: list[dict[str, Any]]
+    more: bool = False
+
+    @property
+    def cut(self) -> dict[str, Any] | None:
+        """Return ``{"limit"}`` for a surface to say, or ``None`` when the list is whole."""
+        return {"limit": len(self.rows)} if self.more else None
+
+
+def first_rows(rows: list[dict[str, Any]]) -> ListRead:
+    """Build the read from ``rows`` fetched with one row more than :data:`SERIES_LIMIT`."""
+    return ListRead(rows[:SERIES_LIMIT], more=len(rows) > SERIES_LIMIT)
+
+
+def latest_decisions_statement(actions: str, columns: tuple[str, ...], entity: str, *, one: bool) -> str:
+    """Return the SQL giving the latest decision of each alert, of the ``entity`` named by a parameter or of all.
+
+    One row per alert, whatever the length of its history, so the decision a person saw is never beyond a limit.
+    """
+    names = ", ".join(f"`{c}`" for c in columns)
+    where = f" WHERE `{entity}` = :{entity}" if one else ""
+    return (
+        f"SELECT {names} FROM (SELECT {names}, row_number() OVER (PARTITION BY `{entity}`, `alert_id`\n"  # noqa: S608 - names checked by table_name
+        f"  ORDER BY `created_at` DESC, `action_id` DESC) AS rn FROM {actions}{where}) d WHERE rn = 1"
+    )
+
+
 class Sql(Protocol):
     """What the operations need of a SQL runner."""
 
@@ -155,12 +186,15 @@ __all__ = [
     "RESPONSE_DAYS",
     "RESPONSE_MINIMUM",
     "SERIES_LIMIT",
+    "ListRead",
     "Operations",
     "Response",
     "SeriesRead",
     "Sql",
     "count_of",
+    "first_rows",
     "lacks_column",
+    "latest_decisions_statement",
     "newest_periods",
     "response_of",
     "response_since",

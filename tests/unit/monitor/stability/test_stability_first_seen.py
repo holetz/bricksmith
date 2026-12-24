@@ -233,6 +233,13 @@ def test_the_response_time_counts_from_the_first_date_over_the_tables_the_writer
     assert (few.alerts, few.days) == (4, None)
     decide("2026-05-11", found[4])  # the sixth alert has no action, and is not behind the median
     decide("2026-05-30", found[0])  # a later decision does not move the first one
+    latest = {r["alert_id"]: r["created_at"][:10] for r in monitor.ops("2026-05-31").latest_decisions()}
+    assert latest == dict(
+        zip((r["alert_id"] for r in found), ("2026-05-30", *["2026-05-04"] * 3, "2026-05-11"), strict=False)
+    )
+    assert {r["dataset"] for r in monitor.ops("2026-05-31").latest_decisions("orders")} == {"orders"}
+    monitor.response()  # creates the views
+    assert all(r["metric"] and r["last_period"] for r in monitor.ops("2026-05-31").alerts("orders"))
     whole = monitor.ops("2026-05-31").response()
     assert (whole.alerts, whole.days, whole.undated, whole.started) == (5, 3, 0, True)
     assert monitor.ops("2026-08-05").response().alerts == 1  # the others were decided more than 90 days before
