@@ -170,7 +170,10 @@ class LongStability(FakeStability):
     def __init__(self) -> None:
         """Add the dataset and the alert."""
         super().__init__(Probe(0.0))
-        self._status.append({**self._status[1], "dataset": LONG_DATASET, "status": "yellow", "yellow": 1})
+        self._status.append(
+            {**self._status[1], "dataset": LONG_DATASET, "status": "yellow", "yellow": 1, "open_alerts": 1}
+        )
+        self.judge(0, open_alerts=3)  # the status rows count what the queue lists, as the real tables do
         self.add_alert("orders", "orders|country|psi|long", column="country", metric="psi", message=stretch("country"))
         self.add_alert(
             LONG_DATASET, "seed|vigour|psi|2026-01", column="vigour", metric="psi", message=stretch("vigour")

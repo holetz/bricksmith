@@ -2,7 +2,7 @@
 // detail of the picked item. Model: the metrics of the chosen version, its families and its open alerts.
 import { html, useState, useMemo, useEffect, useRef } from "./lib.js";
 import {
-  Badge, Block, CutNote, Dot, Facts, Figure, Icon, Kpi, NOT_READ, PageHead, Reading, Segmented, Stale, Table, ok, pending, said, useKeepFocus,
+  Badge, Block, CutNote, Dot, Facts, Figure, Icon, NOT_READ, PageHead, Reading, Segmented, Stale, Table, ok, pending, said, useKeepFocus,
   useResource, useSeries,
 } from "./ui.js";
 import { ago, atLeast, exact, figure, finite, label, plural, tone, words } from "./format.js";
@@ -10,7 +10,7 @@ import { at, besides, latestPeriod, judgedOf, lightOf, rank, redRule, ruleOf, sa
 import { save, toCsv } from "./charts/core.js";
 import { stateOf } from "./queue.js";
 import { AllAlerts } from "./all-alerts.js";
-import { PeriodsBehind, ResponseTime } from "./figures.js";
+import { Figures, usePeriodsBehind, useResponseTime } from "./figures.js";
 
 // One row per dataset and per model version (the latest monitoring period of each).
 export function entities(monitors) {
@@ -183,9 +183,10 @@ function StabilityOverview({ rows, nav, tick, tabs }) {
   const list = LIST.filter((k) => ["name", "status", "period"].includes(k) || has(k));
   const count = (color) => rows.filter((r) => tone(r.status) === color).length;
   const open = rows.reduce((n, r) => n + Number(r.open_alerts || 0), 0);
-  const uncounted = rows.some((r) => !finite(r.open_alerts));
   const waiting = [...rows].sort((a, b) => (b.open_alerts || 0) - (a.open_alerts || 0))[0];
   const newest = rows.reduce((last, r) => (String(r.last_run || "") > last ? String(r.last_run) : last), "");
+  const response = useResponseTime("stability", tick);
+  const behind = usePeriodsBehind(tick);
   const [copied, setCopied] = useState(false);
   const copy = async () => { try { await navigator.clipboard.writeText(nav.cli); setCopied(true); } catch { setCopied(false); } };
   const pick = (key, all) => (has(key) ? html`<label class="field"><span>${label(key)}</span><select value=${filter[key]} data-test=${"overview-" + key}
@@ -198,11 +199,8 @@ function StabilityOverview({ rows, nav, tick, tabs }) {
         ${nav.cli ? html`<button type="button" class="btn" onClick=${copy}>${copied ? "Copied" : "Copy command"}</button>` : null}
         ${open ? html`<a class="btn primary" href=${nav.href(waiting.name, "alerts")} title=${waiting.name}
           aria-label=${`Triage ${plural(waiting.open_alerts, "alert")} in ${waiting.name}`} data-test="triage-worst"><span>Triage ${plural(waiting.open_alerts, "alert")} in ${String(waiting.name).split(".").pop()}</span></a>` : null}`} />${tabs}
-    <div class="kpi-row" data-test="figures">
-      <${Kpi} label="Datasets monitored" value=${rows.length} /><${Kpi} label="Critical" value=${count("red")} tone=${count("red") ? "red" : ""} />
-      <${Kpi} label="Attention" value=${count("yellow")} tone=${count("yellow") ? "yellow" : ""} /><${Kpi} label="Up to date" value=${count("green")} />
-      <${Kpi} label="Open alerts" value=${atLeast(open, uncounted)} />
-      <${ResponseTime} kind="stability" tick=${tick} /><${PeriodsBehind} tick=${tick} /><${Kpi} label="Last run" value=${ago(newest) || "—"} /></div>
+    <${Figures} cards=${[{ label: "Datasets monitored", value: rows.length }, { label: "Critical", value: count("red"), tone: count("red") ? "red" : "" },
+      { label: "Attention", value: count("yellow"), tone: count("yellow") ? "yellow" : "" }, behind, response, { label: "Last run", value: ago(newest) || "—" }]} />
     <div class="filter-card filters">
       <${Segmented} label="View" value=${view} onChange=${setView} options=${[{ value: "catalog", text: "Catalog", testid: "overview-catalog" }, { value: "list", text: "List", testid: "overview-list" }]} />
       <span class="rule" aria-hidden="true"></span>
@@ -257,6 +255,7 @@ function ModelOverview({ rows, nav, tick, tabs }) {
   const name = row ? row.name : "";
   const series = useSeries(name ? "/api/model/series" + query(name) : "", tick);
   const alerts = useResource(name ? "/api/model/alerts" + query(name) : "", tick, (r) => r.alerts);
+  const response = useResponseTime("model", tick);
   useEffect(() => { setFamily(""); }, [row && id(row)]);
   if (!row) return html`<${PageHead} crumbs=${nav.crumbs} title=${nav.title} />${tabs}<div class="card empty" data-test="entities">No model is monitored yet.</div>`;
   const points = (series.data || []).filter((p) => String(p.model_version ?? "") === String(row.version));
@@ -276,10 +275,9 @@ function ModelOverview({ rows, nav, tick, tabs }) {
       actions=${html`<a class="btn" href=${nav.href(name, "replay")}>Preview a run</a><a class="btn primary" href=${nav.href(name)} data-test="open-detail">Open the model</a>`} />${tabs}
     <div class="chips large" role="group" aria-label="Model version">${sorted.map((r) => html`<button type="button" data-test="status-card" data-status=${r.status}
       aria-pressed=${id(r) === id(row)} onClick=${() => setChosen(id(r))}><${Dot} value=${r.status} />${r.name} v${r.version}</button>`)}</div>
-    <div class="kpi-row" data-test="figures">
-      <${Kpi} label="Metrics judged" value=${said(series, atLeast(metrics.filter((p) => rank(lightOf(p)) > 0).length, floor))} unit=${"in " + title} /><${Kpi} label="Latest period" value=${row.period || "—"} />
-      <${Kpi} label="Open alerts" value=${said(alerts, mine.length)} unit=${title} /><${Kpi} label="Metrics without a rule"
-        value=${said(series, atLeast(metrics.filter((p) => ruleOf(p) === "no rule").length, floor))} unit="read only" /><${ResponseTime} kind="model" tick=${tick} /></div>
+    <${Figures} cards=${[{ label: "Metrics judged", value: said(series, atLeast(metrics.filter((p) => rank(lightOf(p)) > 0).length, floor)), unit: "in this version" },
+      { label: "Latest period", value: row.period || "—" },
+      { label: "Metrics without a rule", value: said(series, atLeast(metrics.filter((p) => ruleOf(p) === "no rule").length, floor)), unit: "read only" }, response]} />
     ${families.length ? html`<div class="families" data-test="families">${families.map(({ key: f, point }) => html`<button type="button" class="family" aria-pressed=${family === f}
       onClick=${() => setFamily(family === f ? "" : f)}><span>${label(f)}<${Dot} value=${lightOf(point)} /></span>
       <span class="subtle">${floor ? "at least " : ""}${plural(metrics.filter((p) => p.family === f).length, "metric")}</span></button>`)}</div>` : null}
@@ -291,7 +289,7 @@ function ModelOverview({ rows, nav, tick, tabs }) {
             <${Rule} point=${p} /></tr>`)}</tbody></table></div>
         ${shown.length ? null : html`<p class="empty">${series.cut ? `No reading of this version since ${series.cut.since}, where the series read starts.` : "No metric was read for this version."}</p>`}
         <div class="card-foot">An alert opens after the project's persistence of yellow or red periods, and closes by itself after enough green ones.</div></${Block}></div>
-      <aside class="split-side" aria-label="Open alerts"><${Block} title="Open alerts" resource=${alerts} testid="model-alerts"><div class="tight">
+      <aside class="split-side" aria-label="Open alerts"><${Block} title=${`Open alerts · ${said(alerts, mine.length)}`} resource=${alerts} testid="model-alerts"><div class="tight">
         ${mine.map((a) => html`<div class=${"waiting " + tone(a.severity)}><p><strong>${a.metric || String(a.alert_id).split("|")[2]} · ${words(a.severity)}.</strong> ${a.message}</p>
           <div class="tags"><a class="btn small" href=${nav.href(name, "alerts")}>Triage</a><a class="btn small strong" href=${nav.href(name)}>See the series</a>
             ${stateOf(a) && stateOf(a) !== "open" ? html`<span>${words(stateOf(a))}</span>` : null}</div></div>`)}

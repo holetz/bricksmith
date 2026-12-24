@@ -51,8 +51,8 @@ export function PageHead({ crumbs, title, lead, actions }) {
       ${actions ? html`<div class="page-actions">${actions}</div>` : null}</header>`;
 }
 
-export function Kpi({ label: name, value, unit, tone: ink, testid, title }) {
-  return html`<div class="kpi" data-test=${testid} title=${title || null}><span class="kpi-label">${name}</span>
+export function Kpi({ label: name, value, unit, tone: ink, testid }) {
+  return html`<div class="kpi" data-test=${testid}><span class="kpi-label">${name}</span>
     <span class="kpi-line"><span class=${"kpi-value" + (ink ? " ink-" + ink : "")}>${value}</span>
       ${unit ? html`<span class="kpi-unit">${unit}</span>` : null}</span></div>`;
 }

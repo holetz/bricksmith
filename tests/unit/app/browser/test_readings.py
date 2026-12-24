@@ -71,9 +71,7 @@ def test_a_refresh_brings_the_side_card_with_the_key_figures(session: Session, h
     )
     _worse(harness.stability, "orders")
     _refresh(session)
-    expect(page.locator("[data-test=figures] .kpi").filter(has_text="Open alerts").locator(".kpi-value")).to_have_text(
-        "5"
-    )
+    expect(page.get_by_role("tab", name="Alerts (5)")).to_be_visible()
     expect(side).to_contain_text("Open alerts · 5")
     assert page.evaluate("window.flashes") == 0
     assert session.console == []
@@ -107,13 +105,13 @@ def test_a_refresh_brings_the_alerts_and_the_metrics_of_the_model_overview(
     page = session.page
     _open(session, harness, "model")
     page.locator("[data-test=status-card]").filter(has_text="v3").click()
-    figure = page.locator("[data-test=figures] .kpi").filter(has_text="Open alerts").locator(".kpi-value")
-    expect(figure).to_have_text("1")
+    count = page.locator("[data-test=model-alerts] h2")
+    expect(count).to_have_text("Open alerts · 1")
     _worse(harness.model, "churn", model_version="3")
     point = {"model": "churn", "model_version": "3", "monitoring_period": "2026-02", "metric": "gini", "value": 0.4}
     _serve(harness.model, [{**point, "light": "green"}], monkeypatch)
     _refresh(session)
-    expect(figure).to_have_text("4")
+    expect(count).to_have_text("Open alerts · 4")
     expect(page.locator("[data-test=metrics] tbody tr")).to_have_text([re.compile("gini")])
 
 
@@ -593,7 +591,6 @@ def test_the_head_says_which_facts_a_failed_first_read_did_not_bring(
     assert _head(session) == dict.fromkeys(facts, "not read")
 
 
-KPI = "[data-test=figures] .kpi:has-text('Open alerts')"
 STALE = [  # path, the read that fails, where its figure is and what stands there
     ("", "stability/alerts", "[data-test=inspect]", "Open alerts · not read"),
     ("", "overview", "[data-test=figures]", "Datasets monitored"),
@@ -603,7 +600,7 @@ STALE = [  # path, the read that fails, where its figure is and what stands ther
     ("stability/orders/marks", "stability/marks", "#tab-marks", "Marks (not read)"),
     ("stability/orders/runs", "stability/runs", "[data-test=runs-table]", "Success"),
     ("stability/orders/settings", "settings", "[data-test=settings-pending]", "The proposals could not be read."),
-    ("model", "model/alerts", KPI, "not read"),
+    ("model", "model/alerts", "[data-test=model-alerts] h2", "Open alerts · not read"),
 ]
 
 

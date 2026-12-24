@@ -190,9 +190,7 @@ def test_the_queue_of_every_dataset_is_decided_in_the_portal(page: Page, monitor
     monitored.stability.add_alert("stock", "stock|age|psi|2026-01", severity="red", column="age", metric="psi")
     page.sign_in()
     page.page.goto(f"{page.portal.url}/#/stability")
-    expect(page.page.locator("[data-test=response-time] .kpi-unit")).to_have_text(
-        "days, median of 12 alerts in 90 days"
-    )
+    expect(page.page.locator("[data-test=response-time] .kpi-unit")).to_have_text("days, median of 12 alerts")
     expect(page.page.locator("[data-test=periods-behind] .kpi-value")).to_have_text("2")
     page.page.get_by_role("tab", name="Alerts (2)").click()
     expect(page.page).to_have_url(re.compile(r"#/stability/~alerts$"))

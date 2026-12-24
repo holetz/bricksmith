@@ -29,12 +29,14 @@ The page is a set of Preact components (with `htm`) and an Apache ECharts chart,
 origin ([decision 0028](../decisions/0028-vendored-no-build-interface-libraries.md)). The top bar switches
 between the monitors, each with its own overview (`#/stability`, `#/model`):
 
-- **Stability** opens with key figures and a filter card: the state, and the domain, criticality and owner when the runs
-  record them. **Catalog** walks from the catalog to the schema, the table and its columns, each with the worst light
-  below it; picking one shows its readings, the last periods and its open alerts at the side. **List** is the same
-  datasets as a sortable table, and both export as CSV.
+- **Stability** opens with six key figures (datasets monitored, critical, attention, periods behind schedule, time to first
+  decision and last run) and a filter card. The **Alerts** tab counts the open alerts, and the filter lists the datasets that
+  are up to date. The filter has the state, and the domain, criticality and owner when the runs record them. **Catalog**
+  walks from the catalog to the schema, the table and its columns, each with the worst light below it; picking one shows its
+  readings, the last periods and its open alerts at the side. **List** is the same datasets as a sortable table, and both
+  export as CSV.
 - **Model monitoring** has one button per model version, then its figures, the metric families, a table with the value,
-  light, judged periods in a row outside green and rule of each metric, and the open alerts of that version.
+  light, judged periods in a row outside green and rule of each metric, and the open alerts of that version with their count.
 
 Each overview has two tabs. **Overview** is the page above, and **Alerts** (`#/stability/~alerts`, `#/model/~alerts`) is
 the queue of every dataset or model in one list. See [Triage the queue](#triage-the-queue).
@@ -86,24 +88,27 @@ A light is always a word on a colour: **Critical**, **Attention** and **Up to da
 
 ### Response time and periods behind schedule
 
-Two figures of the overview come from a read of their own, one statement each per refresh.
+Two figures of the overview come from a read of their own, one statement each per refresh. Each card has one short line.
+**What these figures count**, under the cards, opens the rest: the window, what is left out and why, and the datasets that are
+behind.
 
 **Time to first decision** (both monitors) is the median wait, in whole days, from the run that first saw an alert to the
 first decision on it. It counts the alerts first decided on in the last 90 days and says how many they are. The figure covers
 every dataset or model of the monitor.
 
 **Periods behind schedule** (stability) adds up the periods that were late or missing in the last run of each dataset that
-declares a [cadence](stability.md#cadence-late-periods-and-gaps). Its tooltip names the datasets. A dataset whose monitor
-stopped running keeps the count of its last run. Model monitoring has no such figure, because its declaration has no
-cadence.
+declares a [cadence](stability.md#cadence-late-periods-and-gaps). The text under the cards names the first eight datasets.
+Each run looks back `max_periods` periods (36 by default), so a longer gap counts only up to there: with `max_periods: 3`, a
+monthly dataset that misses nine periods counts 3. A dataset whose monitor stopped running keeps the count of its last run.
+Model monitoring has no such figure, because its declaration has no cadence.
 
 | What was read | Time to first decision | Periods behind schedule |
 | --- | --- | --- |
 | Enough to count | the median and the number of alerts | the count and the number of datasets |
-| Nothing | a dash and "no alert was decided in 90 days" | a dash and "no dataset has run" |
-| A part | a dash and "a median needs 5" below five alerts; the alerts with no known first date are counted apart | "at least", with the datasets known after their next run; the ones that declare no cadence are counted apart |
+| Nothing | a dash and "none decided in 90 days" | a dash and "no dataset has run" |
+| A part | a dash and "it needs 5" below five alerts; the text under the cards counts the alerts with no known first date | "at least"; the text under the cards counts the datasets known only after their next run and the ones that declare no cadence |
 | Tables from before this release | a dash until the next run keeps the first date | a dash until the next run of each dataset |
-| The read failed | "not read" and why | "not read" and why |
+| The read failed | "not read", and why under the cards | "not read", and why under the cards |
 
 After a refresh that fails, neither figure keeps the number it had. The API gives them at `GET /api/<monitor>/response` and
 `GET /api/stability/behind`. An operations object of your own may lack `response` or `behind`: that figure then says that
@@ -234,6 +239,13 @@ and the page sends it back: a decision equal to the latest one is not appended a
 a decision over one the user did not see is refused `409` with the newer row, which the page then shows. Marks work the
 same way per selector (period, segment, column, metric).
 
+Two processes of the app over the same tables can both pass that check before either writes. So after its rows, a write reads
+the decisions of each dataset or model it touched again, in one statement each. When it finds a decision that the check did
+not see, the page says who else decided, what, and which decision counts now: the latest one, and in the same second the one
+with the higher id, as in the next run. Both signed rows stay. The API answers it in `others`, one item per alert:
+`{"name", "alert_id", "decisions": [...], "counts": {...}, "yours": true|false}`. When that second read fails, the decision
+is still written and the answer has `others_unread` with the reason.
+
 Until the next run folds a decision, the queue shows it at once: decisions written after the latest finished run are
 folded with the shared action rule on today's date and flagged `pending`. For model monitoring, the detail page offers a
 replay preview (`GET /api/model/replay?name=<model>&as_of=<date>`: the alerts a run would rebuild from the stored
@@ -339,7 +351,9 @@ resources are proven offline only.
 ## Limits
 
 - One app process decides on one dataset or model at a time, so of two people who decide on the same alert the second gets
-  `409`. Two processes over the same tables can still both write in the same second, and the fold takes the latest.
+  `409`. Two processes over the same tables can both write: the window is the check plus the write, however many seconds the
+  warehouse takes for them. Then both rows stay, the fold takes the latest, and at least the person whose write ended
+  later is told. The other one may see it only in the queue.
 - A write of several decisions that stops midway answers how many rows were written; read the queue again before you
   retry.
 - The page was not driven in a browser by the live proof; it called the API.

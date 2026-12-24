@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from playwright.sync_api import expect
 
+from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.operations import Response
 from bricksmith.monitor.stability.ops import Behind
 
@@ -114,6 +115,90 @@ def test_a_decision_somebody_else_made_first_is_said_and_shown(session: Session,
     assert len(harness.stability.decisions) == 1
 
 
+def _met(harness: Harness, when: str, monkeypatch: pytest.MonkeyPatch, *alerts: str) -> None:
+    """Somebody else decides on ``alerts`` at ``when``, after the check of the next write and before its row."""
+    real, rows = harness.stability.decide, harness.stability.decisions
+
+    def decide(name: str, /, **fields: str) -> dict[str, Any]:
+        if not rows:
+            for alert in alerts:
+                real(
+                    alert.split("|", maxsplit=1)[0],
+                    alert_id=alert,
+                    action="analysis",
+                    reason="r",
+                    author="cy@example.org",
+                )
+                rows[-1]["created_at"] = when
+        return real(name, **fields)
+
+    monkeypatch.setattr(harness.stability, "decide", decide)
+
+
+@pytest.mark.parametrize(
+    ("when", "counts"),
+    [
+        ("2026-01-31T23:59:59+00:00", "Your decision is the one that counts now."),
+        ("2026-02-01T00:00:01+00:00", "What counts now is Analysis by cy@example.org, not your decision."),
+    ],
+)
+def test_a_decision_taken_at_the_same_time_is_said_with_the_one_that_counts(
+    session: Session, harness: Harness, monkeypatch: pytest.MonkeyPatch, when: str, counts: str
+) -> None:
+    _two(harness)
+    _met(harness, when, monkeypatch, STOCK)
+    _open(session, harness, QUEUE)
+    session.page.locator(f'tr[data-id="{STOCK}"]').click()
+    session.page.locator("[name=reason]").fill("known")
+    session.page.keyboard.press("Enter")
+    notice = session.page.locator("[data-test=notice]")
+    expect(notice).to_contain_text("another decision on the same alert was written at the same time")
+    expect(notice).to_contain_text(f"{STOCK}: Analysis by cy@example.org. {counts}")
+    expect(session.page.locator("[data-test=timeline] li")).to_have_count(2)  # both rows stay
+    expect(session.page.get_by_role("button", name="Save decision")).to_be_enabled()
+    session.page.locator("[name=reason]").fill("again")
+    session.page.keyboard.press("Enter")
+    expect(notice).to_have_text("")
+
+
+def test_a_bulk_decision_names_three_of_the_alerts_somebody_else_decided_on(
+    session: Session, harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness.stability.seed("stock", 4)
+    ids = [f"stock|{'amount|psi' if n % 2 else 'age|mean'}|bulk-{n:03d}" for n in range(4)]
+    _met(harness, "2026-02-01T00:00:01+00:00", monkeypatch, *ids)
+    _open(session, harness, QUEUE)
+    session.page.locator("[data-test=select-all]").click()
+    session.page.locator("[name=reason]").fill("known")
+    session.page.keyboard.press("Enter")
+    notice = session.page.locator("[data-test=notice]")
+    expect(notice).to_contain_text("other decisions on 4 of the alerts were written at the same time")
+    expect(notice).to_contain_text("And 1 alert more")
+    assert len(harness.stability.decisions) == 10
+
+
+def test_a_second_look_that_failed_is_said_beside_the_written_decision(
+    session: Session, harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, rows = harness.stability.actions, harness.stability.decisions
+
+    def actions(name: str | None = None, /) -> list[dict[str, Any]]:
+        if rows:
+            msg = "the warehouse is stopped at https://ana:hunter2@garden.example"
+            raise MonitorError(msg)
+        return real(name)
+
+    monkeypatch.setattr(harness.stability, "actions", actions)
+    _open(session, harness, QUEUE)
+    _rows(session).first.click()
+    session.page.locator("[name=reason]").fill("known")
+    session.page.keyboard.press("Enter")
+    notice = session.page.locator("[data-test=notice]")
+    expect(notice).to_contain_text("Your decision was written. It could not be read whether somebody else decided")
+    expect(notice).not_to_contain_text("hunter2")
+    assert len(rows) == 1
+
+
 def test_the_queue_of_the_models_is_the_same_page(session: Session, harness: Harness) -> None:
     _open(session, harness, "model")
     session.page.get_by_role("tab", name="Alerts", exact=True).click()
@@ -168,49 +253,67 @@ def _figure(session: Session, name: str, value: str, unit: str) -> None:
     expect(card.locator(".kpi-unit")).to_have_text(unit)
 
 
+def _about(session: Session, name: str, text: str) -> None:
+    """The text behind a figure is hidden until a person opens it, from the keyboard too."""
+    said = session.page.locator(f"[data-test={name}-about]")
+    expect(said).to_be_hidden()
+    session.page.locator("[data-test=figures-about] summary").focus()
+    session.page.keyboard.press("Enter")
+    expect(said).to_be_visible()
+    expect(said).to_contain_text(text)
+
+
+SPAN = "first decided on in the last 90 days"
+MEDIAN = "The median wait from the run that first saw an alert to its first decision, over the"
+
+
 @pytest.mark.parametrize(
-    ("found", "value", "unit"),
+    ("found", "value", "unit", "about"),
     [
-        (Response(12, 3), "3", "days, median of 12 alerts in 90 days"),
-        (Response(5, 1, 1), "1", "day, median of 5 alerts in 90 days; 1 more has no known first date"),
-        (Response(6, 0, 4), "0", "days, median of 6 alerts in 90 days; 4 more have no known first date"),
-        (Response(4), "—", "4 alerts decided in 90 days, a median needs 5"),
-        (Response(0), "—", "no alert was decided in 90 days"),
-        (Response(0, None, 9), "—", "9 alerts decided in 90 days, with no known first date"),
-        (Response(started=False), "—", "The next run starts to keep the date an alert is first seen."),
+        (Response(12, 3), "3", "days, median of 12 alerts", f"{MEDIAN} 12 alerts {SPAN}."),
+        (Response(5, 1, 1), "1", "day, median of 5 alerts", "1 more has no known first date and is left out."),
+        (Response(6, 0, 4), "0", "days, median of 6 alerts", "4 more have no known first date and are left out."),
+        (Response(4), "—", "4 alerts, it needs 5", f"4 alerts {SPAN}; a median needs 5."),
+        (Response(0), "—", "none decided in 90 days", f"No alert was {SPAN}."),
+        (Response(0, None, 9), "—", "no known first date", f"9 alerts {SPAN}, with no known first date."),
+        (Response(started=False), "—", "after the next run", "The next run starts to keep the date"),
     ],
 )
-def test_the_response_time_says_what_is_behind_it(
-    session: Session, harness: Harness, found: Response, value: str, unit: str
+def test_the_response_time_says_what_is_behind_it(  # noqa: PLR0913 - one per case of the table
+    session: Session, harness: Harness, *, found: Response, value: str, unit: str, about: str
 ) -> None:
     harness.stability.answered = harness.model.answered = found
     for path in ("", "model"):
         _open(session, harness, path)
         _figure(session, "response-time", value, unit)
+        _about(session, "response-time", about)
 
 
-LAST = "as of the last run"
 LATE = ({"name": "orders", "periods": 2}, {"name": "stock", "periods": 1})
+BACK = "Each run looks back max_periods periods (36 by default), so a longer gap counts only up to there."
+AFTER = "known only after the next run."
 
 
 @pytest.mark.parametrize(
-    ("found", "value", "unit"),
+    ("found", "value", "unit", "about"),
     [
-        (Behind(3, LATE, 4, 2), "3", f"in 2 datasets, {LAST}; 2 datasets declare no cadence"),
-        (Behind(3, LATE, 4, 0, 1), "at least 3", f"in 2 datasets, {LAST}; 1 dataset known after the next run"),
-        (Behind(0, (), 4, 1), "0", f"in 4 datasets with a cadence, {LAST}; 1 dataset declares no cadence"),
-        (Behind(0, (), 1, 0, 2), "—", f"in 1 dataset with a cadence, {LAST}; 2 datasets known after the next run"),
-        (Behind(0, (), 0, 3), "—", "3 datasets declare no cadence"),
-        (Behind(), "—", "no dataset has run"),
-        (Behind(started=False), "—", "Known after the next run of each dataset."),
+        (Behind(3, LATE, 4, 2), "3", "in 2 datasets", "Behind: orders (2), stock (1). " + BACK),
+        (Behind(3, LATE, 4, 2), "3", "in 2 datasets", "2 datasets declare no cadence."),
+        (Behind(3, LATE, 4, 0, 1), "at least 3", "in 2 datasets", f"1 dataset {AFTER}"),
+        (Behind(0, (), 4, 1), "0", "4 datasets on time", "1 dataset declares no cadence."),
+        (Behind(0, (), 1, 0, 2), "—", "after the next run", f"2 datasets {AFTER}"),
+        (Behind(0, (), 0, 3), "—", "no cadence declared", "3 datasets declare no cadence."),
+        (Behind(), "—", "no dataset has run", "No dataset has run."),
+        (Behind(started=False), "—", "after the next run", "Known after the next run of each dataset."),
     ],
 )
-def test_the_periods_behind_say_what_is_not_counted(
-    session: Session, harness: Harness, found: Behind, value: str, unit: str
+def test_the_periods_behind_say_what_is_not_counted(  # noqa: PLR0913 - one per case of the table
+    session: Session, harness: Harness, *, found: Behind, value: str, unit: str, about: str
 ) -> None:
     harness.stability.late = found
     _open(session, harness)
     _figure(session, "periods-behind", value, unit)
+    _about(session, "periods-behind", about)
 
 
 @pytest.mark.parametrize(("read", "card"), [("response", "response-time"), ("behind", "periods-behind")])
@@ -221,9 +324,40 @@ def test_a_figure_that_was_not_read_says_why_and_shows_no_earlier_number(
     expect(session.page.locator(f"[data-test={card}] .kpi-value")).not_to_have_text("…")
     _refuse(session, f"stability/{read}", error="it could not be read: the statement failed")
     session.page.get_by_role("button", name="Refresh").click()
-    _figure(session, card, "not read", "it could not be read: the statement failed")
-    session.page.reload()
-    _figure(session, card, "not read", "it could not be read: the statement failed")
+    for again in (True, False):
+        _figure(session, card, "not read", "the reason is below")
+        expect(session.page.locator(f"[data-test={card}-error]")).to_contain_text("the statement failed")
+        if again:
+            session.page.reload()
+
+
+ROWS = """() => { const rows = new Map(); const lines = [];
+  for (const card of document.querySelectorAll('[data-test=figures] .kpi')) {
+    const top = Math.round(card.getBoundingClientRect().top); rows.set(top, (rows.get(top) || 0) + 1);
+    const unit = card.querySelector('.kpi-unit');
+    if (unit) lines.push([unit.textContent, Math.round(unit.getBoundingClientRect().height / 17)]); }
+  return { rows: [...rows.values()], lines }; }"""
+
+
+def test_the_figures_are_one_row_of_short_lines_and_no_card_is_alone(session: Session, harness: Harness) -> None:
+    harness.stability.answered = harness.model.answered = Response(1240, 12, 41)
+    harness.stability.late = Behind(12, LATE, 4, 14, 6)
+    page = session.page
+    for path, labels in (
+        ("", ["Datasets monitored", "Critical", "Attention", "Periods behind schedule", "Time to first decision"]),
+        ("model", ["Metrics judged", "Latest period", "Metrics without a rule", "Time to first decision"]),
+    ):
+        _open(session, harness, path)
+        expect(page.locator("[data-test=response-time] .kpi-value")).to_have_text("12")
+        shown = page.locator("[data-test=figures] .kpi-label").all_text_contents()
+        assert shown == labels + (["Last run"] if not path else [])
+        page.set_viewport_size({"width": 1440, "height": 900})
+        found = page.evaluate(ROWS)
+        assert found["rows"] == [len(shown)]
+        assert [text for text, lines in found["lines"] if lines != 1] == []
+        for width in (1180, 980, 760, 560, 400):
+            page.set_viewport_size({"width": width, "height": 900})
+            assert min(page.evaluate(ROWS)["rows"]) > 1, (path, width)
 
 
 def test_each_figure_is_one_more_read_of_a_refresh(session: Session, harness: Harness) -> None:
