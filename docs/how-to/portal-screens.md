@@ -3,7 +3,7 @@ type: how-to
 title: "Portal screens: frame, page and shared components"
 description: "How to build a portal screen with the shared kit: the frame around it, navigation links and icons, the page layout, every component with its props, the states, the tokens and the one stylesheet per screen."
 resource: "src/bricksmith/portal/static/**"
-timestamp: "2026-12-23T17:00:00-03:00"
+timestamp: "2026-12-23T21:15:00-03:00"
 audience: both
 authority: current
 ---
@@ -120,6 +120,7 @@ Helpers: `route(panel, view)` builds a `#/` address, `ago(time)` says *3 min ago
 (`GET`) that gets no answer at all is asked once more after 200 ms; a write is sent once. A resource has two ways to load
 again: `reload()` may be answered from the server's cache, and `again()` reads the source; give `again` to a button a
 person presses. `readAgain()` reads the whole screen again, as the foot of the navigation does.
+`isAsked(tick)` tells such a refresh from the periodic one, for a read that only a person may start.
 
 ## States
 
