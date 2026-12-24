@@ -60,6 +60,6 @@ export function Figures({ cards }) {
   return html`<div class="figures" data-test="figures">
     <div class=${"kpi-row of-" + cards.length}>${cards.map((c) => html`<${Kpi} key=${c.label} label=${c.label} value=${c.value} unit=${c.unit} tone=${c.tone} testid=${c.testid} />`)}</div>
     ${cards.filter((c) => c.error).map((c) => html`<p class="block-error" role="status" key=${"error " + c.label} data-test=${c.testid + "-error"}>${c.label}: ${c.error}</p>`)}
-    ${about.length ? html`<details class="about" key="about" data-test="figures-about"><summary>What these figures count</summary>
+    ${about.length ? html`<details class="figures-about" key="about" data-test="figures-about"><summary>What these figures count</summary>
       ${about.map((c) => html`<p key=${c.label} data-test=${c.testid + "-about"}><strong>${c.label}.</strong> ${c.about}</p>`)}</details>` : null}</div>`;
 }

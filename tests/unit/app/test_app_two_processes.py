@@ -64,13 +64,13 @@ class Store:
 
 
 @pytest.fixture
-def store(tmp_path: Path) -> Store:
+def shared(tmp_path: Path) -> Store:
     return Store(tmp_path)
 
 
-def process(store: Store, now: str = NOON, *, sql: Any = None) -> TestClient:  # noqa: ANN401
-    """Return a client of one more app over ``store``, whose clock says ``now``."""
-    runner = sql or store
+def process(shared: Store, now: str = NOON, *, sql: Any = None) -> TestClient:  # noqa: ANN401
+    """Return a client of one more app over ``shared``, whose clock says ``now``."""
+    runner = sql or shared
     ops = {
         "stability": Operations(runner, "main.mon", now=lambda: now),
         "model": ModelOperations(runner, "main.mon", now=lambda: now),
@@ -94,13 +94,13 @@ def decide(client: TestClient, who: str, action: str, *alerts: str, seen: str = 
 )
 @pytest.mark.parametrize("kind", ["stability", "model"])
 def test_the_one_who_wrote_later_is_told_who_else_decided_and_what_counts(
-    store: Store, theirs: str, kind: str, *, yours: bool
+    shared: Store, theirs: str, kind: str, *, yours: bool
 ) -> None:
-    other = process(store, theirs)
-    store.before_insert = lambda: decide(other, BO, "analysis", kind=kind)
+    other = process(shared, theirs)
+    shared.before_insert = lambda: decide(other, BO, "analysis", kind=kind)
     said = "ignore" if kind == "stability" else "analysis"
     body = {"decision": {"action": said, "reason": "known", **({"days": "7"} if said == "ignore" else {})}}
-    reply = process(store).post(
+    reply = process(shared).post(
         f"/api/{kind}/actions", headers={"x-forwarded-email": ANA},
         json={**body, "targets": [{"name": "beds", "alert_id": "beds-1", "seen": ""}]},
     )  # fmt: skip
@@ -110,33 +110,33 @@ def test_the_one_who_wrote_later_is_told_who_else_decided_and_what_counts(
     assert [(d["author"], d["action"]) for d in told["decisions"]] == [(BO, "analysis")]
     assert told["counts"]["author"] == (ANA if yours else BO)
     table = "stability_actions" if kind == "stability" else "model_monitoring_actions"
-    assert {r["author"] for r in store.rows(table)} == {ANA, BO}  # both signed rows stay
+    assert {r["author"] for r in shared.rows(table)} == {ANA, BO}  # both signed rows stay
 
 
 @pytest.mark.parametrize("who", ["ana", "bo", "cy", "di", "eve"])
-def test_a_tie_in_the_same_second_names_the_winner_the_fold_takes(store: Store, who: str) -> None:
-    other = process(store)
-    store.before_insert = lambda: decide(other, f"{who}-2@garden.example", "analysis")
-    (told,) = decide(process(store), ANA, "analysis").json()["others"]
-    folded = latest_actions(store.rows(), "beds", "dataset")["beds-1"]
+def test_a_tie_in_the_same_second_names_the_winner_the_fold_takes(shared: Store, who: str) -> None:
+    other = process(shared)
+    shared.before_insert = lambda: decide(other, f"{who}-2@garden.example", "analysis")
+    (told,) = decide(process(shared), ANA, "analysis").json()["others"]
+    folded = latest_actions(shared.rows(), "beds", "dataset")["beds-1"]
     assert told["counts"]["action_id"] == folded["action_id"]
     assert told["yours"] == (folded["author"] == ANA)
-    (queued,) = Operations(store, "main.mon").latest_decisions("beds")  # the SQL of the queue takes the same one
+    (queued,) = Operations(shared, "main.mon").latest_decisions("beds")  # the SQL of the queue takes the same one
     assert queued["action_id"] == folded["action_id"]
 
 
-def test_a_row_of_the_second_the_check_saw_is_told_too(store: Store) -> None:
+def test_a_row_of_the_second_the_check_saw_is_told_too(shared: Store) -> None:
     """``created_at`` has seconds only: a rival of the same second as the decision that was seen can sort before it."""
     for number, (first, second) in enumerate((a, b) for a in "xyz" for b in "xyz" if a != b):
         alert = f"beds-{number}"
-        seen = decide(process(store), first, "analysis", alert).json()["actions"][0]["action_id"]
-        store.before_insert = lambda who=second, a=alert, s=seen: decide(process(store), who, "analysis", a, seen=s)
-        reply = decide(process(store, "2026-02-01T12:00:05+00:00"), ANA, "analysis", alert, seen=seen)
+        seen = decide(process(shared), first, "analysis", alert).json()["actions"][0]["action_id"]
+        shared.before_insert = lambda who=second, a=alert, s=seen: decide(process(shared), who, "analysis", a, seen=s)
+        reply = decide(process(shared, "2026-02-01T12:00:05+00:00"), ANA, "analysis", alert, seen=seen)
         (told,) = reply.json()["others"]
         assert ([d["author"] for d in told["decisions"]], told["yours"]) == ([second], True)
 
 
-def test_of_two_real_threads_in_two_apps_at_least_one_is_told_every_time(store: Store) -> None:
+def test_of_two_real_threads_in_two_apps_at_least_one_is_told_every_time(shared: Store) -> None:
     for number in range(8):
         gate = threading.Barrier(2)  # neither app appends before both have passed their check
         alert, replies = f"beds-{number}", {}
@@ -147,12 +147,12 @@ def test_of_two_real_threads_in_two_apps_at_least_one_is_told_every_time(store: 
             def run(self, statement: str, params: Any = None, gate: threading.Barrier = gate) -> list[dict[str, Any]]:  # noqa: ANN401
                 if statement.startswith("INSERT"):
                     gate.wait(20)
-                return store.run(statement, params)
+                return shared.run(statement, params)
 
         def go(who: str, app: TestClient, alert: str = alert, replies: dict[str, Any] = replies) -> None:
             replies[who] = decide(app, who, "analysis", alert)
 
-        threads = [threading.Thread(target=go, args=(who, process(store, sql=Slow()))) for who in (ANA, BO)]
+        threads = [threading.Thread(target=go, args=(who, process(shared, sql=Slow()))) for who in (ANA, BO)]
         for thread in threads:
             thread.start()
         for thread in threads:
@@ -160,30 +160,30 @@ def test_of_two_real_threads_in_two_apps_at_least_one_is_told_every_time(store: 
         assert [r.status_code for r in replies.values()] == [200, 200]
         told = {who: r.json()["others"][0] for who, r in replies.items() if "others" in r.json()}
         assert told
-        winner = latest_actions(store.rows(), "beds", "dataset")[alert]
+        winner = latest_actions(shared.rows(), "beds", "dataset")[alert]
         for who, said in told.items():
             assert [d["author"] for d in said["decisions"]] == [BO if who == ANA else ANA]
             assert (said["counts"]["action_id"], said["yours"]) == (winner["action_id"], winner["author"] == who)
 
 
-def test_a_write_nobody_met_reads_once_per_dataset_and_tells_nothing(store: Store) -> None:
-    client = process(store)
+def test_a_write_nobody_met_reads_once_per_dataset_and_tells_nothing(shared: Store) -> None:
+    client = process(shared)
     reply = decide(client, ANA, "analysis", "beds-1", "beds-2", "pots-1").json()
     assert not {"others", "others_unread"} & set(reply)
-    assert [s.split()[0] for s in store.statements] == ["SELECT"] * 2 + ["INSERT"] * 3 + ["SELECT"] * 2
-    store.statements.clear()
+    assert [s.split()[0] for s in shared.statements] == ["SELECT"] * 2 + ["INSERT"] * 3 + ["SELECT"] * 2
+    shared.statements.clear()
     seen = reply["actions"][0]["action_id"]
-    later = decide(process(store, "2026-02-02T12:00:00+00:00"), BO, "analysis", seen=seen).json()
+    later = decide(process(shared, "2026-02-02T12:00:00+00:00"), BO, "analysis", seen=seen).json()
     assert "others" not in later  # the decision the person saw is no news
-    store.statements.clear()
-    again = decide(process(store, "2026-02-02T12:00:00+00:00"), BO, "analysis", seen=seen)
+    shared.statements.clear()
+    again = decide(process(shared, "2026-02-02T12:00:00+00:00"), BO, "analysis", seen=seen)
     assert again.json()["duplicates"] == 1
-    assert len(store.statements) == 1  # nothing was written, so nothing is read again
+    assert len(shared.statements) == 1  # nothing was written, so nothing is read again
 
 
-def test_a_second_look_that_fails_keeps_the_rows_and_says_so_with_no_secret(store: Store) -> None:
-    store.refuse = lambda statement: "LIMIT" in statement
-    reply = process(store).post(
+def test_a_second_look_that_fails_keeps_the_rows_and_says_so_with_no_secret(shared: Store) -> None:
+    shared.refuse = lambda statement: "LIMIT" in statement
+    reply = process(shared).post(
         "/api/stability/action", headers={"x-forwarded-email": ANA},
         json={"name": "beds", "alert_id": "beds-1", "seen": "", "action": "analysis", "reason": "looking"},
     )  # fmt: skip
@@ -191,12 +191,12 @@ def test_a_second_look_that_fails_keeps_the_rows_and_says_so_with_no_secret(stor
     assert reply.json()["others_unread"] == "the statement failed"
     assert reply.json()["action"]["author"] == ANA
     assert SECRET not in reply.text
-    assert len(store.rows()) == 1
+    assert len(shared.rows()) == 1
 
 
-def test_a_write_that_stops_midway_still_tells_of_the_other_person(store: Store) -> None:
-    other = process(store, "2026-02-01T12:00:01+00:00")
-    store.before_insert = lambda: decide(other, BO, "analysis")
+def test_a_write_that_stops_midway_still_tells_of_the_other_person(shared: Store) -> None:
+    other = process(shared, "2026-02-01T12:00:01+00:00")
+    shared.before_insert = lambda: decide(other, BO, "analysis")
     inserts: list[str] = []
 
     class Failing:
@@ -207,9 +207,9 @@ def test_a_write_that_stops_midway_still_tells_of_the_other_person(store: Store)
                 inserts.append(statement)
                 if len(inserts) == 2:
                     raise MonitorError(SECRET)
-            return store.run(statement, params)
+            return shared.run(statement, params)
 
-    reply = decide(process(store, sql=Failing()), ANA, "analysis", "beds-1", "beds-2")
+    reply = decide(process(shared, sql=Failing()), ANA, "analysis", "beds-1", "beds-2")
     assert reply.status_code == 502
     assert "1 of 2 decisions were written" in reply.json()["error"]
     assert [(o["alert_id"], o["counts"]["author"]) for o in reply.json()["others"]] == [("beds-1", BO)]
