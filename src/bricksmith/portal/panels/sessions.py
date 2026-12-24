@@ -72,13 +72,18 @@ class Sessions(Panel):
         return None
 
     def summary(self, ctx: PortalContext) -> Summary:
-        """Report ``running`` while a session is active, else ``unknown`` when something was not read, else ``ok``."""
+        """Report ``running`` while a session is active, else ``unknown`` when something was not read, else ``ok``.
+
+        The stores belong to the machine: read whole and with no session of this project, the panel is ``unset``.
+        """
         scanned, _ = read_all(ctx)
         found = scanned.sessions
+        if not found and not scanned.partial:
+            return Summary("unknown", text="no session yet", source=self.source, unset=True)
         active = sum(1 for s in found if s.state == "active")
         text = f"{active} active of {'the ' if scanned.unread else ''}{len(found)} sessions"
         text += " read" if scanned.unread else ""
-        text = "no session read" if scanned.partial and not found else text
+        text = text if found else "no session read"
         text += "".join(f" · {NAMES.get(u.source, u.source)} could not be read" for u in scanned.unread)
         text += f" · {scanned.skipped} unreadable skipped" if scanned.skipped else ""
         state = "running" if active else "unknown" if scanned.partial else "ok"

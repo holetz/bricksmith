@@ -149,7 +149,8 @@ so its role check, audit and `--read-only` refusal still apply, and a read-only 
 declares it on its inbox item: `InboxItem(..., role="operator", action={"label": "Repair", "write": "repair", "body": {...}})`.
 The same aggregate feeds `/api/summary` for the tray. A panel that is not set up in this project (`"unset": true`) does
 not change its state, and `set_up` counts the panels that are; Home, About, Help, Settings and States belong to the portal
-and do not count. A panel whose table in `bricksmith.toml` is wrong was set up, so it is named as one that could not be read.
+and do not count. Runs and Agent sessions need no configuration: they count from the first run or session of this project,
+and until then say *no run yet* and *no session yet*, also with `"unset": true`. A panel whose table in `bricksmith.toml` is wrong was set up, so it is named as one that could not be read.
 
 When a panel's inbox cannot be read, Home and the bell name the panel and the reason, keep the items of the others and
 write the count as *at least*. A panel that read only a part (`"partial": true` in its summary) is named too, and its
@@ -260,6 +261,7 @@ The **Support** section holds these screens, which need no workspace, and **Abou
 session, a table filtered by state and harness, and the chosen session with its resume command. It only reads. A source
 that cannot be read (Claude Code, OpenCode or the list of git worktrees) is named with the reason, the counts of the other become *at least*, and the
 panel is `unknown` unless a session is active; *No agent sessions found* means that every source answered.
+With no session of this project the panel does not count in the state of the tray, the bell or Home.
 
 ### Keyboard shortcuts
 

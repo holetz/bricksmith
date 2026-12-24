@@ -37,6 +37,9 @@ empty message says what the read behind it proved, and no more.
   set, and it is not listed among the reads that failed. It does not change the state of the whole: the tray lists it as
   *not set up*, in neutral. A panel somebody did set up, with a wrong value, is not known. With no panel set up the tray
   says *nothing is set up*, never *all clear*.
+- **A panel that needs no configuration does not count until the project gives it something to read.** With every source
+  read and nothing of this project in them, it says so (*no run yet*, *no session yet*) and is out of the state of the
+  whole like a panel that is not set up; a source or an entry that could not be read keeps it not known.
 - **A text cut for a reader carries a mark of the cut**, whether the reader is a person or a model.
 - **"Read again" reads the source.** A press by a person goes past every cache on the way, the portal's and the panel's
   own, once per press; the periodic refresh may use them. A screen calls the `again` of its resource and keeps no mark of
@@ -53,7 +56,8 @@ empty message says what the read behind it proved, and no more.
   `Summary(unread=True)` and into the `unread` list of `/api/inbox`.
 - A panel whose count may be missing items sets `Summary(partial=True)`: the count is a floor wherever it shows.
 - `Panel.available` says why a panel is not set up, and the registry sets `Summary(unset=True)`. A reason that is a
-  `WrongSetting` makes it `unread` instead.
+  `WrongSetting` makes it `unread` instead. A panel that needs no configuration returns `Summary(unset=True)` itself, with
+  a text and no `reason`, so its screen stays open.
 - The reason is one line from `bricksmith.portal.reasons.short_reason`. The stack stays in the log.
 - A screen takes the states from the kit: `ResourceView` tells failed from empty, `Unread` names the sources that did not
   answer, `Behind` says that the last read failed under older data, and `atLeast` writes a floor

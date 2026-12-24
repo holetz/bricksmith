@@ -210,10 +210,51 @@ def test_a_line_that_could_not_be_read_never_leaves_the_panel_ok(tmp_path: Path)
     assert _at(1).read_runs(ctx, {})["skipped"] == 1
 
 
-def test_without_runs_the_panel_is_ok_and_says_so(tmp_path: Path) -> None:
+def test_without_runs_the_panel_says_so_and_does_not_count(tmp_path: Path) -> None:
     summary = Runs().summary(_ctx(tmp_path))
-    assert (summary.state, summary.text) == ("ok", "no run recorded yet")
+    assert (summary.text, summary.unset, summary.unread, summary.waiting) == ("no run yet", True, False, 0)
+    assert (summary.state, summary.reason) == ("unknown", "")  # never ok, and no reason: the screen stays open
+    assert Runs().inbox(_ctx(tmp_path)) == []
     assert Runs().read_runs(_ctx(tmp_path), {}) == {"runs": [], "problems": [], "skipped": 0}
+
+
+def test_a_trace_file_alone_makes_the_panel_count(tmp_path: Path) -> None:
+    (tmp_path / TRACES).mkdir(parents=True)
+    (tmp_path / TRACES / "q7.json").write_text(json.dumps(TRACE), encoding="utf-8")
+    summary = _at(0.5).summary(_ctx(tmp_path))
+    assert (summary.state, summary.unset) == ("ok", False)
+
+
+def _refuse_listing(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    """Make ``folder`` one that cannot be listed (a mode would not stop a test that runs as root)."""
+    listed = type(folder).iterdir
+
+    def iterdir(self: Path) -> Iterator[Path]:
+        if self == folder:
+            raise PermissionError(13, "Permission denied", str(self))
+        return listed(self)
+
+    monkeypatch.setattr(type(folder), "iterdir", iterdir)
+
+
+def test_a_folder_of_traces_that_cannot_be_listed_is_never_no_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / TRACES).mkdir(parents=True)
+    _refuse_listing(monkeypatch, tmp_path / TRACES)
+    summary = Runs().summary(_ctx(tmp_path))
+    assert (summary.state, summary.unset, summary.partial) == ("unknown", False, True)
+    assert summary.text == "no run could be read: 1 trace file could not be read"
+    [problem] = Runs().read_runs(_ctx(tmp_path), {})["problems"]
+    assert problem["file"] == TRACES.as_posix()
+    assert "Permission denied" in problem["error"]
+
+
+def test_a_log_that_exists_and_is_no_file_is_never_no_run(tmp_path: Path) -> None:
+    RunLogSink.for_project(tmp_path).path.mkdir(parents=True)
+    registry = Registry([Runs()])
+    summary = registry.summary(registry.panels[0], _ctx(tmp_path))
+    assert (summary.state, summary.unset, summary.unread) == ("unknown", False, True)
 
 
 def test_a_finished_latest_run_is_ok_or_running(tmp_path: Path) -> None:

@@ -13,6 +13,7 @@ import pytest
 import uvicorn
 from playwright.sync_api import expect
 
+from bricksmith.portal.agent_sessions import claude, opencode
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import InboxItem, Panel, PortalContext, Summary
 from bricksmith.portal.panels.home import PANEL as HOME
@@ -21,6 +22,7 @@ from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
 from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.harness import TOKEN, Harness, Point, Warehouse
+from tests.unit.portal.test_portal_sessions_adapters import write_claude
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -379,3 +381,29 @@ def test_a_panel_that_is_not_set_up_changes_neither_the_bell_nor_home(page: Page
     expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "ok")
     found = page.page.evaluate("async () => (await fetch('/api/summary')).json()")
     assert (found["state"], found["set_up"]) == ("attention", 1)
+
+
+def _default() -> list[Panel]:
+    """Every built-in panel but Home, which the portal here adds itself."""
+    return [panel for panel in Registry.load(plugins=[]).panels if panel.id != "home"]
+
+
+@pytest.mark.parametrize("greenhouse", [_default], indirect=True)
+def test_a_project_with_nothing_configured_says_so_and_keeps_its_screens(
+    page: Page, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_claude(tmp_path / "home", tmp_path / "bakery", "c1")  # only another project's session
+    monkeypatch.setattr(claude, "DEFAULT_HOME", tmp_path / "home")
+    monkeypatch.setattr(opencode, "DEFAULT_DB", tmp_path / "none.db")
+    page.sign_in()
+    expect(page.page.locator("[data-test=greeting-line]")).to_contain_text("nothing waits for you")
+    expect(page.page.locator("[data-test=notices]")).to_have_attribute("aria-label", "Notices: nothing waits")
+    expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "ok")
+    found = page.page.evaluate("async () => (await fetch('/api/summary')).json()")
+    assert found["set_up"] == 0
+    for panel, said in (("runs", "No run recorded yet"), ("sessions", "No agent sessions found")):
+        page.page.goto(f"{page.portal.url}/#/{panel}")
+        screen = page.page.locator(f"[data-test=screen][data-panel={panel}]")
+        expect(screen).to_contain_text(said)
+        expect(screen.locator("[data-test=unavailable]")).to_have_count(0)
+    assert page.console == []

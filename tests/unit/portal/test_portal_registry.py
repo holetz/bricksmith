@@ -7,10 +7,14 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from bricksmith.ops.events import RUN_STARTED, RunEvents
+from bricksmith.ops.runlog import RunLogSink
+from bricksmith.portal.agent_sessions import claude, opencode
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import InboxItem, Panel, PortalContext, Summary
 from bricksmith.portal.panels.about import PANEL as ABOUT
 from bricksmith.portal.registry import BUILTINS, Broken, Registry, Unavailable
+from tests.unit.portal.test_portal_sessions_adapters import make_db, write_claude
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -232,3 +236,62 @@ def test_a_panel_set_up_wrongly_is_not_known_and_never_not_set_up(
     assert (summary.state, summary.unset, summary.unread) == ("unknown", False, True)
     assert summary.reason
     assert registry.inbox(ctx)["unread"] == [{"panel": panel_id, "title": panel.title, "reason": summary.reason}]
+
+
+@pytest.fixture
+def bare_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PortalContext:
+    """A project with nothing configured, on a machine whose agent stores hold only another project's sessions."""
+    project, other, home, db = (tmp_path / name for name in ("orchard", "bakery", "home", "opencode.db"))
+    project.mkdir()
+    write_claude(home, other, "c1")
+    make_db(db, [("o1", None, str(other), "Another project", 1.5, 1, 1, 0, 0, 0, 1_700_000_000_000, None)])
+    monkeypatch.setattr(claude, "DEFAULT_HOME", home)
+    monkeypatch.setattr(opencode, "DEFAULT_DB", db)
+    monkeypatch.delenv("QUENCHING_CQ", raising=False)
+    return PortalContext(project, PortalConfig())
+
+
+def test_a_project_with_nothing_configured_has_nothing_set_up_with_the_default_panels(
+    bare_project: PortalContext,
+) -> None:
+    registry = Registry.load()
+    assert len(registry.panels) >= len(BUILTINS)
+    found = registry.aggregate(bare_project)
+    assert (found["state"], found["set_up"], found["waiting"]) == ("unknown", 0, 0)
+    rows = {row["id"]: row for row in found["panels"]}
+    assert {i for i, row in rows.items() if not row["unset"]} == {"home", "about", "help", "settings", "states"}
+    assert (rows["runs"]["text"], rows["sessions"]["text"]) == ("no run yet", "no session yet")
+    assert not any(row["unread"] or row["partial"] for row in found["panels"])
+    assert registry.inbox(bare_project) == {"items": [], "unread": []}
+
+
+@pytest.mark.parametrize("broken", ["runs", "sessions"])
+def test_a_store_that_could_not_be_read_is_not_known_in_a_project_with_nothing_configured(
+    bare_project: PortalContext, broken: str
+) -> None:
+    if broken == "runs":
+        log = RunLogSink.for_project(bare_project.project).path
+        log.parent.mkdir(parents=True)
+        log.write_text("not an event\n", encoding="utf-8")
+    else:
+        opencode.DEFAULT_DB.write_text("not a database", encoding="utf-8")
+    found = Registry.load().aggregate(bare_project)
+    assert (found["state"], found["set_up"]) == ("unknown", 1)
+    [row] = [row for row in found["panels"] if row["id"] == broken]
+    assert (row["state"], row["unset"]) == ("unknown", False)
+    assert "could not be read" in row["text"]
+
+
+@pytest.mark.parametrize("found_in", ["runs", "sessions"])
+def test_the_first_run_or_session_of_the_project_makes_its_panel_count(
+    bare_project: PortalContext, found_in: str
+) -> None:
+    if found_in == "runs":
+        RunEvents(RunLogSink.for_project(bare_project.project), "fp", run_id="r1").emit(RUN_STARTED)
+    else:
+        write_claude(claude.DEFAULT_HOME, bare_project.project.resolve(), "mine")
+    found = Registry.load().aggregate(bare_project)
+    assert found["set_up"] == 1
+    assert [row["id"] for row in found["panels"] if row["id"] in ("runs", "sessions") and not row["unset"]] == [
+        found_in
+    ]

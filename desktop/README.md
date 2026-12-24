@@ -25,7 +25,8 @@ summary to color the tray icon. It is derived from quenching-desktop (MIT); see 
   Each state has its own shape and its own words in the tooltip, so color never carries it alone.
   What was not read is named in every state and makes the critical count a floor: *at least 3 items*
   in the tooltip, `3+` beside the icon. A panel that is not set up in this project does not change the
-  state: the summary window lists it as *not set up*.
+  state: the summary window lists it as *not set up*. So are Runs and Agent sessions until the project
+  has a run or a session.
 - **Summary window.** A left click (Windows) or **Show summary** (the first menu item: on Linux the
   AppIndicator opens the menu on any click) opens a compact window with the overall state and one
   row per panel. Choosing a row opens that screen in the main window.

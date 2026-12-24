@@ -8,8 +8,9 @@ named reads of :meth:`Panel.reads`, which the server mounts under ``/api/panels/
 declares. A write refuses by raising :class:`bricksmith.app.guards.Refused` with its status. A panel that cannot
 work in this project (a missing extra, profile or warehouse) says why through :meth:`Panel.available`; the registry
 then reports it ``unknown`` and *not set up* with that reason instead of calling it, and it does not count in the state
-of the whole portal (:func:`aggregate`). A reason that is a :class:`WrongSetting` is a panel somebody did set up: it
-stays not known.
+of the whole portal (:func:`aggregate`). A panel that needs no configuration (Runs, Sessions) sets ``unset`` itself when
+it read everything and found nothing of this project. A reason that is a :class:`WrongSetting` is a panel somebody did
+set up: it stays not known.
 """
 
 from __future__ import annotations
@@ -58,7 +59,8 @@ class Summary:
     unread: bool = False
     #: Something that may hold more items was not read: ``waiting`` is a floor, and none counted is not "none waits".
     partial: bool = False
-    #: The panel is not set up in this project, so nobody asked it: it says nothing of the state of the whole.
+    #: The panel is not set up in this project, or it needs no configuration and found nothing of this project: it says
+    #: nothing of the state of the whole.
     unset: bool = False
 
     def __post_init__(self) -> None:

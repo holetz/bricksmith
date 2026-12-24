@@ -18,7 +18,7 @@ pub struct PanelRow {
     pub pending: bool,
     /// Only a part was read: `waiting` is a floor.
     pub partial: bool,
-    /// The panel is not set up in this project: nobody asked it, so it says nothing of the state.
+    /// The panel is not set up in this project, or has nothing of it to read: it says nothing of the state.
     pub unset: bool,
 }
 

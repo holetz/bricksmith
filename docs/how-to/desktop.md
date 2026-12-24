@@ -95,7 +95,8 @@ Every 60 seconds, and on **Refresh now**, the tray reads the portal's overall st
 Each state has its own shape and words, so color never carries it alone. What was not read is named in every state, and the
 critical count is then a floor: *at least 3 items* in the tooltip, `3+` beside the icon. The panel's row in the summary
 window, and its own screen, say why. A panel that is not set up in this project does not change the state: the summary
-window lists it as *not set up*, with what to set.
+window lists it as *not set up*, with what to set. Runs and Agent sessions need no configuration: they are listed the same
+way, with *no run yet* and *no session yet*, until the project has a run or a session.
 
 The menu has **Show summary** (a compact window with one row per panel), **Open portal**, **Go to screen** (one item
 per panel), **Refresh now**, **Mute notifications for 1 hour**, **Start at login** and **Quit**. Closing the window

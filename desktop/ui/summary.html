@@ -86,7 +86,7 @@
       for (const panel of (snap.summary && snap.summary.panels) || []) {
         const button = document.createElement("button");
         const mark = document.createElement("span");
-        const state = panel.unset ? "unset" : panel.state; // nobody asked it: neither known nor not known
+        const state = panel.unset ? "unset" : panel.state; // nothing to judge: neither known nor not known
         badge(mark, state, panel.waiting ? `${panel.waiting}${panel.partial ? "+" : ""}` : "");
         const title = document.createElement("span");
         title.textContent = `${panel.title || panel.id} — ${WORDS[state] || state}`;

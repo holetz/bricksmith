@@ -91,13 +91,38 @@ def test_a_source_that_could_not_be_read_is_named_and_is_never_no_session(tmp_pa
     )  # fmt: skip
 
 
-def test_no_session_in_sources_that_answered_is_ok(tmp_path: Path) -> None:
+def test_no_session_in_sources_that_answered_is_said_and_does_not_count(tmp_path: Path) -> None:
     project, db = tmp_path / "proj", tmp_path / "oc.db"
     project.mkdir()
     make_db(db, [])
     ctx = context(project, tmp_path / "home", db)
     assert PANEL.list(ctx, {})["unread"] == []
-    assert PANEL.summary(ctx).state == "ok"
+    summary = PANEL.summary(ctx)
+    assert (summary.text, summary.unset, summary.unread) == ("no session yet", True, False)
+    assert (summary.state, summary.reason) == ("unknown", "")  # never ok, and no reason: the screen stays open
+
+
+def test_no_session_beside_an_entry_that_was_skipped_is_not_known(tmp_path: Path) -> None:
+    project, home = tmp_path / "proj", tmp_path / "home"
+    project.mkdir()
+    write_claude(home, tmp_path / "other", "c1")
+    (home / "sessions").mkdir()
+    (home / "sessions" / "live.json").write_text("{broken", encoding="utf-8")
+    summary = PANEL.summary(context(project, home, tmp_path / "none.db"))
+    assert (summary.state, summary.unset) == ("unknown", False)
+    assert summary.text == "no session read · 1 unreadable skipped"
+
+
+def test_no_session_beside_worktrees_nobody_could_list_is_not_known(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, home = tmp_path / "proj", tmp_path / "home"
+    (project / ".git").mkdir(parents=True)
+    write_claude(home, tmp_path / "other", "c1")
+    _git(monkeypatch, "unable to read tree")
+    summary = PANEL.summary(context(project, home, tmp_path / "none.db"))
+    assert (summary.state, summary.unset) == ("unknown", False)
+    assert summary.text == "no session read · Git worktrees could not be read"
 
 
 def _git(monkeypatch: pytest.MonkeyPatch, outcome: object) -> None:
