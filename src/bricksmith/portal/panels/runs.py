@@ -129,7 +129,10 @@ def _with_plan(record: RunRecord, plan: RunPlan) -> tuple[RunRecord, RunPlan]:
     if record.state not in (RUNNING, ABANDONED):
         return record, RunPlan(UNREAD, f"the run log holds nothing about {len(missing)} of the tasks this run planned")
     state = "pending" if record.state == RUNNING else "not-run"
-    named = {tid: TaskRecord(tid, SKIPPED if tid in plan.skips else state) for tid in missing}
+    # a log that may miss lines cannot say that a task it does not name never started
+    named = {
+        tid: TaskRecord(tid, SKIPPED if tid in plan.skips else state, at_least=record.incomplete) for tid in missing
+    }
     return replace(record, tasks={**record.tasks, **named}), plan
 
 

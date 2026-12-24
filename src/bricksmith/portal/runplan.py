@@ -145,8 +145,7 @@ def _saved(project: Path, record: RunRecord) -> RunPlan | str:
         found = FileFingerprintStore(path.parent).load(record.run_id)
     except Exception as error:  # noqa: BLE001 - whatever is in the file, the run is only left without this source
         LOG.warning("the saved plan of run %s could not be read: %s", record.run_id, error)
-        # a run id that cannot name a file is refused before any file is looked for
-        return _wrong_record(path, (RECORD_VERSION, PLAN_VERSION)) if path.is_file() else NOT_SAVED
+        return _wrong_record(path, (RECORD_VERSION, PLAN_VERSION))
     if found is None:
         return NOT_SAVED
     if found.run_id != record.run_id or found.plan.fingerprint != record.plan_fingerprint:
@@ -155,11 +154,14 @@ def _saved(project: Path, record: RunRecord) -> RunPlan | str:
 
 
 def _wrong_record(path: Path, versions: tuple[int, int]) -> str:
-    """Tell a record another version wrote (its own version, or its plan's) from one that cannot be read."""
+    """Tell what is wrong with a record that did not load: none there, another version's, or one nobody can read."""
     try:
+        # a run id that cannot name a file is refused before any file is looked for
+        if not path.is_file():
+            return NOT_SAVED
         data = json.loads(path.read_text(encoding="utf-8"))
         other = data["version"] != versions[0] or data["plan"]["version"] != versions[1]
-    except Exception:  # noqa: BLE001 - not a record at all
+    except Exception:  # noqa: BLE001 - a folder that may not be entered, or not a record at all
         return UNREADABLE_RECORD
     return OTHER_VERSION if other else UNREADABLE_RECORD
 

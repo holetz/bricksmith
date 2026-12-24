@@ -57,6 +57,7 @@ FAILED = "failed"
 BLOCKED = "blocked"
 #: The state of a run whose process ended without finishing it, as :func:`reap_runs` closes it.
 ABANDONED = "abandoned"
+_TASK_KINDS = (TASK_STARTED, TASK_RETRY, TASK_FINISHED)
 
 
 def process_identity() -> str:
@@ -192,6 +193,8 @@ class RunRecord:
     workers: dict[str, str] = field(default_factory=dict)
     #: Whether the run's first event is none a run can open with, so what came before it is missing.
     late: bool | None = None
+    #: Whether the log of the run may be missing lines (it starts late, or a line of the store could not be read).
+    incomplete: bool = False
     #: Every plan fingerprint the run's events carry; more than one when workers ran it from different plans.
     fingerprints: list[str] = field(default_factory=list)
 
@@ -277,11 +280,23 @@ def _identify(run: RunRecord, data: Mapping[str, Any]) -> None:
 
 
 def _note_opening(run: RunRecord, data: Mapping[str, Any]) -> None:
-    """Tell from the first event whether the log starts late; a worker with no startup record opens on a task."""
-    if run.late is None:
-        kind = data.get("kind")
-        first = kind == TASK_STARTED and int(data.get("attempt") or 0) <= 1
-        run.late = not (first or kind in (RUN_STARTED, WORKER_STARTED))
+    """Tell from the first event of a task, a worker or the run whether the log starts late.
+
+    A complete log opens with ``run_started``, ``worker_started``, the first attempt of a task, or the end of a task
+    that never started (an input guard, an import): a worker without a startup record logs nothing before those. Any
+    other kind (a ``launcher_cycle``) may come first and tells nothing, so the next event decides.
+    """
+    kind = data.get("kind")
+    if run.late is not None or kind not in (RUN_STARTED, RUN_FINISHED, WORKER_STARTED, *_TASK_KINDS):
+        return
+    opens = kind in (RUN_STARTED, WORKER_STARTED)
+    if kind == TASK_STARTED:
+        opens = int(data.get("attempt") or 0) <= 1
+    elif kind == TASK_FINISHED:
+        # a task a failure blocked is logged only when its run ends, after the run's first line
+        never_started = not data.get("attempt") and not (data.get("fields") or {}).get("blocked_by")
+        opens = never_started and data.get("state") in (FAILED, BLOCKED)
+    run.late = not opens
 
 
 def _apply(run: RunRecord, data: Mapping[str, Any]) -> None:
@@ -359,8 +374,9 @@ def parse_runs(lines: Iterable[str], limit: int | None = None) -> RunLog:
     ordered = sorted(runs.values(), key=lambda r: r.started, reverse=True)
     for run in ordered:
         _close_blocks(run)
+        run.incomplete = bool(run.late or skipped)
         for task in run.tasks.values():
-            task.at_least = bool(run.late or skipped) or task.numbered > task.starts
+            task.at_least = run.incomplete or task.numbered > task.starts
     return RunLog(ordered if limit is None else ordered[:limit], skipped)
 
 

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
+import time
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -26,8 +28,10 @@ from bricksmith.runner.fingerprint import (
     FingerprintRecorder,
     InputFingerprint,
 )
+from bricksmith.runner.launcher import ClassPolicy, LauncherSettings, ThreadWorkerPool, run_launcher, stoppable_wait
 from bricksmith.runner.queue import MemoryQueueStore, freeze_plan, run_worker
 from bricksmith.runner.startup import WorkerStartup
+from tests.unit.execution.test_input_guard import FakeInspector
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -445,3 +449,97 @@ def test_a_run_of_the_whole_project_still_gets_the_rebuilt_plan_without_a_usable
     record.parent.mkdir(parents=True)
     record.write_text("{torn", encoding="utf-8")
     assert panel_at(500).read_plan(ctx_of(tmp_path), {"run_id": "g1"})["state"] == MATCHED
+
+
+def _floors(project: Path, run_id: str) -> dict[str, tuple[int, bool]]:
+    """Return each logged task's attempts and whether they are a floor."""
+    run = read_runs(RunLogSink.for_project(project).path).get(run_id)
+    assert run is not None
+    return {tid: (task.attempts, task.at_least) for tid, task in run.tasks.items()}
+
+
+def test_the_complete_log_of_a_launched_run_is_not_late(tmp_path: Path) -> None:
+    """The launcher logs its first cycle before the worker it starts has logged anything."""
+    write_tasks(tmp_path)
+    plan, store, sink = plan_of(tmp_path), MemoryQueueStore(), RunLogSink.for_project(tmp_path)
+    freeze_plan(plan, store, "q1")
+    launched = threading.Event()
+
+    def work(worker_id: str, stopped: threading.Event) -> None:
+        assert launched.wait(timeout=30)
+        run_worker(
+            plan, store, run_id="q1", project_root=tmp_path, execution=ExecutionContext("dev"),
+            table_io=InMemoryTableIO(), worker_id=worker_id, events=sink, poll_seconds=0.01,
+            wait=stoppable_wait(stopped), revision="r1",
+        )  # fmt: skip
+
+    def wait(seconds: float) -> None:
+        launched.set()
+        time.sleep(seconds)
+
+    pool = ThreadWorkerPool(work)
+    settings = LauncherSettings(10.0, default=ClassPolicy(max_workers=1))
+    run_launcher(
+        plan, store, pool, run_id="q1", settings=settings,
+        durations={e.task_id: 1.0 for e in plan.entries}, poll_seconds=0.01, wait=wait, events=sink,
+    )  # fmt: skip
+    pool.join(30)
+    assert pool.errors == []
+    lines = sink.path.read_text(encoding="utf-8").splitlines(keepends=True)
+    assert json.loads(lines[0])["kind"] == "launcher_cycle"
+    assert set(_floors(tmp_path, "q1").values()) == {(1, False)}
+
+    # a cycle tells nothing of what came before it: the next event still says the log starts late
+    ends = [line for line in lines if json.loads(line)["kind"] == TASK_FINISHED]
+    sink.path.write_text(lines[0] + "".join(ends), encoding="utf-8")
+    assert set(_floors(tmp_path, "q1").values()) == {(1, True)}
+
+
+def test_a_log_that_opens_with_a_task_a_guard_blocked_is_not_late(tmp_path: Path) -> None:
+    """A worker without a startup record logs nothing before the end of a task that never starts."""
+    write_tasks(tmp_path)
+    plan = plan_of(tmp_path, roots=[SPROUT], done=(SOAK,))  # soak counts as done, and its table is not there
+    store, sink = MemoryQueueStore(), RunLogSink.for_project(tmp_path)
+    freeze_plan(plan, store, "q1")
+    run_worker(
+        plan, store, run_id="q1", project_root=tmp_path, execution=ExecutionContext("dev"),
+        table_io=InMemoryTableIO(), input_inspector=FakeInspector(), events=sink, poll_seconds=0.01, revision="r1",
+    )  # fmt: skip
+    first = json.loads(sink.path.read_text(encoding="utf-8").splitlines()[0])
+    assert (first["kind"], first["state"]) == (TASK_FINISHED, "blocked")
+    assert _floors(tmp_path, "q1") == {SPROUT: (0, False)}
+
+
+@pytest.mark.parametrize("ended_as", ["running", "abandoned"])
+@pytest.mark.parametrize("damage", ["starts late", "unreadable line"])
+def test_a_planned_task_an_incomplete_log_never_names_has_no_count(tmp_path: Path, ended_as: str, damage: str) -> None:
+    write_tasks(tmp_path)
+    steps = [began(0, SOAK), ended(10, SOAK, 10.0)]
+    if ended_as == "abandoned":
+        steps.append((20, RUN_FINISHED, {"state": "abandoned"}))
+    log_run(tmp_path, "g1", plan_of(tmp_path).fingerprint, steps)
+    log = RunLogSink.for_project(tmp_path).path
+    lines = log.read_text(encoding="utf-8").splitlines(keepends=True)
+    log.write_text("".join(lines[2:]) if damage == "starts late" else "torn{\n" + "".join(lines), encoding="utf-8")
+    runs, ctx = panel_at(50), ctx_of(tmp_path)
+    assert runs.read_plan(ctx, {"run_id": "g1"})["state"] == MATCHED
+    run = runs.read_run(ctx, {"run_id": "g1"})
+    assert run["state"] == ended_as
+    attempts = {t["id"]: t["attempts"] for t in run["trace"]["tasks"]}
+    assert (attempts[SPROUT], attempts[WEIGH], attempts[HARVEST]) == (0, 0, 0)
+    assert {SPROUT, WEIGH, HARVEST} <= set(run["attempts_at_least"])
+
+
+def test_a_saved_plan_in_a_folder_nobody_may_enter_reads_as_unreadable(tmp_path: Path) -> None:
+    write_tasks(tmp_path)
+    part_run(tmp_path, "part")
+    folder = tmp_path / DEFAULT_DIR
+    folder.chmod(0)
+    try:
+        if os.access(folder / "part.json", os.R_OK):
+            pytest.skip("this user reads through file permissions")
+        found = Runs().read_plan(ctx_of(tmp_path), {"run_id": "part"})
+    finally:
+        folder.chmod(0o755)
+    assert found["state"] == DIFFERS
+    assert found["reason"].startswith(f"{runplan.UNREADABLE_RECORD}, and no plan of this project")

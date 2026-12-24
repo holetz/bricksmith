@@ -570,6 +570,25 @@ def test_the_class_a_task_ran_on_and_the_attempts_of_a_damaged_log(page: Page, j
     assert page.console == []
 
 
+@pytest.mark.parametrize("ended", [False, True])
+def test_a_task_an_incomplete_log_never_names_reads_not_known(
+    page: Page, jobs_runs_served: Portal, *, ended: bool
+) -> None:
+    project = jobs_runs_served.project
+    write_tasks(project)
+    steps = [began(0, SOAK)]
+    if ended:
+        steps.append((20, RUN_FINISHED, {"state": "abandoned"}))
+    log_run(project, "g1", plan_of(project).fingerprint, steps, start=START + timedelta(hours=2, minutes=59))
+    with (project / DEFAULT_PATH).open("a", encoding="utf-8") as stream:
+        stream.write("torn{\n")
+    page.sign_in("#/runs/g1")
+    page.page.locator(f"[data-task='{WEIGH}'] .row-pick").click()
+    expect(page.page.locator("[data-test=task-detail] [data-test=attempts]")).to_have_text("not known")
+    expect(page.page.locator(f"[data-task='{WEIGH}'] td.num").first).to_have_text("not known")
+    expect(page.page.locator(f"[data-task='{SOAK}'] td.num").first).to_have_text("at least 1")
+
+
 def test_each_state_figure_carries_the_colour_of_its_bars(page: Page) -> None:
     page.sign_in("#/runs/r2")
     for state, fill in (("succeeded", "fill-ok"), ("failed", "fill-critical"), ("blocked", "fill-attention"),
