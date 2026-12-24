@@ -49,6 +49,42 @@ def _int(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
+#: The counts of a reply that are in the context once it ends: the request (cached or not) and the answer.
+_USAGE = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+#: Why a session has no context figure.
+NO_REPLY = "no reply with token counts yet"
+COMPACTED = "compacted since the last reply"
+UNREADABLE = "a later line could not be read"
+
+
+def _used(usage: dict[str, Any]) -> int:
+    return sum(_int(usage.get(f)) for f in _USAGE)
+
+
+def _in_context(usage: dict[str, Any]) -> int:
+    """Return the tokens of the reply's last request: the top-level counts of a reply made of several may be zero."""
+    steps = usage.get("iterations")
+    messages = (
+        [s for s in steps if isinstance(s, dict) and s.get("type") == "message"] if isinstance(steps, list) else []
+    )
+    return _used(messages[-1] if messages else usage)
+
+
+def _context(record: dict[str, Any], facts: dict[str, Any]) -> None:
+    """Keep the context the main thread's latest record leaves; a subagent's records have a context of their own."""
+    if record.get("isSidechain") is True:
+        return
+    if record.get("subtype") == "compact_boundary" or record.get("isCompactSummary") is True:
+        facts["context"], facts["context_gap"] = None, COMPACTED
+        return
+    message = record.get("message")
+    if record.get("type") != "assistant" or not isinstance(message, dict) or not isinstance(message.get("usage"), dict):
+        return
+    tokens = _in_context(message["usage"])
+    if tokens:  # a reply Claude Code writes itself (an interrupt, an API error) counts nothing
+        facts["context"], facts["context_gap"] = tokens, ""
+
+
 class Claude:
     """Read-only adapter over a Claude Code home directory."""
 
@@ -98,6 +134,7 @@ class Claude:
 
     def _session(self, file: Path, roots: Sequence[Path], live: dict[str, str], result: Scan) -> Session | None:
         facts: dict[str, Any] = {"cwd": "", "branch": "", "title": "", "cost": None, "last": 0.0}
+        facts |= {"context": None, "context_gap": NO_REPLY}
         tokens, seen, agents = 0, set(), set()
         try:
             with file.open(encoding="utf-8", errors="replace") as handle:
@@ -106,9 +143,11 @@ class Claude:
                         record = json.loads(line)
                     except ValueError:
                         result.skipped += 1
+                        facts["context"], facts["context_gap"] = None, UNREADABLE
                         continue
                     if isinstance(record, dict):
                         tokens += self._note(record, facts, seen, agents)
+                        _context(record, facts)
         except OSError:
             result.skipped += 1
             return None
@@ -125,6 +164,7 @@ class Claude:
             harness="claude", id=sid, title=facts["title"] or sid[:8], directory=directory, branch=facts["branch"],
             state=state, last_activity=last, subagents=count, tokens=tokens or None, cost=facts["cost"],
             resume=f"cd {shlex.quote(directory)} && claude --resume {shlex.quote(sid)}", spec=spec_of(facts["branch"]),
+            context=facts["context"], context_gap=facts["context_gap"],
         )  # fmt: skip
 
     @staticmethod
@@ -148,7 +188,5 @@ class Claude:
             key = message.get("id")
             if isinstance(usage, dict) and key not in seen:
                 seen.add(key)
-                return sum(_int(usage.get(f)) for f in (
-                    "input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
-                ))  # fmt: skip
+                return _used(usage)
         return 0

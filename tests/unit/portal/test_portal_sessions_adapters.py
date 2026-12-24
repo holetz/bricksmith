@@ -10,7 +10,7 @@ import time
 from collections.abc import Iterator, Sequence  # noqa: TC003 - annotation of a fake
 from pathlib import Path
 
-import pytest  # noqa: TC002 - annotation of a fixture
+import pytest
 
 from bricksmith.portal.agent_sessions import scan
 from bricksmith.portal.agent_sessions.claude import Claude, encode
@@ -33,6 +33,52 @@ def write_claude(home: Path, root: Path, sid: str, *, extra: str = "") -> None:
         {"type": "cost-state", "totalCostUSD": 0.5},
     ]  # fmt: skip
     (folder / f"{sid}.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n" + extra, encoding="utf-8")
+
+
+def write_replies(home: Path, root: Path, sid: str, *records: dict | str) -> None:
+    folder = home / "projects" / encode(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = [r if isinstance(r, str) else json.dumps(r) for r in ({"type": "user", "cwd": str(root)}, *records)]
+    (folder / f"{sid}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def reply(key: str, **usage: object) -> dict:
+    return {"type": "assistant", "message": {"id": key, "usage": usage}}
+
+
+FIRST_REPLY = reply("m1", input_tokens=2, output_tokens=8, cache_creation_input_tokens=40, cache_read_input_tokens=50)
+BOUNDARY = {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"preTokens": 100}}
+
+
+@pytest.mark.parametrize(
+    ("records", "expected"),
+    [
+        pytest.param([FIRST_REPLY, reply("m2", input_tokens=1, output_tokens=9, cache_read_input_tokens=200)],
+                     (210, ""), id="the last reply, not the sum"),
+        pytest.param([], (None, "no reply with token counts yet"), id="no usage"),
+        pytest.param([FIRST_REPLY, reply("err", input_tokens=0, output_tokens=0)], (100, ""), id="written by itself"),
+        pytest.param([FIRST_REPLY, {**reply("a", input_tokens=7), "isSidechain": True}], (100, ""), id="subagent"),
+        pytest.param([FIRST_REPLY, BOUNDARY], (None, "compacted since the last reply"), id="compacted"),
+        pytest.param([FIRST_REPLY, {"type": "user", "isCompactSummary": True}],
+                     (None, "compacted since the last reply"), id="compact summary"),
+        pytest.param([BOUNDARY, FIRST_REPLY], (100, ""), id="a reply after compaction"),
+        pytest.param([FIRST_REPLY, "{cut"], (None, "a later line could not be read"), id="unreadable after"),
+        pytest.param(["{cut", FIRST_REPLY], (100, ""), id="unreadable before"),
+        pytest.param(
+            [reply("m1", input_tokens=0, output_tokens=0, iterations=[
+                {"type": "message", "input_tokens": 3, "output_tokens": 4, "cache_read_input_tokens": 500}])],
+            (507, ""), id="counts only in the iteration",
+        ),
+    ],
+)  # fmt: skip
+def test_claude_context_is_that_of_the_last_reply(
+    tmp_path: Path, records: list, expected: tuple[int | None, str]
+) -> None:
+    root = tmp_path / "proj"
+    root.mkdir()
+    write_replies(tmp_path / "home", root, "s1", *records)
+    (session,) = Claude(tmp_path / "home").read([root]).sessions
+    assert (session.context, session.context_gap) == expected
 
 
 def make_db(path: Path, rows: list[tuple]) -> None:
@@ -66,6 +112,7 @@ def test_claude_reads_a_transcript(tmp_path: Path) -> None:
         "240",
     )
     assert session.tokens == 10 + 5 + 100 + 1  # the repeated message id counts once
+    assert session.context == 15  # the latest line of the main thread; the subagent's has its own context
     assert session.cost == 0.5
     assert session.subagents == 1
     assert session.state == "ended"
@@ -131,6 +178,7 @@ def test_opencode_reads_sessions_of_the_roots(tmp_path: Path) -> None:
     assert by_id["s-old"].state == "idle"
     assert by_id["s-done"].state == "ended"
     assert by_id["s-new"].resume.endswith("opencode --session s-new")
+    assert {(s.context, s.context_gap) for s in result.sessions} == {(None, "")}  # totals only: nothing to say
 
 
 def test_opencode_missing_or_unreadable_database_never_raises(tmp_path: Path) -> None:

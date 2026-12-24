@@ -28,7 +28,11 @@ def spec_of(branch: str) -> str:
 
 @dataclass(frozen=True)
 class Session:
-    """One session: where it ran, what it is and what it cost; ``cost`` and the tokens are ``None`` when unknown."""
+    """One session: where it ran, what it is and what it cost; ``cost`` and the tokens are ``None`` when unknown.
+
+    ``context`` is the tokens in the session's context at its last reply; where a source records it and it is not known,
+    ``context_gap`` says why. Both are empty for a source that records totals only.
+    """
 
     harness: str
     id: str
@@ -43,6 +47,8 @@ class Session:
     url: str = ""
     resume: str = ""
     spec: str = field(default="")
+    context: int | None = None
+    context_gap: str = ""
 
     def payload(self) -> dict[str, Any]:
         """Return the session as JSON-able fields."""
