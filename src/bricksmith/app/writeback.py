@@ -119,6 +119,15 @@ class Conflict(Refused):
         self.newer = dict(newer)
 
 
+class Stopped(Refused):
+    """A write of several decisions that failed midway: ``502`` with what the answer of a whole write would add."""
+
+    def __init__(self, message: str, more: Mapping[str, Any]) -> None:
+        """Carry the fields of :func:`others` for the rows that were written."""
+        super().__init__(502, message)
+        self.more = dict(more)
+
+
 def _same(latest: Mapping[str, Any], wanted: Mapping[str, Any], columns: tuple[str, ...]) -> bool:
     def norm(column: str, value: object) -> str:
         text = "" if value is None else str(value)
@@ -148,6 +157,38 @@ def check(
     if current != seen:
         raise Conflict(latest or {})
     return False
+
+
+def others(
+    stored: Iterable[Mapping[str, Any]], mine: Mapping[str, Any], seen: Mapping[str, Any] | None, entity: str
+) -> dict[str, Any] | None:
+    """Return the decisions on the alert of ``mine`` that its check did not see, or ``None`` when there is none.
+
+    ``stored`` is read after ``mine`` was appended and ``seen`` is the latest decision the check read. Two processes can
+    both pass the check before either appends; each one appends first and reads after, so at least the later of the two
+    finds the other's row. Every row from the time of ``seen`` on is looked at, because the latest can be ``mine``.
+    ``counts`` is the decision the next run folds, by the rule of the fold (:func:`latest_actions`: the time, then the
+    id), and ``yours`` says whether it is ``mine``.
+    """
+    alert_id, name = str(mine["alert_id"]), str(mine[entity])
+    rows = [r for r in stored if str(r.get("alert_id") or "") == alert_id and str(r.get(entity) or "") == name]
+    known = {str(r.get("action_id") or "") for r in (mine, seen or {})}
+    since = order_key(seen)[:2] if seen else None
+    found = {
+        str(r.get("action_id") or ""): dict(r)
+        for r in rows
+        if str(r.get("action_id") or "") not in known and (since is None or order_key(r)[:2] >= since)
+    }
+    if not found:
+        return None
+    counts = latest_actions([*rows, mine], name, entity)[alert_id]
+    return {
+        "name": name,
+        "alert_id": alert_id,
+        "decisions": sorted(found.values(), key=order_key),
+        "counts": counts,
+        "yours": counts.get("action_id") == mine.get("action_id"),
+    }
 
 
 def latest_run(runs: Iterable[Mapping[str, Any]]) -> str:
@@ -205,8 +246,10 @@ __all__ = [
     "SNOOZE_PREFIX",
     "Conflict",
     "Policy",
+    "Stopped",
     "check",
     "latest_run",
+    "others",
     "overlay",
     "translate",
 ]

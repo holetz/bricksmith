@@ -7,7 +7,7 @@ import { Badge, Icon, Stale, ok, pending } from "./ui.js";
 import { api, addDays } from "./api.js";
 import { exact, label, plural, show, words } from "./format.js";
 import {
-  NO_FILTER, MAX_BULK, facets, stateOf, options, applyFilters, entityOf, sortRows, groupRows, visibleRows, range, batches,
+  NO_FILTER, MAX_BULK, facets, stateOf, options, applyFilters, entityOf, sortRows, groupRows, visibleRows, range, batches, toldOf,
 } from "./queue.js";
 import { useShortcuts, Help } from "./keys.js";
 import { AlertPanel, titleOf } from "./panel.js";
@@ -57,6 +57,7 @@ export function AlertsTab({
   const [plan, setPlan] = useState(null);
   const [busy, setBusy] = useState(false);
   const written = useRef([]);
+  const replies = useRef([]); // what the server answered to each batch of the decision
   const reasonRef = useRef(null);
   const searchRef = useRef(null);
   const bounds = acceptanceWindow(policy, action);
@@ -139,7 +140,7 @@ export function AlertsTab({
     const newer = error.newer;
     const more = newer ? ` (now: ${words(newer.action)} by ${newer.author || "someone else"})` : "";
     const lead = done ? `${done} of ${done + batch.length} alerts written before the refusal. ` : "";
-    onError(lead + error.message + more);
+    onError([lead + error.message + more, toldOf([...replies.current, error.reply || {}])].filter(Boolean).join(" "));
   };
   const nameFor = (row) => name || (row ? entityOf(row, kind) : "");
   const sendOne = async (batch, body, single) => {
@@ -147,10 +148,10 @@ export function AlertsTab({
     try {
       if (single) {
         const row = view.find((r) => r.alert_id === batch[0]);
-        await api("/api/" + kind + "/action", { ...body, alert_id: batch[0], name: nameFor(row), ...(row ? { seen: row.seen ?? "" } : {}) });
+        replies.current.push(await api("/api/" + kind + "/action", { ...body, alert_id: batch[0], name: nameFor(row), ...(row ? { seen: row.seen ?? "" } : {}) }));
       } else {
         const targets = batch.map((id) => { const row = view.find((r) => r.alert_id === id); return { name: nameFor(row), alert_id: id, seen: row?.seen ?? "" }; });
-        await api("/api/" + kind + "/actions", { decision: body, targets });
+        replies.current.push(await api("/api/" + kind + "/actions", { decision: body, targets }));
       }
       written.current = [...written.current, ...batch];
       return true;
@@ -167,11 +168,13 @@ export function AlertsTab({
       return false;
     }
   };
-  const finish = async () => {
+  const finish = async (note = "") => {
     const ids = written.current;
     setSelected(new Set());
     setVersion((n) => n + 1);
     setAction("ignore");
+    const text = [note, toldOf(replies.current)].filter(Boolean).join(" ");
+    if (text) onError(text);
     await settle(ids);
   };
 
@@ -185,6 +188,7 @@ export function AlertsTab({
     if (!ids.length) { onError(NOTHING); return; }
     onError("");
     written.current = [];
+    replies.current = [];
     const single = !chosen.length;
     const groupsOf = single ? [ids] : batches(ids, MAX_BULK);
     if (groupsOf.length > 1) { setPlan({ body, groups: groupsOf, at: 0 }); return; }
@@ -207,8 +211,7 @@ export function AlertsTab({
   const cancel = async () => {
     setPlan(null);
     if (!written.current.length) return;
-    onError(`${written.current.length} alerts written; the rest was cancelled`);
-    await finish();
+    await finish(`${written.current.length} alerts written; the rest was cancelled.`);
   };
 
   // --- markup ------------------------------------------------------------------------------------------------

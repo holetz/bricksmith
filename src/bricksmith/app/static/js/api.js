@@ -35,6 +35,7 @@ export async function api(path, body, again) {
     const error = new Error(data.error || String(reply.status));
     error.status = reply.status;
     error.newer = data.newer || null; // a 409 carries the newer decision the user had not seen
+    error.reply = data; // a write that stopped midway says what a whole one would (`others`)
     throw error;
   }
   return data;

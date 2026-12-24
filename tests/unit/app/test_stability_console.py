@@ -109,7 +109,7 @@ def test_changes_go_through_the_verbs_rows() -> None:
     assert sql.calls[-1][1]["mark"] == "unmarked"
     act = {"name": "orders", "alert_id": "a1", "action": "analysis", "reason": "looking", "author": "ana"}
     assert console.handle("POST", "/api/stability/action", JSON, json.dumps(act).encode())[0] == 200
-    assert sql.calls[-1][0].startswith("INSERT INTO main.mon.stability_actions")
+    assert sql.calls[-2][0].startswith("INSERT INTO main.mon.stability_actions")
     assert console.handle("POST", "/api/stability/reprocess", JSON, b'{"periods": "2026-01..2026-02"}')[0] == 200
     assert jobs.calls == [{"job_id": 42, "job_parameters": {"reprocess": "2026-01..2026-02"}}]
 

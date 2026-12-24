@@ -18,7 +18,9 @@ version, after the request's authorization; a write drops exactly the keys it ca
 The figures of the overview (``response``, ``behind``) and the queue of every entity (``alerts`` with no name) are read
 once per refresh for the whole monitor. When one fails, its answer says why in fixed words, never in the text of the
 error. A decision is checked and written while no other decision of this process is on the same entity, so of two people
-who decide on one alert the second one gets the ``409``.
+who decide on one alert the second one gets the ``409``. Two processes can both pass the check, so a write reads the
+decisions again after its rows: its answer carries ``others``, the decisions the check could not see and the one that
+counts, or ``others_unread`` when that read failed. No row is taken back.
 
 A read with a new id in the header :data:`bricksmith.app.cache.READ_AGAIN` drops the caller's cached reads first, once
 per id: the portal's screens send it when a person asks to read again.
@@ -41,7 +43,7 @@ from bricksmith.app.access import Access, Identity, audit, permission_denied, re
 from bricksmith.app.cache import READ_AGAIN, Key, Presses, ReadCache
 from bricksmith.app.guards import Guards, Refused
 from bricksmith.app.settings import SettingsDesk, register
-from bricksmith.app.writeback import MARK_CONTENT, Conflict, Policy, check, overlay, translate
+from bricksmith.app.writeback import MARK_CONTENT, Conflict, Policy, Stopped, check, others, overlay, translate
 from bricksmith.errors import BricksmithError
 from bricksmith.monitor.actions import RESOLUTIONS, action_row, latest_actions
 from bricksmith.monitor.errors import MonitorError
@@ -97,6 +99,8 @@ def _answer(request: "Request", work: "Callable[[], object]") -> "Response":
         reply = _json(work())
     except Conflict as conflict:
         reply = _json({"error": conflict.message, "newer": conflict.newer}, conflict.status)
+    except Stopped as stopped:
+        reply = _json({"error": stopped.message, **stopped.more}, stopped.status)
     except Refused as refused:
         reply = _json({"error": refused.message}, refused.status)
     except (MonitorError, BricksmithError) as error:
@@ -439,8 +443,29 @@ class Workspace:
             if self._prepare(ops, kind, target, decision, cache):
                 return {"action": cache[target["name"]][target["alert_id"]], "duplicate": True}
             row = self._write(ops, target, decision, kind)
+            told = self._others(ops, kind, [row], cache)
         self.touched(kind, [target["name"]], _DECISION_READS)
-        return {"action": row}
+        return {"action": row, **told}
+
+    @staticmethod
+    def _others(ops: Any, kind: str, written: list[dict[str, Any]], seen: dict[str, dict]) -> dict[str, Any]:  # noqa: ANN401
+        """Return what the answer of a write adds: the decisions on its alerts that its check (``seen``) did not see.
+
+        One statement per dataset or model. The rows are already written, so a failed read is said in the answer and
+        never turns it into a refusal.
+        """
+        entity = _ENTITY[kind]
+        found: list[dict[str, Any]] = []
+        unread = ""
+        for name in dict.fromkeys(str(row[entity]) for row in written):
+            try:
+                stored = ops.actions(name)
+            except Exception as error:  # noqa: BLE001 - whatever failed, the rows of the person are in the table
+                unread = read_failure(error)
+                continue
+            mine = [row for row in written if row[entity] == name]
+            found += [o for row in mine if (o := others(stored, row, seen[name].get(row["alert_id"]), entity))]
+        return ({"others": found} if found else {}) | ({"others_unread": unread} if unread else {})
 
     def decide_many(self, request: "Request", kind: str, body: bytes) -> dict[str, Any]:
         """Apply one decision to many alerts: every target is checked before the first row is appended."""
@@ -449,9 +474,9 @@ class Workspace:
         fields["author"] = who.email  # never the form's: the forwarded identity signs every row
         decision = self._decision(kind, fields)
         with self._turn(kind, [t.get("name", "") for t in targets]):
-            rows, repeats = self._write_all(ops, kind, targets, decision)
+            rows, repeats, told = self._write_all(ops, kind, targets, decision)
         self.touched(kind, [t["name"] for t in targets], _DECISION_READS)
-        return {"actions": rows, "duplicates": repeats}
+        return {"actions": rows, "duplicates": repeats, **told}
 
     def _write_all(
         self,
@@ -459,8 +484,11 @@ class Workspace:
         kind: str,
         targets: list[dict[str, str]],
         decision: dict[str, str],
-    ) -> tuple[list[dict[str, Any]], int]:
-        """Check every target, then append one row for each; return the rows and how many targets repeated theirs."""
+    ) -> tuple[list[dict[str, Any]], int, dict[str, Any]]:
+        """Check every target, then append one row for each.
+
+        Return the rows, how many targets repeated theirs, and what :meth:`_others` adds to the answer.
+        """
         cache: dict[str, dict] = {}
         repeats: list[bool] = []
         for number, target in enumerate(targets, start=1):
@@ -480,10 +508,9 @@ class Workspace:
                 if not rows:
                     raise
                 self.touched(kind, [t["name"] for t in targets], _DECISION_READS)  # what was written shows at once
-                raise Refused(
-                    502, f"{len(rows)} of {len(fresh)} decisions were written, then one failed: {read_failure(error)}"
-                ) from None
-        return rows, sum(repeats)
+                msg = f"{len(rows)} of {len(fresh)} decisions were written, then one failed: {read_failure(error)}"
+                raise Stopped(msg, self._others(ops, kind, rows, cache)) from None
+        return rows, sum(repeats), self._others(ops, kind, rows, cache)
 
     def mark(self, request: "Request", data: dict[str, str], *, unmark: bool) -> dict[str, Any]:
         """Append a stability mark, or the row that cancels it."""

@@ -1,6 +1,8 @@
 // The alert queue as pure functions: facets, filters, sorting, grouping, the visible order and the bulk batches.
 // No DOM here, so the rules can be read and tested apart from the page.
 
+import { plural, words } from "./format.js";
+
 // The server refuses a bulk decision of more than this many targets (`MAX_BULK` of the app's server module).
 export const MAX_BULK = 200;
 
@@ -96,6 +98,24 @@ export function range(ordered, from, to) {
   const b = ordered.findIndex((r) => r.alert_id === to);
   if (a < 0 || b < 0) return b < 0 ? [] : [ordered[b].alert_id];
   return ordered.slice(Math.min(a, b), Math.max(a, b) + 1).map((r) => r.alert_id);
+}
+
+const TOLD = 3; // the alerts a message names one by one
+
+const decided = (d) => `${words(d.action)}${d.resolution ? ` (${words(d.resolution)})` : ""} by ${d.author || "someone else"}`;
+
+// What the answers of a write say of the decisions that were taken while it was written: who else decided, what, and which
+// one counts now. Empty when nobody did.
+export function toldOf(replies) {
+  const met = replies.flatMap((r) => r.others || []);
+  const unread = (replies.find((r) => r.others_unread) || {}).others_unread;
+  const lines = met.slice(0, TOLD).map((o) => `${o.alert_id}: ${o.decisions.map(decided).join(", ")}. `
+    + (o.yours ? "Your decision is the one that counts now." : `What counts now is ${decided(o.counts)}, not your decision.`));
+  return [
+    met.length ? `Your decision was written, and ${met.length === 1 ? "another decision on the same alert was" : `other decisions on ${met.length} of the alerts were`} written at the same time.` : "",
+    ...lines, met.length > TOLD ? `And ${plural(met.length - TOLD, "alert")} more: open each one to read its timeline.` : "",
+    unread ? `Your decision was written. It could not be read whether somebody else decided at the same time: ${unread}.` : "",
+  ].filter(Boolean).join(" ");
 }
 
 export function batches(items, size = MAX_BULK) {
