@@ -2,21 +2,24 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bricksmith.context import resolve_context
+from bricksmith.context import ExecutionContext, resolve_context
 from bricksmith.graph.build import load_graph
 from bricksmith.ops.events import RUN_FINISHED, RUN_STARTED, TASK_FINISHED, TASK_STARTED, WORKER_STARTED, RunEvents
-from bricksmith.ops.runlog import RunLogSink, RunRecord
+from bricksmith.ops.runlog import RunLogSink, RunRecord, read_runs
 from bricksmith.plan.build import build_plan
 from bricksmith.portal import runplan
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import Partial, PortalContext
 from bricksmith.portal.panels.runs import Runs
-from bricksmith.portal.runplan import DIFFERS, MATCHED, UNLOOKED, UNREAD, UNRECORDED, Plans
+from bricksmith.portal.runplan import DIFFERS, MATCHED, MIXED, UNLOOKED, UNREAD, UNRECORDED, Plans
+from bricksmith.runner import InMemoryTableIO
+from bricksmith.runner.queue import MemoryQueueStore, freeze_plan, run_worker
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -86,7 +89,8 @@ def log_run(  # noqa: PLR0913 - one keyword per part of a run
     """Append one run to the project's log: ``steps`` are seconds after ``start``, the kind and its values."""
     steps = [(0, RUN_STARTED, {"fields": {"tasks": tasks}}), *steps]
     times = iter([start + timedelta(seconds=s) for s, _, _ in steps])
-    events = RunEvents(RunLogSink.for_project(project), fingerprint, run_id=run_id, clock=lambda: next(times))
+    sink = RunLogSink.for_project(project)
+    events = RunEvents(sink, fingerprint, environment="dev", run_id=run_id, clock=lambda: next(times))
     for _, kind, values in steps:
         events.emit(kind, **values)
 
@@ -282,3 +286,53 @@ def test_a_known_plan_gives_sizes_origins_and_what_is_left(tmp_path: Path) -> No
     assert (origins[SOAK], origins[WEIGH]) == ("history", "default")
     assert run["remaining"]["seconds"] == 60.0 + 50.0 + 60.0  # soak, sprout, and harvest at the default
     assert (run["remaining"]["tasks"], run["remaining"]["defaults"]) == ([SOAK, SPROUT, HARVEST], 1)
+
+
+def queue_run(project: Path, run_id: str) -> list[dict[str, Any]]:
+    """Run the project's plan with a real queue worker, which writes the log; return the events it wrote."""
+    plan, store, sink = plan_of(project), MemoryQueueStore(), RunLogSink.for_project(project)
+    freeze_plan(plan, store, run_id)
+    run_worker(
+        plan, store, run_id=run_id, project_root=project, execution=ExecutionContext("dev"),
+        table_io=InMemoryTableIO(), events=sink, poll_seconds=0.01, revision="r1",
+    )  # fmt: skip
+    return [json.loads(line) for line in sink.path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_a_run_of_queue_workers_gets_its_path_and_its_weights(tmp_path: Path) -> None:
+    write_tasks(tmp_path)
+    events = queue_run(tmp_path, "q1")
+    assert {e["kind"] for e in events} == {TASK_STARTED, TASK_FINISHED}  # no worker starts the run
+    runs, ctx = Runs(), ctx_of(tmp_path)
+    assert runs.read_plan(ctx, {"run_id": "q1"}) == {"run_id": "q1", "state": MATCHED, "reason": ""}
+    run = runs.read_run(ctx, {"run_id": "q1"})
+    assert run["critical_path"][0] == SOAK
+    assert None not in {t["planned_start"] for t in run["trace"]["tasks"]}
+    assert run["sizes"][SPROUT] == {"weight": 3, "worker_class": "large"}
+
+
+def test_a_run_whose_start_line_was_lost_keeps_its_fingerprint_and_environment(tmp_path: Path) -> None:
+    write_tasks(tmp_path)
+    log_run(tmp_path, "g1", plan_of(tmp_path).fingerprint, FULL)
+    log = RunLogSink.for_project(tmp_path).path
+    log.write_text("".join(log.read_text(encoding="utf-8").splitlines(keepends=True)[1:]), encoding="utf-8")
+    assert panel_at(500).read_plan(ctx_of(tmp_path), {"run_id": "g1"})["state"] == MATCHED
+    record = read_runs(log).runs[0]
+    assert (record.plan_fingerprint, record.environment) == (plan_of(tmp_path).fingerprint, "dev")
+
+
+def test_a_run_of_two_plans_has_no_path_and_says_so(tmp_path: Path) -> None:
+    write_tasks(tmp_path)
+    mark = plan_of(tmp_path).fingerprint
+    for fingerprint, step in (("another plan", began(0, SOAK)), (mark, began(100, WEIGH))):
+        clock = START + timedelta(seconds=step[0])
+        RunEvents(RunLogSink.for_project(tmp_path), fingerprint, run_id="g1", clock=lambda at=clock: at).emit(
+            step[1], **step[2]
+        )
+    log_run(tmp_path, "g0", mark, FULL, start=START - timedelta(days=1))
+    runs, ctx = panel_at(500), ctx_of(tmp_path)
+    assert runs.read_plan(ctx, {"run_id": "g0"})["state"] == MATCHED  # the plan of one half is known
+    assert runs.read_plan(ctx, {"run_id": "g1"})["state"] == MIXED
+    run = runs.read_run(ctx, {"run_id": "g1"})
+    assert (run["critical_path"], run["sizes"]) == (None, {})
+    assert run["plan"]["reason"] == "the run log holds more than one plan fingerprint for this run"

@@ -30,8 +30,9 @@ if TYPE_CHECKING:
     from bricksmith.plan.model import Plan, PlanEntry
 
 LOG = logging.getLogger("bricksmith.portal")
-#: The answers of a look: the run's own plan, none like it, a plan that could not be built, no fingerprint in the log.
-MATCHED, DIFFERS, UNREAD, UNRECORDED = "matched", "differs", "unread", "unrecorded"
+#: The answers of a look: the run's own plan, none like it, a plan that could not be built, no fingerprint in the log,
+#: more than one there.
+MATCHED, DIFFERS, UNREAD, UNRECORDED, MIXED = "matched", "differs", "unread", "unrecorded", "mixed"
 #: The state before anyone looked.
 UNLOOKED = "unlooked"
 
@@ -39,6 +40,7 @@ _DIFFERS = (
     "no plan of this project has this run's fingerprint: the tasks changed since, or it ran a selection or a period"
 )
 _UNRECORDED = "the run log holds no plan fingerprint for this run"
+_MIXED = "the run log holds more than one plan fingerprint for this run"
 
 
 @dataclass(frozen=True)
@@ -163,6 +165,8 @@ class Plans:
         mark = record.plan_fingerprint
         if not mark:
             return RunPlan(UNRECORDED, _UNRECORDED)
+        if len(record.fingerprints) > 1:
+            return RunPlan(MIXED, _MIXED)
         with self._lock:
             found = self._matched.get((project, mark)) or self._others.get((project, mark, record.started))
         return found or RunPlan(UNLOOKED)
@@ -183,4 +187,4 @@ class Plans:
             return found
 
 
-__all__ = ["DIFFERS", "MATCHED", "UNLOOKED", "UNREAD", "UNRECORDED", "Plans", "RunPlan"]
+__all__ = ["DIFFERS", "MATCHED", "MIXED", "UNLOOKED", "UNREAD", "UNRECORDED", "Plans", "RunPlan"]

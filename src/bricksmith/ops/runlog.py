@@ -165,6 +165,7 @@ class RunRecord:
     """One run as the log tells it: ``running`` until its ``run_finished`` arrives."""
 
     run_id: str
+    #: The plan of the run's latest event that names one: every event does, and a queue worker logs no ``run_started``.
     plan_fingerprint: str = ""
     environment: str = ""
     state: str = RUNNING
@@ -175,6 +176,8 @@ class RunRecord:
     processes: list[str] = field(default_factory=list)
     #: The class each queue worker declared, by worker id (``worker_started`` events).
     workers: dict[str, str] = field(default_factory=dict)
+    #: Every plan fingerprint the run's events carry; more than one when workers ran it from different plans.
+    fingerprints: list[str] = field(default_factory=list)
 
     def worker_classes(self, process: str) -> list[str]:
         """Return the classes recorded for ``process``: a worker's id is the process's or starts with it."""
@@ -242,9 +245,18 @@ def _start(task: TaskRecord, data: Mapping[str, Any], fields: Mapping[str, Any],
     task.attempts = max(task.attempts, int(data.get("attempt") or 0))
 
 
+def _identify(run: RunRecord, data: Mapping[str, Any]) -> None:
+    """Take the plan and the environment from any event of the run: each one carries both."""
+    run.environment = str(data.get("environment") or run.environment)
+    run.plan_fingerprint = str(data.get("plan_fingerprint") or run.plan_fingerprint)
+    if run.plan_fingerprint and run.plan_fingerprint not in run.fingerprints:
+        run.fingerprints.append(run.plan_fingerprint)
+
+
 def _apply(run: RunRecord, data: Mapping[str, Any]) -> None:
     kind, time = data.get("kind"), str(data.get("time") or "")
     fields = data.get("fields") or {}
+    _identify(run, data)
     if kind in (RUN_STARTED, TASK_STARTED, TASK_RETRY):
         process = fields.get("process")
         if isinstance(process, str) and process and process not in run.processes:
@@ -253,8 +265,6 @@ def _apply(run: RunRecord, data: Mapping[str, Any]) -> None:
             run.state, run.finished = RUNNING, ""
     if kind == RUN_STARTED:
         run.started = run.started or time
-        run.plan_fingerprint = str(data.get("plan_fingerprint") or run.plan_fingerprint)
-        run.environment = str(data.get("environment") or run.environment)
         tasks = fields.get("tasks")
         run.planned_tasks = tasks if isinstance(tasks, int) else run.planned_tasks
     elif kind == RUN_FINISHED:
