@@ -14,7 +14,8 @@ from quenching.common.cache import cache_path
 from quenching.common.git import COMMAND_TIMEOUT_S, _git
 from quenching.common.config import config_name, config_name_for, find_repo_root
 from quenching.common.io import write_text
-from quenching.common.leak import guard_store_write
+from quenching.common.leak import guard_store_write, shown_error
+from quenching.common.output import shell_line
 from quenching.common.remote import azure_org, azure_target, host_provider, remote_host, without_credentials
 from quenching.common.tools import spawn_argv
 from quenching.specs.backends.base import (BackendRefusal, SpecBackend, parse_retry_after,
@@ -238,9 +239,9 @@ def _az_said(stdout: str, stderr: str) -> str:
         line = line.strip()
         if not line:
             continue
-        return without_credentials(line[6:].strip() if line.upper().startswith("ERROR:") else line)
+        return shown_error(line[6:].strip() if line.upper().startswith("ERROR:") else line)
     head = next((ln.strip() for ln in (stdout or "").splitlines() if ln.strip()), "")
-    return without_credentials(head) or "az failed without saying why"
+    return shown_error(head) or "az failed without saying why"
 
 
 def az_refusal(action: str, code: int, stdout: str, stderr: str) -> dict:
@@ -746,11 +747,20 @@ _AZ_SERVER_ERROR_RE = re.compile(
     re.IGNORECASE)
 
 
+# What `az` prints when the connection broke: the request may have arrived.
+_AZ_TRANSPORT_RE = re.compile(
+    r"connection (?:aborted|reset|refused|error|broken)|max retries exceeded|timed ?out"
+    r"|failed to establish|remote end closed|remote ?disconnected|unexpected eof|eof occurred"
+    r"|name resolution|network is unreachable",
+    re.IGNORECASE)
+
+
 def azure_create_outcome_unknown(err: dict) -> bool:
     """Whether a refused create leaves unknown if the item was born."""
     return err.get("code") in AZ_CREATE_UNKNOWN_CODES or (
         err.get("code") == "sp-az-api-error"
-        and bool(_AZ_SERVER_ERROR_RE.search(str(err.get("az") or ""))))
+        and bool(_AZ_SERVER_ERROR_RE.search(str(err.get("az") or ""))
+                 or _AZ_TRANSPORT_RE.search(str(err.get("az") or ""))))
 
 
 class AzureBoardsBackend(SpecBackend):
@@ -1222,6 +1232,26 @@ class AzureBoardsBackend(SpecBackend):
             info["_azure_rev"] = self._revs[item_id]
         return info, {}
 
+    def _title_wiql(self, title: str) -> str:
+        project, wanted = (value.replace("'", "''") for value in (self.project, title))
+        return ("SELECT [System.Id], [System.CreatedDate] FROM workitems WHERE "
+                f"[System.TeamProject] = '{project}' AND [System.Title] = '{wanted}'")
+
+    def find_created(self, title: str, since) -> list[int]:
+        """The work items with exactly this title created from `since` on. The query narrows by
+        day, the only precision it takes; the time is compared here."""
+        found = self._az("looking for a work item by its title", "query", "--project",
+                         self.project, "--wiql", f"{self._title_wiql(title)} AND "
+                         f"[System.CreatedDate] >= '{since:%Y-%m-%d}'", expect="array") or []
+        floor = f"{since:%Y-%m-%dT%H:%M:%S}"
+        return [int(row["id"]) for row in found
+                if str((row.get("fields") or {}).get("System.CreatedDate") or "") >= floor]
+
+    def find_command(self, title: str) -> str:
+        """The command a person runs to look for that work item."""
+        return shell_line(["az", "boards", "query", "--org", self.org, "--project",
+                           self.project, "--wiql", self._title_wiql(title)])
+
     def write_spec(self, info: dict, text: str) -> None:
         announce_unproved(self.name)
         text = guard_store_write(text, self.cwd, info.get("text"), BackendRefusal)
@@ -1448,9 +1478,12 @@ class AzureBoardsBackend(SpecBackend):
             item_id = int((item or {}).get("id") or 0)
             if not item_id:
                 raise BackendRefusal({"code": "sp-az-bad-response", "exit": 2,
-                                      "action": "creating a work item"})
+                                      "action": "creating a work item",
+                                      "message": "`az` answered the create with no work item "
+                                                 "id, so the item MAY already exist"})
         except BackendRefusal as refusal:
             if azure_create_outcome_unknown(refusal.err):
+                refusal.err.update(createUnknown=True, cause=refusal.err.get("message"))
                 said = refusal.err.get("az")
                 refusal.err["message"] = (
                     f"`az` did not return the id of the work item it was asked to create, so the "
@@ -1459,6 +1492,7 @@ class AzureBoardsBackend(SpecBackend):
                     + (f"; az said: {said}" if said else ""))
             raise
         url = f"{self.org.rstrip('/')}/{self.project}/_workitems/edit/{item_id}"
+        self.created_item = item_id            # for a caller that must list what now exists
         # A new item has no relations to read: every wanted predecessor is an add.
         ops += azure_predecessor_ops([], azure_predecessor_ids(fresh["frontmatter"], item_id,
                                                               composition_ids(fresh)),
@@ -1471,6 +1505,7 @@ class AzureBoardsBackend(SpecBackend):
             failed = refusal.err.get("message", "a step failed").replace(
                 "nothing was written", "the spec's text did not reach the item")
             refusal.err.update({
+                "cause": failed,
                 "item": item_id, "url": url,
                 "message": f"{failed} — work item {item_id} "
                            f"({url}) was ALREADY created; delete it on the board before "

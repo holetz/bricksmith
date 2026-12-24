@@ -4,20 +4,21 @@ from __future__ import annotations
 import re
 import subprocess
 
-from quenching.common.output import shell_line
+from quenching.common.output import root_arg, shell_line
 from quenching.common.remote import without_credentials
 from quenching.specs.backends import open_backend
 from quenching.specs.backends.base import BackendRefusal
 from quenching.specs.commands import epic
 from quenching.specs.commands.output import Emitter, read_one
-from quenching.specs.commands.push import card_failures, card_warnings
 from quenching.specs.commands.read import _next_phase
+from quenching.specs.completeness import derive
 from quenching.specs.parse import PHASES
 from quenching.specs.parse.derive import derive_info
 from quenching.specs.parse.edit import upsert_section
-from quenching.specs.commands.epic import pr_states
+from quenching.specs.commands.epic import open_rows, pr_states
 from quenching.specs.members import read_members
-from quenching.specs.parse.epics import open_items, parse_items
+from quenching.specs.parse.epics import (is_declared_epic, open_block, parse_items,
+                                         unblock_command)
 from quenching.specs.parse.fields import drop_frontmatter_record, set_frontmatter_key
 from quenching.specs.parse.records import (record_of, sweep_owed, terminal, unreadable_evidence,
                                            unreadable_reason)
@@ -80,16 +81,13 @@ def merge_exit(info: dict, remote: str = "origin", tasks: str = "", reason: str 
 
 
 def open_tasks(info: dict, backend, root: str) -> tuple[list[dict], int]:
-    """`(open, total)`: what `done` still waits for. A composite's spec items are never ticked:
-    what is open is what the members have not finished, beside its own ordinary tasks."""
-    still = [t for t in info["tasks"] if not t["checked"]]
+    """`open_rows` of one spec, its members read and derived here."""
     ids = [i["spec"] for i in parse_items(info) if i["spec"]]
+    derived = None
     if ids:
         members, unreadable = read_members(backend, ids, root)
-        still += [{"id": i["label"], "text": f"{i['label']} {i['title']}", "state": i["status"],
-                   "spec": i["spec"]}
-                  for i in open_items(info, members, pr_states(members, root), unreadable)]
-    return still, len(info["tasks"]) + len(ids)
+        derived = derive(backend, info, members, unreadable, root, pr_states(members, root))
+    return open_rows(info, derived)
 
 
 def tasks_exit(info: dict, backend, root: str) -> str:
@@ -396,7 +394,46 @@ def _reopened_exit(info: dict, backend, root: str, remote: str, unproven: str) -
             f"is: {closing}, which names whatever is still missing (open tasks, the sweep)")
 
 
-def cmd_promote(args, root: str, out: Emitter) -> int:
+def _complete_outcome(args, backend, info: dict, root: str, out: Emitter) -> int:
+    """The `outcome` an archived spec is missing, and nothing else: no move, no other record, no
+    entry gate. `done` needs a recorded or checkable delivery, which `--force` does not waive."""
+    sid, outcome = info["id"], args.outcome
+    held = str(info["frontmatter"].get("outcome") or "").strip()
+    if held:
+        code = "sp-same-phase" if args.to else "sp-terminal-phase"
+        message = f"'{sid}' is already in archive/ with outcome '{held}', which is never replaced"
+        out.emit(args.json, {"ok": False, "code": code, "id": sid, "phase": "archive",
+                             "outcome": held, "message": message}, f"refused: {message}")
+        return 2
+    if outcome == "done":
+        merged, reason = merge_evidence(info, root, getattr(args, "remote", None) or "origin")
+        # With no isolated work ref the evidence has nothing to check: only the record proves it.
+        if merged and not isolated(info) and not merge_strategy(info):
+            merged, reason = False, "it has no `merge` record and no work ref to check"
+        if not merged:
+            message = (f"cannot record `done` on archived '{sid}' without a proven merge — "
+                       f"{reason}; record the delivery (`cq specs record {sid} merge --set "
+                       f"strategy=<strategy> --set subject=<merge subject>`) and retry, or "
+                       f"`cq specs promote {sid} --outcome abandoned`")
+            out.emit(args.json, {"ok": False, "code": "sp-not-merged", "id": sid,
+                                 "reason": reason, "message": message}, f"refused: {message}")
+            return 2
+    if args.dry_run:
+        out.emit(args.json, {"ok": True, "dryRun": True, "id": sid, "from": info["folder"],
+                             "to": "archive", "outcome": outcome, "warn": []},
+                 f"dry-run: would record outcome: {outcome} on {sid}")
+        return 0
+    backend.write_spec(info, set_frontmatter_key(info["text"], "outcome", outcome))
+    from quenching.specs.commands.push import card_failures, card_warnings  # deferred: writes only
+    failures = card_failures(backend)
+    out.emit(args.json, {"ok": True, "id": sid, "from": info["folder"], "to": "archive",
+                         "outcome": outcome, "warn": [],
+                         **({"cardFailures": failures} if failures else {})},
+             f"recorded on {sid}: outcome: {outcome}" + card_warnings(failures))
+    return 0
+
+
+def cmd_promote(args, root: str, out: Emitter, backend=None) -> int:
     """The one remaining transition: `plans/` -> `archive/`, closing a spec out.
 
     v3 has a single hop. The `backlog/` -> `ready/` promote is gone with the folders — it
@@ -404,15 +441,24 @@ def cmd_promote(args, root: str, out: Emitter) -> int:
     naming whose authority it carries — which no file move is needed to express. What is left refuses (exit 2) with the missing list
     rather than warning, because a gate that warns is not a gate.
 
+    On a spec already in the archive, `--outcome` records the one it is missing
+    (`_complete_outcome`).
+
     The file is MOVED, never renamed: the date prefix was stamped at capture and the
     basename is the spec's identity for its whole lifecycle. Git detects the rename by
-    content, so `git log --follow` reads as one history without this tool shelling out."""
-    backend, err = open_backend(root)
-    if err:
-        return out.emit_err(args.json, err)
+    content, so `git log --follow` reads as one history without this tool shelling out.
+
+    `backend` and `args.fetch` are for a caller that already holds the store and already
+    fetched: `reconcile`'s dry run, which asks these gates what `--write` would answer."""
+    if backend is None:
+        backend, err = open_backend(root)
+        if err:
+            return out.emit_err(args.json, err)
     info, err = read_one(backend, args.spec, out)
     if err:
         return out.emit_err(args.json, err)
+    if info["phase"] == "archive" and args.outcome and args.to in (None, "archive"):
+        return _complete_outcome(args, backend, info, root, out)
     dest = args.to or _next_phase(info["phase"])
     if not dest:
         out.emit(args.json,
@@ -493,6 +539,14 @@ def cmd_promote(args, root: str, out: Emitter) -> int:
                      if outcome == "done" else None)
         if malformed:
             return out.emit_err(args.json, malformed)
+        # Only the answer closes an open block, so `--force` does not reach it either.
+        if outcome == "done" and (why := open_block(info)) is not None:
+            message = (f"cannot archive '{info['id']}' as done with an open block — {why}; once "
+                       f"answered: `{unblock_command(info['id'])}` (`--force` does not waive it), "
+                       "or --outcome abandoned")
+            out.emit(args.json, {"ok": False, "code": "sp-open-block", "id": info["id"],
+                                 "reason": why, "message": message}, f"refused: {message}")
+            return 2
         # An abandoned spec is EXPECTED to have open tasks — refusing there would make
         # every abandonment a forced promote. Only `done` has to be true.
         # `task --descope` deliberately closes its box as `[x] … — descoped: …` and writes
@@ -517,6 +571,14 @@ def cmd_promote(args, root: str, out: Emitter) -> int:
                      f"\n  pass --force to archive anyway{waives}, or --outcome abandoned")
             return 2
 
+        if outcome == "done" and is_declared_epic(info) and not any(
+                i["spec"] for i in parse_items(info)):
+            message = (f"cannot archive declared epic '{info['id']}' as done with no member — add "
+                       f"one with `cq specs link add`")
+            out.emit(args.json, {"ok": False, "code": "sp-epic-empty", "id": info["id"],
+                                 "message": message}, f"refused: {message}")
+            return 2
+
         unreadable = (unreadable_evidence(info) or unreadable_reason(info, "approved", "swept")
                       if outcome == "done" else None)
         if unreadable:
@@ -530,7 +592,7 @@ def cmd_promote(args, root: str, out: Emitter) -> int:
             message = (f"cannot archive '{info['id']}' as done — an autonomous conclude records "
                        "its step 6 sweep in `swept` (captured ids or none, declined count); "
                        "run the sweep and stamp it with specs_write(verb=\"record\", "
-                       f"spec={info['id']}, name=\"swept\", fields={{captured, declined, date}}), "
+                       f"spec={info['id']}, name=\"swept\", fields={{captured, declined, date}}{root_arg()}), "
                        "`captured=none` when it found nothing")
             out.emit(args.json, {"ok": False, "code": "sp-unswept", "id": info["id"],
                                  "message": message},
@@ -538,7 +600,8 @@ def cmd_promote(args, root: str, out: Emitter) -> int:
             return 2
 
         if outcome == "done":
-            merged, reason = merge_evidence(info, root, remote)
+            merged, reason = merge_evidence(info, root, remote,
+                                            fetch=getattr(args, "fetch", True))
             recorded = bool(merge_strategy(info)) or isinstance(reason, PrRefusal)
             if not merged and not (recorded and args.force):
                 branch = info["frontmatter"]["branch"]
@@ -589,6 +652,7 @@ def cmd_promote(args, root: str, out: Emitter) -> int:
                                       f"outcome '{outcome}' was ALREADY written to "
                                       f"'{info['id']}' and the spec did not move; re-run promote")
         raise
+    from quenching.specs.commands.push import card_failures, card_warnings  # deferred: writes only
     failures = card_failures(backend)
     out.emit(args.json,
              {"ok": True, "id": info["id"], "from": info["folder"], "to": dest,

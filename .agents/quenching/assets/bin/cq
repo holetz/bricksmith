@@ -409,6 +409,23 @@ def force_utf8_streams() -> None:
             pass
 
 
+PIPE_CLOSED = 141  # 128 + SIGPIPE, what a shell shows for a program its reader left
+
+
+def run(argv: list[str]) -> int:
+    """`main` for a process of its own: a reader that closed the pipe ends it in silence."""
+    try:
+        try:
+            return main(argv)
+        finally:
+            sys.stdout.flush()  # here, not at shutdown, where the failure exits 120
+    except BrokenPipeError:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        for stream in (sys.stdout, sys.stderr):  # what is still buffered has nowhere to go
+            os.dup2(devnull, stream.fileno())
+        return PIPE_CLOSED
+
+
 if __name__ == "__main__":
     force_utf8_streams()
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(run(sys.argv[1:]))

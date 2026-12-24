@@ -10,7 +10,8 @@ from __future__ import annotations
 from quenching.common.config import repository_document
 from quenching.common.output import OK
 from quenching.specs.backends.base import BackendRefusal
-from quenching.specs.backends.git import open_git_backend
+from quenching.specs.backends.git import (discard_lines,
+                                          open_git_backend)
 from quenching.specs.commands.output import Emitter
 
 
@@ -82,7 +83,14 @@ def cmd_push(args, root: str, out: Emitter) -> int:
     elif result.get("collapseRefused"):
         human = ("nothing pending; the remote refuses to rewrite the store branch, so it keeps "
                  "its history until a writer allowed to force-push syncs")
+    elif drop:
+        human = "nothing else to send"
+    elif result.get("unclosed"):       # the warning itself is on stderr
+        human = "nothing new to send"
     else:
         human = "nothing pending; the store branch is already one commit"
+    if gone := result.get("discarded"):
+        human += ("\ndiscarded (save the texts now, git prunes them later):"
+                  + discard_lines((e["spec"], e) for e in gone))
     out.emit(args.json, obj, human + card_warnings(result.get("cardFailures") or []))
     return OK

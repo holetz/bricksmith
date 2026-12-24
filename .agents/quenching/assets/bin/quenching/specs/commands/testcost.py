@@ -5,7 +5,9 @@ Three modes, one per call, none of which writes:
 - `--estimate [--tests <file>]` runs the declared estimator over a test list (the file given, else
   the spec's test index) and answers per test minutes, cost and impact, the total and the verdict:
   `pass` (total ≤ threshold, exit 0), `stop` (total > threshold, exit 1) or `unknown` (the command
-  failed, timed out, answered invalid JSON or left a test out; exit 1). `unknown` never passes.
+  failed, timed out, answered invalid JSON or left a test without a usable row; exit 1).
+  `unknown` never passes; its total is null, the rows that did come are published with a
+  `partialTotal`, and `missing` lists every test without an estimate.
 - `--actual --run <ref>` runs the declared reader of the actual cost of one execution the same way.
 - `--check --specs <ids>` reads this spec's `test-cost.json` artifact and the test indexes of the
   given specs, and lists each original test no kept test covers and no cut removed (exit 1).
@@ -113,45 +115,57 @@ def _run_tree(argv: list[str], stdin: str, cwd: str, timeout: int) -> tuple[int,
     return proc.returncode, stdout, stderr
 
 
-def run_contract(command: str, request: dict, root: str, timeout: int) -> tuple[list | None, str]:
-    """The command's per-test rows in the input's order, or `(None, why)` for an unknown answer."""
+def run_contract(command: str, request: dict, root: str,
+                 timeout: int) -> tuple[list, str, list[str]]:
+    """`(rows, why, missing)`: the usable rows in the input's order, why the answer is unknown
+    ("" when complete) and every requested test without a usable row. An answer that cannot be
+    used at all has no rows and misses every test."""
+    def unusable(why: str) -> tuple[list, str, list[str]]:
+        return [], why, list(dict.fromkeys(request["tests"]))
+
     try:
         code, stdout, stderr = _run_tree(shlex.split(command), json.dumps(request), root, timeout)
     except subprocess.TimeoutExpired:
-        return None, f"timed out after {timeout}s"
+        return unusable(f"timed out after {timeout}s")
     except (OSError, ValueError) as exc:
-        return None, f"could not run: {exc}"
+        return unusable(f"could not run: {exc}")
     stderr = (stderr or "").strip()[-STDERR_LIMIT:]
     suffix = f": {stderr}" if stderr else ""
     if code != 0:
-        return None, f"exited {code}{suffix}"
+        return unusable(f"exited {code}{suffix}")
     try:
         answer = json.loads(stdout)
     except ValueError:  # JSONDecodeError, or an integer past the digit limit
-        return None, f"stdout is not JSON{suffix}"
+        return unusable(f"stdout is not JSON{suffix}")
     if not isinstance(answer, dict) or answer.get("version") != CONTRACT_VERSION \
             or not isinstance(answer.get("tests"), list):
-        return None, f"stdout is not a version {CONTRACT_VERSION} answer{suffix}"
+        return unusable(f"stdout is not a version {CONTRACT_VERSION} answer{suffix}")
     by_test: dict[str, dict] = {}
+    invalid: dict[str, str] = {}
     for row in answer["tests"]:
         if not isinstance(row, dict) or not isinstance(row.get("test"), str):
-            return None, "a row carries no `test` path"
+            return unusable("a row carries no `test` path")
         for field in NUMBERS:
             if not _amount(row.get(field)):
-                return None, f"`{row['test']}`: `{field}` is not a finite number ≥ 0"
+                why = f"`{row['test']}`: `{field}` is not a finite number ≥ 0"
+                if row["test"] not in request["tests"]:
+                    return unusable(why)
+                invalid.setdefault(row["test"], why)
         by_test.setdefault(row["test"], row)
-    missing = [test for test in request["tests"] if test not in by_test]
-    if missing:
-        return None, f"no answer for {len(missing)} test(s): {', '.join(missing[:5])}"
+    answered = [test for test in request["tests"] if test in by_test and test not in invalid]
+    missing = list(dict.fromkeys(t for t in request["tests"] if t not in by_test or t in invalid))
     for field in NUMBERS:
-        if not _amount(_total(by_test[test][field] for test in request["tests"])):
-            return None, f"the total of `{field}` over the tests is not finite"
+        if not _amount(_total(by_test[test][field] for test in answered)):
+            return unusable(f"the total of `{field}` over the tests is not finite")
     rows = [{"test": test, "minutes": by_test[test]["minutes"], "cost": by_test[test]["cost"],
-             "impact": by_test[test].get("impact")} for test in request["tests"]]
+             "impact": by_test[test].get("impact")} for test in answered]
     for row in rows:  # NaN or Infinity would make the `--json` payload invalid
         if isinstance(row["impact"], float) and not math.isfinite(row["impact"]):
             row["impact"] = None
-    return rows, ""
+    why = next(iter(invalid.values()), "")
+    if not why and missing:
+        why = f"no answer for {len(missing)} test(s): {', '.join(missing[:5])}"
+    return rows, why, missing
 
 
 def _gate(args, root: str, out: Emitter, test_cost: dict, pattern: str | None) -> int:
@@ -171,25 +185,35 @@ def _gate(args, root: str, out: Emitter, test_cost: dict, pattern: str | None) -
     request = {"version": CONTRACT_VERSION, "spec": str(args.spec), "tests": tests}
     if args.actual:
         request["run"] = args.run
-    rows, why = run_contract(command, request, root, test_cost["timeoutSeconds"])
-    total = sum(row["cost"] for row in rows) if rows is not None else None
-    verdict = ("unknown" if rows is None else
-               "pass" if total <= test_cost["threshold"] else "stop")
+    rows, why, missing = run_contract(command, request, root, test_cost["timeoutSeconds"])
+    cost = sum(row["cost"] for row in rows)
+    minutes = sum(row["minutes"] for row in rows)
+    total = None if why else cost
+    verdict = "unknown" if why else "pass" if total <= test_cost["threshold"] else "stop"
+    partial = bool(why and rows)
     payload = {"ok": True, "id": str(args.spec), "mode": "estimate" if args.estimate else "actual",
                "source": source, "currency": test_cost["currency"],
-               "threshold": test_cost["threshold"], "tests": rows or [],
-               "total": total,
-               "totalMinutes": sum(row["minutes"] for row in rows) if rows is not None else None,
+               "threshold": test_cost["threshold"], "tests": rows,
+               "total": total, "totalMinutes": None if why else minutes,
+               "partialTotal": cost if partial else None,
+               "partialMinutes": minutes if partial else None, "missing": missing,
                "verdict": verdict, "reason": why or None,
                "notInCheckout": [t for t in tests if not os.path.exists(os.path.join(root, t))]}
     if args.actual:
         payload["run"] = args.run
     human = [f"{args.spec} — test cost ({payload['mode']}, {len(tests)} tests): {verdict}"]
-    for row in rows or []:
+    for row in rows:
         human.append(f"  {row['test']}: {row['minutes']} min, {row['cost']} "
                      f"{test_cost['currency']}")
-    human.append(f"  total: {total} / threshold {test_cost['threshold']} {test_cost['currency']}"
-                 if rows is not None else f"  unknown: {why}")
+    if not why:
+        human.append(f"  total: {total} / threshold {test_cost['threshold']} "
+                     f"{test_cost['currency']}")
+    else:
+        if partial:
+            human.append(f"  partial subtotal (NOT the total): {cost} {test_cost['currency']}, "
+                         f"{minutes} min over {len(rows)} of {len(tests)} tests")
+        human += [f"  no estimate: {test}" for test in missing]
+        human.append(f"  unknown: {why}")
     for path in payload["notInCheckout"]:
         human.append(f"  not in checkout: {path}")
     out.emit(args.json, payload, "\n".join(human))

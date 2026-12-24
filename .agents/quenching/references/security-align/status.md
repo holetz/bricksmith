@@ -37,7 +37,7 @@ Report one compact table:
 | `secret-ignore-coverage` | `present`/`missing`/`refused` | ignore path and recognized secret classes, never secret values |
 | `advisory-dependency-configuration` | `present`/`missing`/`refused` | recognized advisory configuration paths |
 | `access-ownership` | `present`/`missing` | recognized ownership declaration paths, never owner values |
-| `agent-grants` | `present`/`missing`/`not-measured`/`refused` | `.claude/settings.json` and `.mcp.json`, each finding's code and value |
+| `agent-grants` | `present`/`missing`/`not-measured`/`refused` | `.claude/settings.json` and `.mcp.json`, each finding's code and value; a finding with `severity: warning` (`interpreter-shell-allow`) is shown and does not make the state `missing` |
 | `ci-enforcement` | `present`/`relaxed` | `shared.ci.enforce` and any user or local layer that declares it (ignored); `relaxed` means a merge can rest on the local gate alone |
 
 Then report the payload's `controls` block — each catalog control id, its requirement ids with `present`, `missing`, `not-measured`, `refused` or `retired`, and the evidence paths. `present` is candidate evidence, never conformance; the block never changes `ok` or the exit code.

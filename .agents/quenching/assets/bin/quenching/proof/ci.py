@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from quenching.common.azure_yaml import find_pipelines
 from quenching.proof.model import CIInvocation
 
 
@@ -16,22 +17,30 @@ def _relative(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix()
 
 
-def _candidates(root: Path) -> list[tuple[Path, str]]:
-    result: list[tuple[Path, str]] = []
+def _candidates(root: Path) -> list[tuple[Path, str, list[Path]]]:
+    """`(file, provider, the files it includes)`: an Azure pipeline runs what its templates hold."""
+    result: list[tuple[Path, str, list[Path]]] = []
     workflows = root / ".github" / "workflows"
     if workflows.is_dir():
-        result.extend((path, "github-actions") for path in sorted(workflows.rglob("*.y*ml")))
+        result.extend((path, "github-actions", []) for path in sorted(workflows.rglob("*.y*ml")))
     for path, provider in (
         (root / ".gitlab-ci.yml", "gitlab-ci"),
         (root / ".gitlab-ci.yaml", "gitlab-ci"),
-        (root / "azure-pipelines.yml", "azure-pipelines"),
-        (root / "azure-pipelines.yaml", "azure-pipelines"),
         (root / ".pre-commit-config.yaml", "pre-commit"),
         (root / ".pre-commit-config.yml", "pre-commit"),
     ):
         if path.is_file():
-            result.append((path, provider))
+            result.append((path, provider, []))
+    result.extend((root / name, "azure-pipelines", [root / template for template in templates])
+                  for name, templates in find_pipelines(root).items())
     return result
+
+
+def _text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
 
 
 def _proof_lines(text: str) -> list[str]:
@@ -56,11 +65,8 @@ def discover_ci(repo_root: str, proof_root: str | None = None) -> tuple[CIInvoca
     """Return deterministic CI invocation rows, including files that do not invoke proof."""
     root = Path(repo_root)
     result: list[CIInvocation] = []
-    for path, provider in _candidates(root):
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            text = ""
+    for path, provider, included in _candidates(root):
+        text = "\n".join(_text(part) for part in [path, *included])
         lines = _proof_lines(text)
         command = " | ".join(lines)
         result.append(CIInvocation(

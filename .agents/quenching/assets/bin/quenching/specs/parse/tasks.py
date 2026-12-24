@@ -143,6 +143,141 @@ def verify_pipe_masked(verify: str | None) -> str | None:
     return None
 
 
+# The form both pipe findings name: it reads its input to the end, so no stage dies of SIGPIPE.
+PIPE_FORM = "`grep … >/dev/null`, not `grep -q`"
+_PIPE_LEADERS = ("!", "if", "elif", "while", "until")
+PIPE_REMEDY = ("run it with no pipe, or start the command with `set -o pipefail;` and end the "
+               f"pipe in {PIPE_FORM}")
+
+
+def _pipelines(command: str) -> list[tuple[list[list[str]], str]]:
+    """`command` as `[(stages, operator after)]`, each stage its words with the quotes removed.
+    Operators are read outside quotes only; `$(…)` and backticks stay inside their word."""
+    out, stages, words = [], [], []
+    word, quote, depth, i = None, None, 0, 0
+
+    def end_word():
+        nonlocal word
+        if word is not None:
+            words.append(word)
+        word = None
+
+    while i < len(command):
+        ch, two = command[i], command[i:i + 2]
+        if quote:
+            if ch == "\\" and quote != "'":
+                word, i = word + command[i + 1:i + 2], i + 1
+            elif ch == quote:
+                quote = None
+            else:
+                word += ch
+        elif ch in "'\"`":
+            quote, word = ch, word or ""
+        elif ch == "\\":
+            word, i = (word or "") + command[i + 1:i + 2], i + 1
+        elif two == "$(" or (depth and ch == "("):
+            depth += 1
+            word, i = (word or "") + two[:1 + (two == "$(")], i + (two == "$(")
+        elif depth:
+            depth -= ch == ")"
+            word += ch
+        elif ch == "#" and word is None:
+            break
+        elif two in ("&&", "||") or ch == ";" or (ch == "&" and ">" not in (
+                command[i - 1:i], command[i + 1:i + 2])):
+            end_word()
+            operator = two if two in ("&&", "||") else ch
+            stages.append(words)
+            out.append((stages, operator))
+            stages, words, i = [], [], i + len(operator) - 1
+        elif ch == "|" and command[i - 1:i] != ">":
+            end_word()
+            stages.append(words)
+            words, i = [], i + (two == "|&")
+        elif ch.isspace() or ch in "()":
+            end_word()
+        else:
+            word = (word or "") + ch
+        i += 1
+    end_word()
+    stages.append(words)
+    out.append((stages, ""))
+    return out
+
+
+def _early_closer(words: list[str]) -> str | None:
+    """The reader in one pipe stage that may exit before the end of its input, or None."""
+    words = list(words)
+    while words and (words[0] in ("{", "then", "do", "else", "command", *_PIPE_LEADERS)
+                     or re.match(r"\w+=", words[0])):
+        words.pop(0)
+    if not words:
+        return None
+    name, args = words[0].rsplit("/", 1)[-1], words[1:]
+    if name == "head":
+        counts = " ".join(args)
+        return None if re.search(r"(?:-[nc]\s*|--(?:lines|bytes)[= ])-\d", counts) else "head"
+    if name not in ("grep", "egrep", "fgrep"):
+        return None
+    skip = False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg == "--":
+            break
+        elif arg in ("--quiet", "--silent"):
+            return "grep -q"
+        elif arg.split("=")[0] == "--max-count":
+            return "grep -m"
+        elif arg in ("--regexp", "--file"):
+            skip = True
+        elif arg.startswith("-") and not arg.startswith("--"):
+            for at, flag in enumerate(arg[1:], 1):
+                if flag in "qm":
+                    return f"grep -{flag}"
+                if flag in "efABCDd":
+                    skip = at == len(arg) - 1
+                    break
+    return None
+
+
+def verify_pipe_early_close(verify: str | None) -> str | None:
+    """Why a task's `verify:` can exit 141 with its target present, or None.
+
+    Execute runs every `verify:` under `pipefail`, so a reader that closes the pipe early
+    (`grep -q`, `grep -m1`, `head`) kills the producer with SIGPIPE and the pipeline fails at
+    random. Answers only for what `verify_pipe_masked` lets through, and only where the
+    pipeline's status decides the result."""
+    if not verify or verify_pipe_masked(verify) or re.search(r"\bset\s+\+o\s+pipefail\b", verify):
+        return None
+    pipelines = _pipelines(verify)
+    errexit = any(
+        words[:1] == ["set"] and ("errexit" in words
+                                  or any(re.match(r"-[a-zA-Z]*e", w) for w in words))
+        for stages, _ in pipelines for words in stages)
+    for index, (stages, _) in enumerate(pipelines):
+        reader = next(filter(None, map(_early_closer, stages[1:])), None)
+        if not reader:
+            continue
+        conditional = stages[0][:1] and stages[0][0] in _PIPE_LEADERS
+        if not conditional and _status_discarded(pipelines[index:], errexit):
+            continue
+        return (f"`{reader}` closes the pipe before its input ends, so the producer can die of "
+                "SIGPIPE and the pipeline exit 141 under `pipefail` with the target present")
+    return None
+
+
+def _status_discarded(rest: list[tuple[list[list[str]], str]], errexit: bool) -> bool:
+    """Whether the status of the first pipeline in `rest` never reaches the command's exit."""
+    for index, (_, operator) in enumerate(rest):
+        after = rest[index + 1][0] if index + 1 < len(rest) else [[]]
+        if operator == "||" and after in ([["true"]], [[":"]]):
+            return True
+        if operator in (";", "&"):
+            return not errexit and after[0][:1] not in ([], ["}"], ["fi"], ["done"])
+    return False
+
+
 def _split_files(val: str) -> list[str]:
     """Comma-split that respects parentheses: a comma inside `(…)` belongs to the same
     entry, so a comment like `a.md (descartável, revertido ao fim)` reads as ONE path
@@ -292,7 +427,7 @@ def parse_tasks(text: str) -> list[dict]:
             after = [a.strip() for a in am.group(1).split(",") if a.strip()]
         files: list[str] = []
         pattern = cwd = verify = subject = commit = None
-        subject_off = commit_off = last_meta_off = None
+        subject_off = commit_off = last_meta_off = files_off = None
         meta_indent = None
         bare_keys: set[str] = set()
         block_end = i + 1
@@ -316,7 +451,7 @@ def parse_tasks(text: str) -> list[dict]:
                 meta_indent = cont[:len(cont) - len(cont.lstrip())]
             last_meta_off = off
             if key == "files":
-                files = _split_files(val)
+                files, files_off = _split_files(val), off
             elif key == "pattern":
                 pattern = val
             elif key == "cwd":
@@ -387,6 +522,7 @@ def parse_tasks(text: str) -> list[dict]:
             # written: `subject:` by `--check --subject`, `commit:` by `--check --commit` once
             # the real sha exists. A spec written before either form applied to it carries
             # only whichever one it has, and `--uncheck` must still be able to drop it.
+            "filesLineno": (base + files_off) if files_off is not None else None,
             "subjectLineno": (base + subject_off) if subject_off is not None else None,
             "commitLineno": (base + commit_off) if commit_off is not None else None,
             # After the last metadata line when there is one; otherwise after the WHOLE
@@ -526,6 +662,33 @@ def spec_label_tasks(tasks: list[dict]) -> list[dict]:
         return []
     return [t for t in tasks if t["kind"] == "task" and t["id"] is None
             and SPEC_LABEL_RE.match(t["text"])]
+
+
+def task_contract(t: dict) -> tuple:
+    """What a task promises: its words, its proof and its scope. State and `subject:` are the
+    task verbs' to write, so they are not part of it."""
+    return (TAIL_RE.sub("", t["text"]).strip(), t["verify"], t["files"], t["operational"],
+            t["cwd"])
+
+
+def verify_pipe_write_error(old: list[dict], new: list[dict], refused: str) -> dict | None:
+    """The refusal of a write that leaves a new or changed open task with a `verify:` the commit
+    would refuse, or None. An open task the write does not touch and a checked one pass, so a
+    spec that already carries either stays writable."""
+    untouched = [task_contract(t) for t in old if not t["checked"]]
+    bad = []
+    for t in new:
+        if t["kind"] == "link" or t["checked"]:
+            continue
+        if (contract := task_contract(t)) in untouched:
+            untouched.remove(contract)
+        elif why := verify_pipe_masked(t["verify"]):
+            bad.append((t["id"] or f"#{t['index']}", t["verify"], why))
+    if not bad:
+        return None
+    named = "; ".join(f"task {ident} declares `verify: {verify}`" for ident, verify, _ in bad)
+    return {"code": "sp-verify-pipe-masked", "exit": 2, "tasks": [ident for ident, _, _ in bad],
+            "message": f"{refused} — {named} — {bad[0][2]}; {PIPE_REMEDY}"}
 
 
 def task_progress(tasks: list[dict]) -> tuple[int, int, int]:

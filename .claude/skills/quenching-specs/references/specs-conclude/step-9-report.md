@@ -10,8 +10,8 @@ Emit §The report mold. The single-spec header line carries the locator, its pha
 post-merge close, `archive` after it) and the outcome; three
 body blocks:
 
-1. **At close** — fixed. Task progress, `reviewed` / `branch` as they now stand, and — for an
-   abandonment — that nothing was adopted and what became of the branch.
+1. **At close** — fixed. Task progress, `reviewed`, `branch`, the OKR contribution or why none by
+   `when` (if `status` has `objectives`); if abandoned, branch fate.
 2. **The review** — fixed. What it found and what was done about it, the docs written in step 3 and
    step 5, **what the sweep captured in step 6** — the ids it opened and the candidate it declined,
    with the reason — and what the pre-merge gate returned. §Quoting a tool's own output governs the gate's

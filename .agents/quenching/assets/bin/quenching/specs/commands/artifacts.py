@@ -23,6 +23,7 @@ import sys
 from quenching.common.io import write_text
 from quenching.specs.backends import open_backend
 from quenching.specs.commands.output import Emitter, display_locator
+from quenching.specs.okrs import ARTIFACT
 
 STDIN = "-"
 
@@ -99,6 +100,13 @@ def cmd_artifact(args, root: str, out: Emitter) -> int:
     if backend is None:
         return code
     spec = _spec(args)
+    # `okr-link` alone writes it: a generic write would skip its evidence, its texts and its role.
+    if verb in ("write", "rm") and args.name == ARTIFACT:
+        return out.emit_err(args.json, {
+            "ok": False, "code": "sp-artifact-reserved", "exit": 2, "name": ARTIFACT,
+            "message": f"`{ARTIFACT}` holds the spec's contributions to key results and is "
+                       "written only by `cq specs okr-link` (MCP `okr_link`), which also retires "
+                       "one with `--remove`; nothing was written"})
     if verb == "list":
         listed = _listed(root, backend, spec)
         human = (f"no standalone artifact" if spec is None else f"no artifact for spec {spec}") \

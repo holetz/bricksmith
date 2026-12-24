@@ -4,7 +4,7 @@ allowed-tools: Bash(cq:*), Bash(cq.cmd:*), AskUserQuestion
 
 # /quenching-specs po — the digital PO agent: it proposes, the human decides
 
-**Input**: `$ARGUMENTS` — an optional mode (`intake`, `deadlines`, `prepare`, `review`, `chat`),
+**Input**: `$ARGUMENTS` — an optional mode (`intake`, `deadlines`, `prepare`, `review`, `news`, `chat`),
 an optional scope (`--team <id>` or `--person <id|@me>`), then the request in the human's words.
 
 A conversational recommender over the management model, for a project with no PO and, later, as a
@@ -17,7 +17,7 @@ forecast, a split into members, a scope, the next items of the ranking made read
 spec is `/quenching-specs develop`'s, and building is `/quenching-specs execute`'s; this flow names
 them as next steps, with the exact argument.
 
-The proposal's shape, the guard rails and the five playbooks live in
+The proposal's shape, the guard rails and the six playbooks live in
 [po/playbooks.md](.agents/skills/quenching-specs/references/po/playbooks.md), loaded by section:
 
 ```text
@@ -57,7 +57,8 @@ The mode in the input picks it; with none, the request's words do:
 | `intake` | §Intake and triage of critical demands | a new demand, "what is critical", an expedite, a duplicate |
 | `deadlines` | §Deadlines | a date to set, "when will it be done", a due at risk |
 | `prepare` | §Preparation | an epic to split, a track per team or per person, the next items of the ranking to make ready, who is overloaded |
-| `review` | §Cadence review | a weekly review, a briefing, "what changed" |
+| `review` | §What is new for you, then §Cadence review | a weekly review, a briefing, "what changed" |
+| `news` | §What is new for you | a daily pass, "what is new", "what came in" |
 | `chat` | §Chat mode | a question about the project, with no write asked |
 
 A request that fits two is asked on a decision sheet
@@ -68,7 +69,7 @@ A request that fits two is asked on a decision sheet
 ```text
 components_read(verb="read", path=".agents/skills/quenching-specs/references/po/playbooks.md", sections=["§Deadlines"])
 ```
-**Done when:** exactly one playbook is loaded.
+**Done when:** the playbook of exactly one mode is loaded (`review` loads its two).
 
 ### 3. Run the playbook's reads
 Run the reads the playbook names, drilling from the snapshot with the dedicated verb (a verb's derivation is used as it comes). Every number kept for the answer is a payload field, noted with
@@ -90,7 +91,8 @@ stated both for it.
 **Done when:** the human approved, adjusted or rejected the table; silence is not an answer.
 
 ### 6. Write exactly what was approved
-One `specs_write` per approved row, in the table's order, with exactly the arguments shown. Branch
+One `specs_write` per approved row, in the table's order, with exactly the arguments shown;
+placement rows go together in one `place` call. Branch
 on each exit: 0 → the next row, and a `roles` warning on the payload is quoted in the report; 2 →
 stop the sequence and report the code (`sp-role-forbidden` with its `allowed` roles and the
 override hint; an `as_role` joins a retry only when the human gave it). On the git store the writes
@@ -107,7 +109,7 @@ verb, value), each row refused or left, every `insufficient-history` met, and th
 
 ## Invariants
 
-- The human's OK on the table that shows the write comes first, and a write is a row that table showed.
+- The human's OK on the table that shows the write comes first, and a write is a row that table showed; §What is new for you adds two that follow the answer: a reply in the person's words and the read mark of what was shown and replied.
 - Every number comes from a payload of this conversation; `insufficient-history` is said as such.
 - `priority` and `approved` belong to `triage` and `develop`; `execute`, `conclude`, a push and a merge are other flows'.
 - A write carries no e-mail and no override the human did not state.

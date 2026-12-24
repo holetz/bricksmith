@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from quenching.common.azure_yaml import find_pipelines
 from quenching.delivery.config import configured_provider, load_delivery_config
 from quenching.delivery.model import Applicability
 
@@ -11,7 +12,6 @@ from quenching.delivery.model import Applicability
 _WORKFLOW_TREES = (
     ("github", ".github/workflows", "github-actions"),
     ("gitlab", ".gitlab-ci.yml", "gitlab-ci"),
-    ("azure", "azure-pipelines.yml", "azure-pipelines"),
     ("circleci", ".circleci/config.yml", "circleci"),
     ("buildkite", ".buildkite/pipeline.yml", "buildkite"),
     ("bitbucket", "bitbucket-pipelines.yml", "bitbucket-pipelines"),
@@ -32,6 +32,7 @@ def workflow_artifacts(root: Path) -> list[tuple[str, str, str]]:
         else:
             paths = []
         rows.extend((path.relative_to(root).as_posix(), provider, kind) for path in paths)
+    rows.extend((name, "azure", "azure-pipelines") for name in find_pipelines(root))
     return rows
 
 

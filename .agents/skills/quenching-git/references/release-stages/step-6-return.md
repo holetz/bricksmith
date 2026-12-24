@@ -13,7 +13,9 @@ the run stops here: calling it again resumes.
 git_read(verb="window_show")                   # commands.close
 git_external(verb="window_close", spec=<id>)
 ```
-Announce `commands.close` verbatim and run it yourself.
+Announce `commands.close` as returned and run it yourself. With the window already closed, a
+`close` carrying `{id}` comes under `templates`: it is not ready, so do not run it; ask the human
+whether the close still has to run, and with which command.
 
 **c. Close the release spec**, when a composite conducted it: its `## Outcome` says what went, the
 tests' verdict, estimated and actual cost, the version and what stayed; then

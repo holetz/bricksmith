@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 
+from quenching.common.output import printable
 from quenching.config.autonomy import COMPLEXITY, DEFAULTS as AUTONOMY, EXECUTE_VIA, MERGE
 from quenching.config.ci import DEFAULTS as CI, ENFORCE as CI_ENFORCE
 from quenching.config.host import DEFAULTS as WORK_HOST
@@ -43,7 +44,8 @@ CATEGORIES = (
     ("portal", "Project portal", "Portal do projeto"),
 )
 
-SLOTS = {"min": 4, "max": 12, "waitMinutes": 30, "pollSeconds": 30, "setupIdempotent": False}
+SLOTS = {"min": 4, "max": 12, "waitMinutes": 30, "pollSeconds": 30, "setupIdempotent": False,
+         "location": "sibling"}
 
 _ENTRIES: list[dict] = []
 
@@ -76,6 +78,12 @@ _k("shared.worktreeSlots.pollSeconds", "integer", SLOTS["pollSeconds"], "worktre
    ("Poll interval (seconds)", "How often a waiting acquire looks for a free slot."),
    ("Intervalo de consulta (segundos)", "De quanto em quanto tempo o acquire procura um slot."),
    minimum=1)
+_k("shared.worktreeSlots.location", "enum", SLOTS["location"], "worktrees", "machine",
+   "cq git worktree acquire / release / migrate",
+   ("Where new slots go", "Beside the repository (sibling) or in its .worktrees/ folder (inside)."),
+   ("Onde os slots novos nascem", "Ao lado do repositório (sibling) ou na pasta .worktrees/ "
+                                  "dele (inside)."),
+   choices=["sibling", "inside"])
 _k("shared.worktreeSlots.setupIdempotent", "boolean", SLOTS["setupIdempotent"], "worktrees",
    "project", "cq specs doctor",
    ("Setup is idempotent", "The worktree setup is safe to run again over a reused slot."),
@@ -96,6 +104,11 @@ _k("shared.regenerablePaths", "paths", [], "worktrees", "project",
    "cq git worktree retire / release, cq git stale",
    ("Regenerable paths", "Ignored paths that may be discarded with a worktree (caches)."),
    ("Caminhos regeneráveis", "Caminhos ignorados que podem ser descartados (caches)."))
+_k("shared.buildDirs", "strings", [], "worktrees", "project", "cq git builds",
+   ("Build folders", "Folders outside the repository whose contents cleanup lists and, on your "
+                     "confirmation, removes."),
+   ("Pastas de build", "Pastas fora do repositório cujo conteúdo a limpeza lista e, com a sua "
+                       "confirmação, apaga."))
 _k("shared.workHost.target", "string", WORK_HOST["target"], "worktrees", "machine",
    "cq config host",
    ("Work host", "Where heavy commands run: an ssh host or a Docker context; empty runs here."),
@@ -230,6 +243,14 @@ _k("shared.git.hotfix", "object", None, "git", "project", "cq git hotfix-checks"
    ("Preflight do hotfix", "Objeto com `preflight`, uma lista de `{paths, run}`: quando um hotfix "
     "toca um glob de `paths`, o comando `run` é anunciado ao agente antes do PR para a primária; o "
     "`cq` nunca o executa. Ausente: nada é anunciado."))
+_k("shared.git.branchNaming", "enum", "plan", "git", "project",
+   "cq git conventions, read by every git flow",
+   ("Branch naming convention", "plan: plan/<id>-<handle>; semantic: <type>/<id>-<handle> branches, "
+    "<type>(<scope>): commit subjects and PR titles. A shared.gitConventions directive still wins."),
+   ("Convenção de nome de branch", "plan: plan/<id>-<handle>; semantic: branches <tipo>/<id>-<handle>, "
+    "assuntos de commit e títulos de PR <tipo>(<escopo>):. Uma diretiva de shared.gitConventions "
+    "ainda vence."),
+   choices=["plan", "semantic"])
 _k("shared.git.branchPattern", "string", None, "git", "project", "the guard-shell hook",
    ("Branch name pattern", "Regex a new branch name must match; the guard-shell hook warns on a "
     "branch created outside it. Unset: nothing is judged."),
@@ -409,7 +430,9 @@ for _name, _en, _pt in (
         ("milestones", "Milestones", "Marcos"),
         ("classesOfService", "Classes of service", "Classes de serviço"),
         ("flow", "Flow and forecast", "Fluxo e previsão"),
-        ("rolePolicy", "Role policy", "Política de papéis")):
+        ("rolePolicy", "Role policy", "Política de papéis"),
+        ("okrs", "Objectives", "Objetivos"),
+        ("projects", "Projects", "Projetos")):
     _k(f"specs.{_name}", "object", None, "specs", "project", "cq specs",
        (_en, "A structured catalog; edit in the file."),
        (_pt, "Um catálogo estruturado; edite no arquivo."))
@@ -483,6 +506,20 @@ _k("shared.projections", "strings", [], "ops", "project", "cq deploy",
    ("Client projections", "The client file families cq deploy writes from the same source; `github` writes `.github/agents/`, `.github/instructions/` and `.github/workflows/copilot-setup-steps.yml`, and seeds `REVIEW.md`."),
    ("Projeções por cliente", "As famílias de arquivos por cliente que o cq deploy escreve da mesma fonte; `github` escreve `.github/agents/`, `.github/instructions/` e `.github/workflows/copilot-setup-steps.yml`, e semeia o `REVIEW.md`."))
 
+_k("shared.evalGrader.harness", "string", "gateway", "proof", "either", "scripts/run_evals.py, command-eval",
+   ("Eval grader harness", "The harness that grades evaluation runs: a profile name such as `claude`, `opencode` or `gateway`."),
+   ("Harness do avaliador", "O harness que dá nota às avaliações: nome de um perfil, como `claude`, `opencode` ou `gateway`."))
+_k("shared.evalGrader.model", "string", "system.ai.deepseek-v4-1-flash-1017", "proof", "either",
+   "scripts/run_evals.py, command-eval",
+   ("Eval grader model", "The grader's model; on OpenCode `providerID/modelID`, optionally with `#variant`."),
+   ("Modelo do avaliador", "O modelo do avaliador; no OpenCode `providerID/modelID`, com `#variante` opcional."))
+_k("shared.evalGrader.effort", "string", None, "proof", "either", "scripts/run_evals.py, command-eval",
+   ("Eval grader effort", "The grader's effort, in the harness's own terms (claude `--effort`, OpenCode variant)."),
+   ("Esforço do avaliador", "O esforço do avaliador, nos termos do harness (`--effort` do claude, variante do OpenCode)."))
+_k("shared.evalHostFallback", "boolean", True, "proof", "either", "scripts/run_evals.py",
+   ("Eval host fallback", "When the container cannot run (no image or no credential), run the arms on the host with broad permission; false refuses instead."),
+   ("Queda para o host", "Quando o contêiner não pode rodar (sem imagem ou credencial), os braços rodam no host com permissão ampla; false recusa."))
+
 # — Knowledge —
 _k("shared.okfValidate.warnAsError", "boolean", False, "knowledge", "either",
    "cq knowledge validate", ("Warnings fail validation", "Treat knowledge warnings as errors."),
@@ -522,15 +559,14 @@ def registry_leaves(document: dict) -> list[tuple[str, object]]:
     know is a leaf at the deepest path that holds a non-object."""
     out: list[tuple[str, object]] = []
 
-    def walk(prefix: str, value) -> None:
+    pending = list(reversed(document.items()))   # a stack: a document nests past the recursion limit
+    while pending:
+        prefix, value = pending.pop()
         if prefix in REGISTRY or not isinstance(value, dict) or not value:
             out.append((prefix, value))
-            return
-        for name, sub in value.items():
-            walk(f"{prefix}.{name}" if prefix else name, sub)
-
-    for name, value in document.items():
-        walk(name, value)
+            continue
+        pending.extend((f"{prefix}.{name}" if prefix else name, sub)
+                       for name, sub in reversed(value.items()))
     return out
 
 
@@ -569,7 +605,7 @@ def unknown_leaves(document: dict) -> list[str]:
                     or (name == "specs" and first == "store")):
                 continue
             out.append(key)
-    return sorted(out)
+    return sorted(printable(key) for key in out)
 
 
 def local_decision(key: str, project_declares: bool) -> tuple[bool, str | None]:

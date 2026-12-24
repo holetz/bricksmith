@@ -51,6 +51,31 @@ def shell_line(argv) -> str:
                     for word in map(str, argv))
 
 
+def flag_value(flag: str, value: object) -> list[str]:
+    """`flag value` as argv; a value that starts with `-` is glued on, or it reads as an option."""
+    return [f"{flag}={value}"] if str(value).startswith("-") else [flag, str(value)]
+
+
+def caller_root() -> dict:
+    """`{"root": …}` of the MCP call being answered, or `{}`. Read off the server only when one
+    is loaded, so a CLI run imports nothing for it."""
+    server = sys.modules.get("quenching.mcp.server")
+    root = server.CALLER_ROOT.get() if server else None
+    return {"root": root} if root else {}
+
+
+def root_arg() -> str:
+    """`, root="…"` for a suggested call written by hand, or ""; never shortened."""
+    return "".join(f", {k}={json.dumps(v, ensure_ascii=False)}" for k, v in caller_root().items())
+
+
+def mcp_call(tool: str, **args: object) -> str:
+    """`tool(name=value, …)` as a suggested MCP call: every value is a JSON literal."""
+    args = {**args, **caller_root()} if "root" not in args else args
+    said = ", ".join(f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in args.items())
+    return f"{tool}({said})"
+
+
 def printable(name: str) -> str:
     """`name` on one line: a file name with a line break would print as a line of its own."""
     return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in name)
@@ -68,9 +93,29 @@ class NoAbbrevParser(argparse.ArgumentParser):
     command text never sees the flag that runs. `add_subparsers` builds each subparser with
     `type(self)`, so the default reaches the whole tree from its root."""
 
+    usage_exit = 2  # argparse's own; `cq` turns it into USAGE at the door
+
     def __init__(self, *args, **kwargs):
         kwargs.setdefault("allow_abbrev", False)
         super().__init__(*args, **kwargs)
+
+    def parse_args(self, args=None, namespace=None):
+        """A leftover argument is refused by the parser of the verb that was called: argparse lets
+        it rise to the root, whose usage lists every verb and none of this one's arguments."""
+        namespace, extra = self.parse_known_args(args, namespace)
+        if extra:
+            _called(self, namespace).error(f"unrecognized arguments: {' '.join(extra)}")
+        return namespace
+
+    def _check_value(self, action, value):
+        """An unknown verb is one line with the command to type. argparse's refusal lists every verb
+        twice, in the usage and in `choose from`, and suggests none."""
+        if not isinstance(action, argparse._SubParsersAction) or value in action.choices:
+            return super()._check_value(action, value)
+        command = _suggested(self.prog.split()[1:], value, list(action.choices))
+        hint = (f"did you mean `cq {command}`?" if command
+                else f"choose from {', '.join(action.choices)}")
+        self.exit(self.usage_exit, f"{self.prog}: error: unknown verb {value!r}; {hint}\n")
 
 
 class CQArgumentParser(NoAbbrevParser):
@@ -81,26 +126,130 @@ class CQArgumentParser(NoAbbrevParser):
     only the exit door lets callers distinguish those cases without making a second parser.
     """
 
+    usage_exit = USAGE
+
     def error(self, message: str) -> None:
         self.print_usage(sys.stderr)
         self.exit(USAGE, f"{self.prog}: error: {message}\n")
 
 
-def _positionals(tokens: list[str], parser: argparse.ArgumentParser) -> list[str]:
-    """The positional tokens of `tokens`, skipping each option of `parser` and its value."""
+def _called(parser: argparse.ArgumentParser, namespace) -> argparse.ArgumentParser:
+    """The deepest subparser `namespace` chose, from `parser` down."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            chosen = action.choices.get(getattr(namespace, action.dest, None))
+            if chosen is not None:
+                return _called(chosen, namespace)
+    return parser
+
+
+# The names tried that no tool carries.
+_NOT_TOOL_NAMES = {("specs", "check"): "specs task --check",
+                   ("git", "branch"): "git worktree acquire"}
+
+
+def _tool_paths() -> dict[str, tuple[str, ...]]:
+    """MCP verb name -> the `cq` path it runs. Imported here, on the error path alone; a target
+    deployed without a module simply has fewer names."""
+    paths = {}
+    try:
+        from quenching.mcp.catalog import CATALOG
+        paths.update({name: (row.pillar, *row.path) for name, row in CATALOG.items()})
+        from quenching.specs.mcp import COVERS
+        paths.update({name: ("specs", *path) for name, path in COVERS.items()})
+    except ImportError:
+        pass
+    return paths
+
+
+def _suggested(called: list[str], value: str, choices: list[str]) -> str | None:
+    """The command (without `cq`) meant by `value` after `cq <called…>`, or None."""
+    tools = _tool_paths()
+    for words in ([*called, value], [value]):  # `pr-view` under `git`; `specs_create` whole
+        path = tools.get("_".join(words).replace("-", "_"))
+        if path:
+            return " ".join(path)
+    known = _NOT_TOOL_NAMES.get((*called, value))
+    if known:
+        return known
+    import difflib
+    close = difflib.get_close_matches(value, choices, n=1, cutoff=0.6)
+    return " ".join([*called, close[0]]) if close else None
+
+
+def _takes_value(parser: argparse.ArgumentParser, token: str) -> bool:
+    """True when `token` is an option of `parser` whose value is the token after it."""
+    action = parser._option_string_actions.get(token.split("=", 1)[0])
+    return action is not None and action.nargs != 0 and "=" not in token
+
+
+def _positional_at(tokens: list[str], parser: argparse.ArgumentParser) -> list[int]:
+    """The indexes of the positional tokens of `tokens` before `--`, skipping each option of
+    `parser` and its value."""
     found, index = [], 0
-    while index < len(tokens):
+    while index < len(tokens) and tokens[index] != "--":
         token = tokens[index]
-        if token == "--":
-            return found + tokens[index + 1:]
         if token.startswith("-") and len(token) > 1:
-            action = parser._option_string_actions.get(token.split("=", 1)[0])
-            if action is not None and action.nargs != 0 and "=" not in token:
-                index += 1
+            index += 1 if _takes_value(parser, token) else 0
         else:
-            found.append(token)
+            found.append(index)
         index += 1
     return found
+
+
+def _positionals(tokens: list[str], parser: argparse.ArgumentParser) -> list[str]:
+    """The positional tokens of `tokens`, those after `--` included."""
+    found = [tokens[at] for at in _positional_at(tokens, parser)]
+    return found + tokens[tokens.index("--") + 1:] if "--" in tokens else found
+
+
+def verb_at(argv: list[str], parser: argparse.ArgumentParser,
+            path: tuple[str, ...]) -> tuple[int, argparse.ArgumentParser] | None:
+    """Where the arguments of the verb `path` start in `argv`, and that verb's parser; None when
+    `argv` calls another verb."""
+    index = 0
+    for word in path:
+        while index < len(argv) and argv[index].startswith("-") and argv[index] != "--":
+            index += 2 if _takes_value(parser, argv[index]) else 1
+        if index >= len(argv) or argv[index] != word:
+            return None
+        parser = next(a for a in parser._actions
+                      if isinstance(a, argparse._SubParsersAction)).choices[word]
+        index += 1
+    return index, parser
+
+
+def fold_positional(argv: list[str], parser: argparse.ArgumentParser, path: tuple[str, ...],
+                    flag_of) -> list[str]:
+    """`argv` with each positional the verb `path` does not declare moved into the option
+    `flag_of(value)` names, so the parser gains no positional. A repeatable option takes each
+    value once; any other refuses two different values as a usage error."""
+    found = verb_at(argv, parser, path)
+    if found is None:
+        return argv
+    start, verb = found
+    tail = argv[start:]
+    slots = sum(1 for a in verb._actions if not a.option_strings)
+    strays = _positional_at(tail, verb)[slots:]
+    if not strays:
+        return argv
+    end = tail.index("--") if "--" in tail else len(tail)
+    head = [token for at, token in enumerate(tail[:end]) if at not in strays]
+    added = []
+    for value in (tail[at] for at in strays):
+        action = verb._option_string_actions[flag_of(value)]
+        given = [token.split("=", 1)[1] if "=" in token else (head + [""])[at + 1]
+                 for at, token in enumerate(head)
+                 if token.split("=", 1)[0] in action.option_strings]
+        given += [one.split("=", 1)[1] for one in added
+                  if one.split("=", 1)[0] == flag_of(value)]
+        if value in given:
+            continue
+        if given and not isinstance(action, argparse._AppendAction):
+            verb.error(f"the {flag_of(value)} was given twice and differs "
+                       f"({', '.join([*given, value])})")
+        added.append(f"{flag_of(value)}={value}")
+    return argv[:start] + head + added + tail[end:]
 
 
 def fold_option(argv: list[str], parser: argparse.ArgumentParser, verbs, flag: str,
@@ -119,11 +268,16 @@ def fold_option(argv: list[str], parser: argparse.ArgumentParser, verbs, flag: s
     verb, tail = verbs[argv[index]], argv[index + 1:]
     values, rest, at = [], [], 0
     while at < len(tail):
-        if tail[at] == flag and at + 1 < len(tail):
+        if tail[at] == "--":
+            rest += tail[at:]
+            break
+        # A value opening with `-` is another option or would read as one once positional: left
+        # unfolded, so the parser refuses the call.
+        if tail[at] == flag and at + 1 < len(tail) and not tail[at + 1].startswith("-"):
             values.append(tail[at + 1])
             at += 2
             continue
-        if tail[at].startswith(flag + "="):
+        if tail[at].startswith(flag + "=") and not tail[at][len(flag) + 1:].startswith("-"):
             values.append(tail[at][len(flag) + 1:])
         else:
             rest.append(tail[at])

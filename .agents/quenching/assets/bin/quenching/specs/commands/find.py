@@ -2,18 +2,21 @@
 sha, or a PR number/URL, which spec owns it.
 
 Exact match only, against what the front already records — `branch.work`, `pr`/`merge.pr`, and
-each task's `subject:` anchor (resolved from a commit sha via `git show`, never stored). No new
-field, no index: the scan is the same `list_specs` + `read_spec` walk `cmd_list` already pays for.
-`find_match` is the pure half — one backend in, the matching descriptor or `None` out — so it is
+each task's `commit:` and `subject:`. No new field, no index: the scan is the same `list_specs` +
+`read_spec` walk `cmd_list` already pays for. A semantic subject (`feat(git): 1.1 …`) names no spec,
+so a commit is matched by its recorded sha, then by the branch that brought it, and by its subject
+alone only when that settles it; otherwise the candidates are named and none is picked.
+`find_match` and `match_commit` are the pure half — one backend in, the match out — so they are
 testable against `MemoryBackend` without a git repository or `open_backend`'s config resolution.
 """
 from __future__ import annotations
 
 import os
 import re
-from typing import Any
+from typing import Any, Callable
 
 from quenching.common.git import _git
+from quenching.common.workref import branch_spec, merged_spec
 from quenching.specs.backends import open_backend
 from quenching.specs.backends.base import SpecBackend
 from quenching.specs.commands.output import Emitter, display_locator
@@ -40,14 +43,69 @@ def _commit_subject(sha: str) -> str | None:
     return _git(os.getcwd(), "show", "-s", "--format=%s", sha.strip()).strip() or None
 
 
-def find_match(backend: SpecBackend, *, branch: str | None = None,
-               commit_subject: str | None = None, pr: str | None = None,
-               unreadable: list | None = None) -> dict[str, Any] | None:
-    """The first spec whose records match one of the three criteria, or `None`.
+def _commit_owners(sha: str) -> set[str]:
+    """The specs whose branch brought `sha`: the merges that carried it in from another parent, else
+    the live branches holding it, unless a branch that is no spec's holds it too (then every branch
+    cut later does)."""
+    cwd = os.getcwd()
+    held, owners = {sha}, set()
+    for line in _git(cwd, "log", "--topo-order", "--reverse", "--ancestry-path",
+                     "--format=%H%x1f%P%x1f%s", "HEAD", "--branches", "--remotes",
+                     f"^{sha}", "--").splitlines():
+        child, parents, subject = line.split("\x1f", 2)
+        held.add(child)
+        first, *others = parents.split()
+        if first not in held and held.intersection(others):
+            owners.add(merged_spec(subject))
+    if owners - {None}:
+        return owners - {None}
+    refs = _git(cwd, "for-each-ref", "--contains", sha, "--format=%(refname)",
+                "refs/heads", "refs/remotes").split()
+    live = {branch_spec(re.sub(r"^refs/(?:heads|remotes/[^/]+)/", "", ref))
+            for ref in refs if not ref.endswith("/HEAD")}
+    return set() if None in live else live
 
-    `pr` is already normalised to bare digits by the caller; `commit_subject` is already
-    resolved from a sha to the commit's own subject line — this function does neither, so it
-    stays pure over whatever a backend hands back. `unreadable` collects the ids whose record the
+
+def match_commit(backend: SpecBackend, sha: str, subject: str,
+                 owners: Callable[[], set[str]] = set) -> tuple[dict[str, Any] | None, list]:
+    """`(the spec of a commit, or None, the candidates when it stays ambiguous)`. `owners` answers the
+    specs whose branch brought it, and is asked only when no record settles it."""
+    by_sha, by_subject = [], []
+    for descriptor in backend.list_specs():
+        info, err = backend.read_spec(descriptor["id"])
+        if err or info is None:
+            continue
+        tasks = info["tasks"]
+        if any(len(t.get("commit") or "") >= 7 and sha.startswith(t["commit"]) for t in tasks):
+            by_sha.append(info)
+        if any(t.get("subject") == subject for t in tasks):
+            by_subject.append(info)
+    if len(by_sha) == 1:
+        return by_sha[0], []
+    found = by_sha or by_subject
+    if len(found) == 1 and branch_spec(subject.partition(": ")[0]):
+        return found[0], []
+    brought = owners()
+    named = [info for info in found if str(info["id"]) in brought]
+    if len(named) == 1:
+        return named[0], []
+    if len(brought) == 1 and not by_sha:
+        info, err = backend.read_spec(int(next(iter(brought))))
+        if info is not None and not err:
+            return info, []
+    # Another commit recorded under this same subject: the only candidate, and still not a proof.
+    if len(found) == 1 and not any(t.get("commit") for t in found[0]["tasks"]
+                                   if t.get("subject") == subject):
+        return found[0], []
+    return None, [info["id"] for info in found]
+
+
+def find_match(backend: SpecBackend, *, branch: str | None = None, pr: str | None = None,
+               unreadable: list | None = None) -> dict[str, Any] | None:
+    """The first spec whose records match one of the two criteria, or `None`.
+
+    `pr` is already normalised to bare digits by the caller, so this stays pure over whatever a
+    backend hands back. `unreadable` collects the ids whose record the
     criterion asks for cannot be read: they may be the owner, so a miss is not proof of none."""
     for descriptor in backend.list_specs():
         info, err = backend.read_spec(descriptor["id"])
@@ -67,8 +125,6 @@ def find_match(backend: SpecBackend, *, branch: str | None = None,
         if pr and pr in (_pr_number(rec_pr.get("number")), _pr_number(rec_pr.get("url")),
                         _pr_number(rec_merge.get("pr"))):
             return {"info": info, "matchedBy": "pr"}
-        if commit_subject and any(t.get("subject") == commit_subject for t in info["tasks"]):
-            return {"info": info, "matchedBy": "commit"}
     return None
 
 
@@ -94,8 +150,19 @@ def cmd_find(args, root: str, out: Emitter) -> int:
             return 1
 
     unreadable: list = []
-    hit = find_match(backend, unreadable=unreadable, branch=args.branch, commit_subject=commit_subject,
+    hit = find_match(backend, unreadable=unreadable, branch=args.branch,
                      pr=_pr_number(args.pr) if args.pr else None)
+    if not hit and commit_subject is not None:
+        sha = _git(os.getcwd(), "rev-parse", "--verify", f"{args.commit.strip()}^{{commit}}").strip()
+        info, candidates = match_commit(backend, sha, commit_subject, lambda: _commit_owners(sha))
+        if candidates:
+            message = (f"'{args.commit}' may belong to spec {' or '.join(map(str, candidates))}: the "
+                       "subject is recorded there, and neither a recorded sha nor the branch that "
+                       "brought the commit settles it")
+            out.emit(args.json, {"ok": False, "code": "sp-find-ambiguous", "commit": args.commit,
+                                 "candidates": candidates, "message": message}, message)
+            return 1
+        hit = {"info": info, "matchedBy": "commit"} if info else None
 
     if hit:
         info = hit["info"]

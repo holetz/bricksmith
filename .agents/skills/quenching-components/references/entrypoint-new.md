@@ -12,6 +12,7 @@ The seven-rule contract lives in
 the target tree, lifecycle and router boundary live in
 [ops-align/target-structure.md](.agents/quenching/references/ops-align/target-structure.md)
 and [ops-align/lifecycle.md](.agents/quenching/references/ops-align/lifecycle.md).
+Without the `quenching-ops` module these three are absent: do not read them, step 1 stops the run.
 The mold is `.agents/quenching/assets/templates/ops/entrypoint.py.tmpl`; router registrations
 come from `.agents/quenching/assets/templates/ops/router-snippets.md`.
 

@@ -1,5 +1,5 @@
 ---
-allowed-tools: Bash(cq:*), Bash(cq.cmd:*), Bash(git status:*), Bash(git branch --show-current:*), Bash(git remote:*), Bash(git rev-parse:*), Bash(git rev-list:*), Bash(git log:*), Bash(git reflog:*), Bash(git ls-remote:*), Bash(git push:*), Bash(python3:*), Read, AskUserQuestion
+allowed-tools: Bash(cq:*), Bash(cq.cmd:*), Bash(git status:*), Bash(git branch --show-current:*), Bash(git remote:*), Bash(git rev-parse:*), Bash(git rev-list:*), Bash(git log:*), Bash(git reflog:*), Bash(git ls-remote:*), Bash(python3:*), Read, AskUserQuestion
 ---
 
 # /quenching-git push — publish one branch, without opening a PR
@@ -47,8 +47,8 @@ Publish the selected branch, never `HEAD`: the push normal is
 `git_external(verb="push", branch=<branch>, remote=<remote>)`, which checks the local branch, spells
 `refs/heads/<branch>:refs/heads/<branch>`, sets the upstream and syncs the spec store. For the one
 rebase proven in step 2, prepare
-`git push --force-with-lease=refs/heads/<branch>:<expected-remote-sha> <remote> refs/heads/<branch>:refs/heads/<branch>`.
-An unproven refusal stands; the refspec, hooks and the index are left alone. **Done when:** one normal or lease push command is fixed, or
+`git_external(verb="push", branch=<branch>, remote=<remote>, lease=<expected-remote-sha>)`, run from
+the checkout that has `<branch>` checked out: the full sha the remote must still hold. An unproven refusal stands; the refspec, hooks and the index are left alone. **Done when:** one normal or lease push command is fixed, or
 the no-op/refusal is reported.
 
 ### 4. Show the write and ask once
@@ -67,7 +67,7 @@ publication.
 
 ### 5. Publish and report
 
-Run only the confirmed normal push (the verb) or lease `git push` command. Preserve Git's failure and output
+Run only the confirmed push, normal or lease, through the verb. Preserve Git's failure and output
 verbatim. After a lease push the spec store is **not** sent:
 report that its pending writes stay local and name `specs_external(verb="push")` as a separate step,
 without running it. On success, report the new upstream and pushed commits, then name

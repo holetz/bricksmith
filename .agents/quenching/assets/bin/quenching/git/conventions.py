@@ -16,14 +16,52 @@ target's own doc covers the rest — so the config arrives as its own two fields
 from __future__ import annotations
 
 import os
+import re
 
 from quenching.common.frontmatter import parse_frontmatter
 from quenching.common.config import config_name_for, load_config, namespace
 from quenching.common.io import read_text
 from quenching.common.output import emit
+from quenching.common.workref import TYPES
 
 STANDARDS_DIR = os.path.join("docs", "standards", "git")
 GIT_CONVENTION_KEYS = ("commitSubject", "branchName", "prTitle", "prBody", "mergeSubject")
+NAMINGS = ("plan", "semantic")
+# What `shared.git.branchNaming: semantic` declares for each artifact the target wrote no directive
+# for. The merge names the branch because a semantic subject carries no spec id.
+SEMANTIC_DIRECTIVES = {
+    "branchName": "`<type>/<id>-<handle>`, the type by the spec's main effect: "
+                  + ", ".join(t for t in TYPES if t != "hotfix")
+                  + "; `hotfix` only when the human asked for a hotfix, because it is cut from the "
+                    "primary. A branch already cut keeps its name.",
+    "commitSubject": "`<type>(<scope>): <task-id> <task title>`, the type of the branch and the area "
+                     "changed as scope; the spec's other commits are `<type>(<scope>): record <what>` "
+                     "and `<type>(<scope>): conclude <kind>: <what>`. On a `plan/<id>-<handle>` branch "
+                     "every subject keeps `<branch>: ` as prefix instead.",
+    "prTitle": "`<type>(<scope>): <spec title>`, type and scope as in the commits; from a "
+               "`plan/<id>-<handle>` branch, the spec title verbatim.",
+    "mergeSubject": "`<branch>: merge (<strategy>)`: the branch name is what identifies the spec.",
+}
+
+
+def _naming_refused_by(git: dict) -> list[str]:
+    """The declared patterns that refuse a name or a subject the semantic convention writes. One
+    that does not compile judges nothing, as in the hooks."""
+    def accepts(patterns: list, text: str) -> bool:
+        try:
+            return any(re.search(p, text) for p in patterns)
+        except (re.error, TypeError):
+            return True
+
+    refused = []
+    for key, patterns, samples in (
+            ("branchPattern", [git.get("branchPattern")], ["{}/1-x"]),
+            ("subjectPatterns", git.get("subjectPatterns"),
+             ["{}(x): 1.1 X", "{}(x): record x", "{}(x): conclude docs: x", "{}/1-x: merge (squash)"])):
+        if git.get(key) and isinstance(patterns, list) and not all(
+                accepts(patterns, sample.format(kind)) for kind in TYPES for sample in samples):
+            refused.append(f"shared.git.{key}")
+    return refused
 
 
 def load_git_conventions(root: str) -> dict:
@@ -44,11 +82,17 @@ def load_git_conventions(root: str) -> dict:
             else:
                 bad.append(key.strip())
     git = namespace(envelope, "shared").get("git")
-    required = git.get("testRequired") if isinstance(git, dict) else None
-    patterns = git.get("subjectPatterns") if isinstance(git, dict) else None
+    git = git if isinstance(git, dict) else {}
+    required, patterns = git.get("testRequired"), git.get("subjectPatterns")
+    naming = git.get("branchNaming", "plan")
+    if naming not in NAMINGS:
+        bad.append("shared.git.branchNaming")
+    if naming == "semantic":
+        conventions = {**SEMANTIC_DIRECTIVES, **conventions}
     return {"config": conventions, "configUnknown": sorted(unknown),
             "configBad": sorted(bad), "migrationRefusal": envelope.get("migrationRefusal"),
             "subjectPatterns": patterns,
+            "namingRefusedBy": _naming_refused_by(git) if naming == "semantic" else None,
             "testRequired": required if isinstance(required, dict) else None}
 
 
@@ -84,6 +128,9 @@ def cmd_conventions(args) -> int:
         lines.append(f"declared in {config_name_for(cwd)}:")
         lines += [f"  gitConventions.{key}: {value}"
                   for key, value in sorted(cfg["config"].items())]
+    refused = cfg["namingRefusedBy"]
+    if refused:
+        lines.append(f"shared.git.branchNaming is semantic, yet {' and '.join(refused)} refuses it")
     required = cfg["testRequired"]
     if required:
         mode = required.get("mode", "warn")
@@ -97,6 +144,8 @@ def cmd_conventions(args) -> int:
     payload = {"ok": True, "governs": governs, "declared": docs,
                "config": cfg["config"], "configUnknown": cfg["configUnknown"],
                "configBad": cfg["configBad"]}
+    if refused is not None:
+        payload.update(branchNaming="semantic", namingRefusedBy=refused)
     if required:
         payload["testRequired"] = required
     emit(args.json, payload, "\n".join(lines))

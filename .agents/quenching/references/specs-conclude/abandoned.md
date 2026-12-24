@@ -68,4 +68,6 @@ the branch is checked out nowhere does the offer below apply.
 
 Then offer, default **keep** —
 `/docs/standards/workflows/plan-git-record.md` §A branch is deleted with `-d`, never `-D`,
-where a target repo keeps one, governs the offer itself and the refusal.
+where a target repo keeps one, governs the offer itself and the refusal. Delete with
+`git_external(verb="prune", branch=<work>)` when `git_read(verb="stale")` lists the branch; when it does
+not, never run `git branch -d <work>`: give the human that command to run in their own terminal.

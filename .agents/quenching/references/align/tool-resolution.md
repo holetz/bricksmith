@@ -103,7 +103,7 @@ The hand-written specs tools name their arguments apart from the CLI:
 | `specs_write(verb="link_add", epic=E, members=[…])` | `cq specs link add E --batch` with the members' JSON list on stdin (there is no `--members`) |
 | `specs_external(verb="push")` | `cq specs push` |
 
-An id is `X` or `--spec X` (`cq specs`), a branch `<branch>` or `--branch <branch>` (`cq git specs`); both forms count once if equal, a usage error if different.
+The CLI also takes these forms as the same call, equal values counting once and different ones a usage error: an id `X` or `--spec X` (`cq specs`); a branch `<branch>` or `--branch <branch>` (`cq git specs`, `push`); the PR's number or URL, positional or by flag (`pr view`, `pr checks`), and its URL (`pr merge`); `--by`, `--field k=v` or `k=v` for `record --set`; `--heading`, `--headings` or several titles (`section`) and `--text` (`discover`); sections after the path, or `--section` (`components read`); `--transcript` (`session`); and, on reads only, `session-<verb>`, `specs read` (`show`) and `specs epic progress` (`status`).
 
 ## Deploy mode: the target-local payload
 

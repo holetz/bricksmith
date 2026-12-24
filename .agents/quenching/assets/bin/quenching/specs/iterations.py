@@ -1,8 +1,11 @@
 """The store's milestones, and the plan of a spec: which milestone it delivers.
 
 `specs.milestones` is a list in the branch store's `quenching.json` (or in `.agents/quenching.json`,
-like every specs-axis key). A milestone is `{id, name?, due?, team?, owner?, doneWhen?, delivered?,
-handles?: {github}}` — an agreed date, outside the story/feature/epic hierarchy. Dates are `YYYY-MM-DD` days; no hours.
+like every specs-axis key), and on the git store one element per milestone as well
+(`quenching.specs.elements`, `specs/artifacts/_milestones/<id>.json`): the two are read as one
+list, the element winning by id (`with_elements`). A milestone is `{id, name?, due?, team?, owner?, doneWhen?, delivered?, order?,
+handles?: {github}, motive?, text?,
+history?}` — an agreed date, outside the story/feature/epic hierarchy. Dates are `YYYY-MM-DD` days; no hours.
 
 Iterations (sprints) left quenching with spec 2613: a `specs.iterations` list or an `iteration:`
 frontmatter key that remains is ignored, never refused, and `cq specs doctor` warns
@@ -16,6 +19,8 @@ from __future__ import annotations
 
 import datetime as _dt
 import re
+
+from quenching.specs.elements import shadowed, unite
 
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -75,6 +80,28 @@ def _entries(raw, key: str, kind: str, issues: list[dict], team_ids: set[str]) -
     return kept
 
 
+def with_elements(values: dict, held: list[dict], unreadable: list[str]) -> tuple[dict, list[dict]]:
+    """`(values, issues)`: `values` with `milestones` united with the store's elements, and what
+    the union itself has to say — an id declared in both places, an element nobody can read."""
+    issues = [_issue("sp-element-unreadable", "milestones",
+                     f"the element of milestone `{ident}` on the store branch is no JSON "
+                     "object and is not read", id=ident,
+                     remedy="fix or remove its file under `specs/artifacts/_milestones/` of the "
+                            "store branch") for ident in unreadable]
+    for ident in shadowed(values.get("milestones"), held):
+        issues.append(_issue("sp-milestone-both", "milestones",
+                             f"milestone `{ident}` is an element of the store and also an entry "
+                             "of `specs.milestones`; the element is read. An older `cq` recreates "
+                             "the entry: update every clone, then delete it", id=ident))
+    if held:
+        listed = values.get("milestones")
+        if listed is not None and not isinstance(listed, list):   # the union would hide it
+            issues.append(_issue("sp-milestone-malformed", "milestones",
+                                 "`milestones` must be a list of objects"))
+        values = {**values, "milestones": unite(listed, held)}
+    return values, issues
+
+
 def read_milestones(values: dict, teams: list[dict]) -> tuple[list[dict], list[dict]]:
     """`(milestones, issues)`; a `due` that is no `YYYY-MM-DD` day is dropped and reported."""
     issues: list[dict] = []
@@ -95,6 +122,13 @@ def read_milestones(values: dict, teams: list[dict]) -> tuple[list[dict], list[d
         item["delivered"] = delivered
         item["owner"] = _text(item.get("owner"))
         item["doneWhen"] = done_when(item.get("doneWhen"))
+        order = item.pop("order", None)
+        if isinstance(order, int) and not isinstance(order, bool) and order > 0:
+            item["order"] = order
+        elif order is not None:
+            issues.append(_issue("sp-milestone-bad-order", "milestones",
+                                 f"milestone `{item['id']}`: order is no positive integer",
+                                 id=item["id"]))
     return items, issues
 
 
@@ -122,6 +156,16 @@ def milestone_state(item: dict, day: str | None = None) -> str:
     if not item.get("due"):
         return "undated"
     return "past" if day > item["due"] else "open"
+
+
+def unread_milestone(ident: str, cfg: dict) -> bool:
+    """Whether `ident` is missing from the configuration because a read failed, so calling it
+    undeclared, or a spec that names it undated, would be a guess."""
+    if any(m["id"] == ident for m in cfg.get("milestones") or []):
+        return False
+    return any(i.get("code") == "sp-store-read-refused"
+               or (i.get("code") == "sp-element-unreadable" and i.get("id") == ident)
+               for i in cfg.get("planIssues") or [])
 
 
 def declared_milestones(fm: dict) -> list[str]:
