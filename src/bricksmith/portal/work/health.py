@@ -17,7 +17,11 @@ if TYPE_CHECKING:
     from bricksmith.portal.work.models import EpicMember, Schedule, ScheduleNode
 
 BUILDING = ("approved", "executing")  # the stages that count as in progress
-KINDS = ("done", "building", "open", "blocked")
+#: The kinds of a member that is still part of the epic; ``unread`` is one whose state is not known.
+KINDS = ("done", "building", "open", "blocked", "unread")
+#: Member statuses that say the state is not known: a PR that could not be looked up, another repository's store that
+#: could not be read, a listed spec that does not exist.
+NOT_KNOWN = ("unverified", "unreadable", "missing")
 
 
 def day(value: str | None) -> str | None:
@@ -51,23 +55,35 @@ def span(node: ScheduleNode) -> Span | None:
 
 
 def blocked(member: EpicMember) -> bool:
-    """Tell whether a member is stuck: a blocked task of its own, or a member it waits on."""
+    """Tell whether a member is stuck: a blocked task of its own, or a member it waits on.
+
+    A dropped member is out of the work and one not known is not judged, so neither is stuck.
+    """
+    if member.status == "dropped" or member.status in NOT_KNOWN:
+        return False
     return "blocked" in (member.stage, member.status) or bool(member.waiting_on)
 
 
 def kind_of(member: EpicMember) -> str:
-    """Return one of ``KINDS``: a member counts once, done before blocked before in progress."""
-    if member.status == "done":
-        return "done"
+    """Return ``dropped`` or one of ``KINDS``: a member counts once, done before blocked before in progress.
+
+    The launcher sends ``done``, ``dropped`` (archived without delivery), ``blocked``, ``waiting``, ``in-progress``,
+    ``ready``, ``not-ready``, ``unmerged`` (delivered, its PR not merged: still open) and the ``NOT_KNOWN`` ones.
+    """
+    if member.status in ("done", "dropped"):
+        return str(member.status)
+    if member.status in NOT_KNOWN:
+        return "unread"
     if blocked(member):
         return "blocked"
     return "building" if member.stage in BUILDING else "open"
 
 
 def counts_of(members: Sequence[EpicMember]) -> dict[str, int]:
-    """Return how many members are of each kind, and in all."""
+    """Return how many members are of each kind, and in all; the dropped ones are counted apart, outside ``total``."""
     kinds = [kind_of(m) for m in members]
-    return {**{k: kinds.count(k) for k in KINDS}, "total": len(members)}
+    dropped = kinds.count("dropped")
+    return {**{k: kinds.count(k) for k in KINDS}, "total": len(members) - dropped, "dropped": dropped}
 
 
 def specs_word(n: int) -> str:
@@ -94,7 +110,7 @@ class Dates:
 def dates_of(epic_id: str, members: Sequence[EpicMember], schedule: Schedule) -> Dates:
     """Collect the dates of an epic and its members from the schedule."""
     nodes = {n.id: n for n in schedule.nodes}
-    spans = [(m, span(nodes[m.spec]) if m.spec in nodes else None) for m in members]
+    spans = [(m, span(nodes[m.spec]) if m.spec in nodes else None) for m in members if m.status != "dropped"]
     dated = [found for _, found in spans if found is not None]
     own = nodes.get(epic_id)
     return Dates(
@@ -136,12 +152,14 @@ def past_target(counts: Mapping[str, int], dates: Dates, today: date) -> bool:
 
 def health(counts: Mapping[str, int], slipping: Sequence[int], dates: Dates, today: date) -> dict[str, str]:
     """Return an epic's state in one word, its tone and the reason; ``slipping`` holds each spec's days."""
-    total, stuck = counts["total"], counts["blocked"]
+    total, stuck, unread = counts["total"], counts["blocked"], counts.get("unread", 0)
     late = _lateness(dates, today.isoformat())
     if not total:
-        key, tone, label, reasons = "empty", "neutral", "No specs", ["it lists no specs", late]
+        none = "every spec it lists was dropped" if counts.get("dropped") else "it lists no specs"
+        key, tone, label, reasons = "empty", "neutral", "No specs", [none, late]
     elif counts["done"] == total:
-        key, tone, label, reasons = "done", "ok", "Done", ["every spec is done", _overrun(dates)]
+        every = "every spec that was not dropped is done" if counts.get("dropped") else "every spec is done"
+        key, tone, label, reasons = "done", "ok", "Done", [every, _overrun(dates)]
     elif slipping:
         key, tone, label = "slipping", "critical", "Slipping"
         reasons = [
@@ -154,6 +172,8 @@ def health(counts: Mapping[str, int], slipping: Sequence[int], dates: Dates, tod
     elif late:
         label = "Past target" if past_target(counts, dates, today) else "Late"
         key, tone, reasons = "late", "attention", [late]
+    elif unread:
+        key, tone, label, reasons = "unread", "neutral", "Not known", [f"{unread} of {specs_word(total)} not read"]
     elif dates.unread:
         key, tone, label, reasons = "unread", "neutral", "Not known", [dates.unread]
     elif not dates.end:
@@ -167,7 +187,7 @@ def health(counts: Mapping[str, int], slipping: Sequence[int], dates: Dates, tod
 def slips_of(members: Sequence[EpicMember], schedule: Schedule) -> list[int]:
     """Return the days each unfinished member slips, those that do."""
     days = {n.id: n.slip_days for n in schedule.nodes}
-    return [d for m in members if m.status != "done" and (d := days.get(m.spec or "", 0)) > 0]
+    return [d for m in members if m.status not in ("done", "dropped") and (d := days.get(m.spec or "", 0)) > 0]
 
 
 def epic_health(epic_id: str, members: Sequence[EpicMember], schedule: Schedule, today: date) -> dict[str, str]:

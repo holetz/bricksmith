@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 from bricksmith.app.guards import Refused
 from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Partial, Summary
 from bricksmith.portal.reasons import one_line
-from bricksmith.portal.work.health import blocked, epic_health
+from bricksmith.portal.work.health import blocked, epic_health, kind_of
 from bricksmith.portal.work.models import Schedule
 
 if TYPE_CHECKING:
@@ -225,7 +225,8 @@ class Tasks(Panel):
                 members = work.epic(epic).members
             except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
                 _refuse(error)
-            waiting_on = {m.spec: m.waiting_on for m in members if m.spec}
+            # a dropped member waits for nothing any more
+            waiting_on = {m.spec: () if kind_of(m) == "dropped" else m.waiting_on for m in members if m.spec}
             specs = [s for s in specs if s.id in waiting_on]
         if tag:
             specs = [s for s in specs if tag in s.tags]
@@ -342,6 +343,7 @@ class Tasks(Panel):
                 "waiting_on": list(m.waiting_on),
                 "blocked": blocked(m),
                 "done": m.status == "done",
+                "kind": kind_of(m),
                 "waits": waits.get(m.spec) if m.spec else None,
             }
             for m in found.members
@@ -352,15 +354,19 @@ class Tasks(Panel):
         except WorkError as error:
             failed = one_line(f"dates could not be read: {error}")
             schedule = Schedule(unread=failed)
+        # Counted from the members: launchers differ on whether `progress` holds the dropped and unread ones.
         progress = found.progress
-        return (Partial if failed else dict)({
+        kinds = [m["kind"] for m in members]
+        gone = {m["label"] for m in members if m["kind"] == "dropped"}
+        dropped = len(gone)
+        return (Partial if failed or "unread" in kinds else dict)({
             "id": found.summary.id, "title": found.summary.title, "stage": found.summary.stage,
             "health": epic_health(found.summary.id, found.members, schedule, self._today()),
             "waves": list(found.groups), "members": members,
             "edges": [{"from": a, "to": m["label"]} for m in members for a in m["after"]],
-            "progress": {"done": progress.done, "total": progress.total, "blocked": progress.blocked,
-                         "ready": progress.ready},
-            "critical_path": list(found.critical_path),
+            "progress": {"done": progress.done, "total": len(members) - dropped, "blocked": kinds.count("blocked"),
+                         "ready": progress.ready, "dropped": dropped, "unread": kinds.count("unread")},
+            "critical_path": [label for label in found.critical_path if label not in gone],
             "cli": f"{CQ} status {found.summary.id} --json",
         })  # fmt: skip
 

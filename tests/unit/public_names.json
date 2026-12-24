@@ -637,6 +637,8 @@
     },
     "bricksmith.portal.work": {
       "ActivityEvent": "bricksmith.portal.work.models",
+      "Deliveries": "bricksmith.portal.work.models",
+      "Delivery": "bricksmith.portal.work.models",
       "Epic": "bricksmith.portal.work.models",
       "EpicMember": "bricksmith.portal.work.models",
       "GitStoreSource": "bricksmith.portal.work.gitstore",
