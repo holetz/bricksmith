@@ -30,8 +30,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 WIDTHS = (980, 1440)
-#: The panels whose screens name something of the project; the others (help, settings, states, about) name nothing long.
-NAMED = [p for p in ROUTES if p not in {"help", "settings", "states", "about"}]
+#: The panels whose screens name something of the project; the others (settings, states, about) name nothing long.
+NAMED = [p for p in ROUTES if p not in {"settings", "states", "about"}]
 
 
 @pytest.fixture(scope="module")
