@@ -42,9 +42,12 @@ function useTheme() {
   return theme;
 }
 
-// The view segment is "<name>~<tab>"; a bare "<name>" opens the series tab, none the overview and "~alerts" its queue.
+// The view segment is "<name>~<tab>"; a bare "<name>" opens the series tab, none the overview, "~alerts" its queue and
+// "~domain:<domain>" the overview with the datasets of one domain.
+const DOMAIN = "~domain:";
 export function parseView(view) {
   if (!view) return null;
+  if (view.startsWith(DOMAIN)) return { name: "", tab: "", domain: view.slice(DOMAIN.length) };
   const cut = view.lastIndexOf("~");
   return cut < 0 ? { name: view, tab: "series" } : { name: view.slice(0, cut), tab: view.slice(cut + 1) || "series" };
 }
@@ -79,7 +82,7 @@ export function MonitoringScreen({ kind, panel, view, tick }) {
     ${route && route.name ? html`<${Detail} kind=${kind} name=${route.name} tab=${route.tab} tick=${tick} policy=${policy.data} policyError=${policy.data ? "" : policy.error}
         theme=${theme} onError=${onError} onInfo=${onInfo} onDecided=${overview.reload}
         nav=${nav} overview=${overview} rows=${known} key=${kind + "/" + route.name} />`
-      : html`<${Overview} kind=${kind} resource=${mine} nav=${nav} tick=${tick} tab=${route ? route.tab : ""} theme=${theme} policy=${policy.data}
+      : html`<${Overview} kind=${kind} resource=${mine} nav=${nav} tick=${tick} tab=${route ? route.tab : ""} domain=${route ? route.domain : ""} theme=${theme} policy=${policy.data}
           policyError=${policy.data ? "" : policy.error} onError=${onError} />`}
   </div>`;
 }

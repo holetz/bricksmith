@@ -157,9 +157,10 @@ function Inspect({ row, column, isColumn, series, alerts, nav, pickColumn }) {
 
 const LIST = ["name", "status", "period", "open_alerts", "red", "yellow", "domain", "criticality", "owner", "last_run"];
 
-function StabilityOverview({ rows, nav, tick, tabs }) {
+function StabilityOverview({ rows, nav, tick, tabs, domain = "" }) {
   useKeepFocus();
-  const [filter, setFilter] = useState({ status: "", domain: "", criticality: "", owner: "" });
+  const [filter, setFilter] = useState({ status: "", domain, criticality: "", owner: "" });
+  useEffect(() => { setFilter((old) => ({ ...old, domain })); }, [domain]); // the address may name one
   const [view, setView] = useState("catalog");
   const sorted = useMemo(() => [...rows].sort(byWorst), [rows]);
   const shown = useMemo(() => sorted.filter((r) => (!filter.status || tone(r.status) === filter.status)
@@ -191,7 +192,7 @@ function StabilityOverview({ rows, nav, tick, tabs }) {
   const copy = async () => { try { await navigator.clipboard.writeText(nav.cli); setCopied(true); } catch { setCopied(false); } };
   const pick = (key, all) => (has(key) ? html`<label class="field"><span>${label(key)}</span><select value=${filter[key]} data-test=${"overview-" + key}
     onChange=${(e) => setFilter({ ...filter, [key]: e.target.value })}><option value="">${all}</option>
-    ${[...new Set(rows.map((r) => r[key]).filter(Boolean))].sort().map((v) => html`<option value=${v}>${v}</option>`)}</select></label>` : null);
+    ${[...new Set([...rows.map((r) => r[key]), filter[key]].filter(Boolean))].sort().map((v) => html`<option value=${v}>${v}</option>`)}</select></label>` : null);
 
   return html`<${PageHead} crumbs=${nav.crumbs} title=${nav.title}
       lead="Each dataset compared, period by period, with the base it was validated against. Go from the catalog down to the column to find where the problem is."
@@ -310,7 +311,7 @@ function Tabs({ tab, nav, count }) {
     id=${"tab-" + (id || "overview")} ref=${id === tab ? current : null} aria-selected=${id === tab} onClick=${() => go(id)}>${text}</button>`)}</div>`;
 }
 
-export function Overview({ kind, resource, nav, tick, tab, theme, policy, policyError, onError }) {
+export function Overview({ kind, resource, nav, tick, tab, domain, theme, policy, policyError, onError }) {
   const queued = tab === "alerts";
   const rows = useMemo(() => (resource.data ? entities(resource.data.monitors).filter((r) => r.monitor === kind) : []), [resource.data, kind]);
   const queue = useResource(queued ? `/api/${kind}/alerts` : "", tick, (r) => r.alerts);
@@ -329,5 +330,5 @@ export function Overview({ kind, resource, nav, tick, tab, theme, policy, policy
   const wait = pending(resource);
   const View = kind === "model" ? ModelOverview : StabilityOverview;
   return html`<div class="stack" data-test="overview" key="overview">${wait ? html`<${PageHead} crumbs=${nav.crumbs} title=${nav.title} />${resource.error ? tabs : null}<div class="card">${wait}</div>`
-    : html`<${Stale} resource=${resource} /><${View} rows=${rows} nav=${nav} tick=${tick} tabs=${tabs} />`}</div>`;
+    : html`<${Stale} resource=${resource} /><${View} rows=${rows} nav=${nav} tick=${tick} tabs=${tabs} domain=${domain} />`}</div>`;
 }
