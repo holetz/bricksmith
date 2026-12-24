@@ -60,11 +60,11 @@ class NowHarness(Harness):
         self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
-type Opened = Callable[..., tuple[Page, NowHarness]]
+type HomeOpened = Callable[..., tuple[Page, NowHarness]]
 
 
 @pytest.fixture
-def opened(browser: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Opened]:  # noqa: ANN401
+def home_opened(browser: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[HomeOpened]:  # noqa: ANN401
     """Serve the portal after ``arrange`` set its sources, and open Home at ``NOW`` in the browser's zone."""
     ends: list[Callable[[], None]] = []
 
@@ -109,8 +109,8 @@ def _busy(sources: Sources) -> None:
     sources.datasets = [SOIL, {**SOIL, "dataset": "lots", "status": "red", "domain": "Seeds", "open_alerts": 2}]
 
 
-def test_the_blocks_show_the_persons_day_the_next_runs_the_domains_and_the_name(opened: Opened) -> None:
-    page, _ = opened(_busy)
+def test_the_blocks_show_the_persons_day_the_next_runs_the_domains_and_the_name(home_opened: HomeOpened) -> None:
+    page, _ = home_opened(_busy)
     expect(_card(page, "greeting")).to_have_text("Good morning, Ana Moss")
     runs = _card(page, "next").locator("li")
     expect(runs).to_have_count(2)
@@ -138,8 +138,8 @@ def test_the_blocks_show_the_persons_day_the_next_runs_the_domains_and_the_name(
     assert page.console == []
 
 
-def test_another_zone_has_another_day(opened: Opened) -> None:
-    page, _ = opened(_busy, zone="Asia/Tokyo")  # 19:00 there; the day began at 15:00 UTC the day before
+def test_another_zone_has_another_day(home_opened: HomeOpened) -> None:
+    page, _ = home_opened(_busy, zone="Asia/Tokyo")  # 19:00 there; the day began at 15:00 UTC the day before
     expect(_card(page, "greeting")).to_have_text("Good evening, Ana Moss")
     events = _card(page, "events").locator("li")
     expect(events).to_have_count(6)  # the run of 02:30 UTC is of this day too
@@ -152,8 +152,8 @@ def _nothing(sources: Sources) -> None:
     sources.api.jobs, sources.api.runs, sources.datasets = [], {}, []
 
 
-def test_sources_that_hold_nothing_say_none_and_no_domain_has_no_card(opened: Opened) -> None:
-    page, _ = opened(_nothing)
+def test_sources_that_hold_nothing_say_none_and_no_domain_has_no_card(home_opened: HomeOpened) -> None:
+    page, _ = home_opened(_nothing)
     expect(_card(page, "next-runs")).to_contain_text("This project has no job.")
     expect(_card(page, "today")).to_contain_text("Nothing started or ended today in Jobs and Runs.")
     expect(_card(page, "health")).to_have_count(0)
@@ -169,16 +169,16 @@ def test_sources_that_hold_nothing_say_none_and_no_domain_has_no_card(opened: Op
         ([cron("0 0 9 L * ?")], "No next run is known."),
     ],
 )
-def test_why_no_run_is_next(opened: Opened, schedules: list[Any], said: str) -> None:
+def test_why_no_run_is_next(home_opened: HomeOpened, schedules: list[Any], said: str) -> None:
     def arrange(sources: Sources) -> None:
         sources.api.jobs = [job(n, f"Bed {n}", None, cron) for n, cron in enumerate(schedules)]
         sources.api.runs = {n: [] for n in range(len(schedules))}
 
-    page, _ = opened(arrange)
+    page, _ = home_opened(arrange)
     expect(_card(page, "next-runs")).to_contain_text(said)
 
 
-def test_a_day_that_was_not_read_whole_says_from_when_and_never_none(opened: Opened) -> None:
+def test_a_day_that_was_not_read_whole_says_from_when_and_never_none(home_opened: HomeOpened) -> None:
     def arrange(sources: Sources) -> None:
         sources.api.jobs = [job(1, "Water the beds", None)]
         sources.api.runs = {1: [run(n, 1, "TERMINATED", "SUCCESS", n / 40) for n in range(1, 300)]}
@@ -186,7 +186,7 @@ def test_a_day_that_was_not_read_whole_says_from_when_and_never_none(opened: Ope
         _short(sink, "spring", NOW - timedelta(days=2), "succeeded")
         sink.path.write_text(sink.path.read_text(encoding="utf-8") + "no event\n", encoding="utf-8")
 
-    page, _ = opened(arrange)
+    page, _ = home_opened(arrange)
     notes = _card(page, "today-notes")
     expect(notes).to_contain_text("The latest 8 of at least ")
     expect(notes).to_contain_text("Covers from 04:30: runs of Water the beds that started before may be missing.")
@@ -194,38 +194,38 @@ def test_a_day_that_was_not_read_whole_says_from_when_and_never_none(opened: Ope
     expect(_card(page, "events").locator("li")).to_have_count(8)
 
 
-def test_a_partial_day_with_nothing_in_it_is_not_an_empty_one(opened: Opened) -> None:
+def test_a_partial_day_with_nothing_in_it_is_not_an_empty_one(home_opened: HomeOpened) -> None:
     def arrange(sources: Sources) -> None:
         _nothing(sources)
         path = sources.project / DEFAULT_PATH
         path.parent.mkdir(parents=True)
         path.write_text("no event\n", encoding="utf-8")
 
-    page, _ = opened(arrange)
+    page, _ = home_opened(arrange)
     expect(_card(page, "today")).to_contain_text("No start or end of today was read.")
     expect(_card(page, "today")).not_to_contain_text("Nothing started")
 
 
-def test_a_capped_job_list_never_says_that_no_run_is_next(opened: Opened) -> None:
+def test_a_capped_job_list_never_says_that_no_run_is_next(home_opened: HomeOpened) -> None:
     def arrange(sources: Sources) -> None:
         sources.api.jobs = [job(n, f"Bed {n}", None) for n in range(60)]
         sources.api.runs = {n: [] for n in range(60)}
 
-    page, _ = opened(arrange)
+    page, _ = home_opened(arrange)
     expect(_card(page, "next-runs")).to_contain_text("No next run among the first 50 jobs.")
     expect(_card(page, "next-notes")).to_contain_text("Only the first 50 jobs were read")
     expect(_card(page, "today")).to_contain_text("No start or end of today was read.")
 
 
 def test_sources_that_fail_are_named_and_no_error_text_shows_in_the_blocks(
-    opened: Opened, monkeypatch: pytest.MonkeyPatch
+    home_opened: HomeOpened, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def arrange(sources: Sources) -> None:
         monkeypatch.setattr(sources.api, "list", sources.fail)
         monkeypatch.setattr(runs_panel, "read_runs", lambda _path: sources.fail())
         sources.failing = True
 
-    page, _ = opened(arrange)
+    page, _ = home_opened(arrange)
     expect(_card(page, "next-runs")).to_contain_text("Jobs could not be read.")
     expect(_card(page, "today-notes").locator("li")).to_have_text(
         ["Jobs could not be read.", "Runs could not be read."]
@@ -237,9 +237,9 @@ def test_sources_that_fail_are_named_and_no_error_text_shows_in_the_blocks(
 
 
 def test_a_refresh_that_fails_after_a_good_one_keeps_the_blocks_and_says_so(
-    opened: Opened, monkeypatch: pytest.MonkeyPatch
+    home_opened: HomeOpened, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    page, harness = opened(_busy)
+    page, harness = home_opened(_busy)
     expect(_card(page, "events").locator("li")).to_have_count(4)
     sources = harness.sources
     monkeypatch.setattr(sources.api, "list", sources.fail)
@@ -256,14 +256,14 @@ def test_a_refresh_that_fails_after_a_good_one_keeps_the_blocks_and_says_so(
     expect(_card(page, "health").locator("tbody tr")).to_have_count(2)
 
 
-def test_an_answer_from_before_midnight_says_nothing_of_today(opened: Opened) -> None:
-    page, _ = opened(_nothing, at=timedelta(hours=20))  # 03:00 the next day for the person
+def test_an_answer_from_before_midnight_says_nothing_of_today(home_opened: HomeOpened) -> None:
+    page, _ = home_opened(_nothing, at=timedelta(hours=20))  # 03:00 the next day for the person
     expect(_card(page, "today-notes")).to_contain_text("Jobs was read last Wed 07:00, before today began.")
     expect(_card(page, "today")).to_contain_text("No start or end of today was read.")
 
 
 def test_home_paints_and_the_blocks_say_not_read_yet_while_the_jobs_are_read(
-    opened: Opened, monkeypatch: pytest.MonkeyPatch
+    home_opened: HomeOpened, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     release = threading.Event()
 
@@ -273,7 +273,7 @@ def test_home_paints_and_the_blocks_say_not_read_yet_while_the_jobs_are_read(
         monkeypatch.setattr(sources.api, "list", lambda **kw: release.wait(120) and listed(**kw))
 
     try:
-        page, harness = _open_unsettled(opened, arrange)
+        page, harness = _open_unsettled(home_opened, arrange)
         expect(page.locator("[data-card=stability]")).to_be_visible()  # the figures are there
         expect(page.locator("[data-test=next-runs]")).to_contain_text("Jobs has not been read yet.")
         expect(page.locator("[data-test=today-notes]")).to_contain_text("Jobs has not been read yet.")
@@ -285,11 +285,11 @@ def test_home_paints_and_the_blocks_say_not_read_yet_while_the_jobs_are_read(
     expect(page.locator("[data-test=events] li")).to_have_count(4)
 
 
-def _open_unsettled(opened: Opened, arrange: Callable[[Sources], None]) -> tuple[Any, NowHarness]:
+def _open_unsettled(home_opened: HomeOpened, arrange: Callable[[Sources], None]) -> tuple[Any, NowHarness]:
     """Open Home without waiting for its queue, which waits for the jobs."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(Page, "ready", lambda _self: None)
-        page, harness = opened(arrange)
+        page, harness = home_opened(arrange)
     return page.page, harness
 
 
@@ -304,8 +304,8 @@ def _calls_of_a_press(page: Page, harness: NowHarness) -> tuple[int, ...]:
     return tuple(after - was for after, was in zip(harness.sources.reads, before, strict=True))
 
 
-def test_a_refresh_of_home_makes_the_calls_it_made_without_the_blocks(opened: Opened) -> None:
-    page, harness = opened(_busy, before=lambda h: setattr(h.front.summaries, "panels_wait", 60))
+def test_a_refresh_of_home_makes_the_calls_it_made_without_the_blocks(home_opened: HomeOpened) -> None:
+    page, harness = home_opened(_busy, before=lambda h: setattr(h.front.summaries, "panels_wait", 60))
     expect(_card(page, "next").locator("li")).to_have_count(2)
     asked: list[str] = []
     page.page.on("request", lambda r: asked.append(r.url.removeprefix(harness.url)))
@@ -316,28 +316,28 @@ def test_a_refresh_of_home_makes_the_calls_it_made_without_the_blocks(opened: Op
     assert all(with_blocks)  # the figures and the queue do read
 
 
-def test_a_panel_that_is_not_set_up_is_said_quietly(opened: Opened) -> None:
-    page, _ = opened(config=PortalConfig())
+def test_a_panel_that_is_not_set_up_is_said_quietly(home_opened: HomeOpened) -> None:
+    page, _ = home_opened(config=PortalConfig())
     expect(_card(page, "next-runs")).to_contain_text("Jobs is not set up in this project.")
     expect(_card(page, "today")).to_contain_text("Nothing started or ended today in Runs.")
     expect(_card(page, "today-notes")).to_have_text("Jobs is not set up in this project.")
     expect(_card(page, "health")).to_have_count(0)
 
 
-def test_a_wrong_setting_is_not_said_to_be_missing_and_its_value_is_not_repeated(opened: Opened) -> None:
+def test_a_wrong_setting_is_not_said_to_be_missing_and_its_value_is_not_repeated(home_opened: HomeOpened) -> None:
     wrong = PortalConfig(profile="free", warehouse="wh1", tables={"monitoring": {"scope": "watering can"}})
-    page, _ = opened(config=wrong)
+    page, _ = home_opened(config=wrong)
     expect(_card(page, "health")).to_contain_text("Stability could not be read.")
     expect(_card(page, "health")).not_to_contain_text("watering can")
 
 
-def test_without_a_name_the_greeting_has_none(opened: Opened) -> None:
-    page, _ = opened(before=lambda h: setattr(h.front, "local", Identity("ana@example.com")))
+def test_without_a_name_the_greeting_has_none(home_opened: HomeOpened) -> None:
+    page, _ = home_opened(before=lambda h: setattr(h.front, "local", Identity("ana@example.com")))
     expect(_card(page, "greeting")).to_have_text("Good morning")
 
 
-def test_blocks_that_cannot_be_loaded_say_so_and_blocks_on_screen_stay(opened: Opened) -> None:
-    page, _ = opened(_busy)
+def test_blocks_that_cannot_be_loaded_say_so_and_blocks_on_screen_stay(home_opened: HomeOpened) -> None:
+    page, _ = home_opened(_busy)
     expect(_card(page, "next").locator("li")).to_have_count(2)
     page.page.route("**/api/panels/home/now", lambda route: route.abort())
     page.page.evaluate("() => window.dispatchEvent(new Event('portal-read-again'))")
