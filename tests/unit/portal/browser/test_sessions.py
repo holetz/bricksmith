@@ -213,7 +213,9 @@ def test_worktrees_that_could_not_be_listed_are_said_and_the_sessions_stay(page:
     expect(page.page.locator("[data-test=session]")).to_have_count(5)
     expect(page.page.locator("[data-test=unread]")).to_contain_text("Git worktrees: git did not answer in 10 s")
     figures = page.page.locator("[data-test=figures] .kpi")
-    expect(figures.nth(2)).to_contain_text("at least 1 of at least 1")
+    expect(figures.nth(2).locator(".kpi-value")).to_have_text("at least 1")
+    expect(figures.nth(2)).to_contain_text("in use")
+    expect(figures.nth(2)).not_to_contain_text(" of ")
     expect(page.page.locator("[data-test=worktrees]")).to_contain_text("some worktrees could not be listed")
     assert violations(page.page) == []
     page.shot("sessions-worktrees-unread")

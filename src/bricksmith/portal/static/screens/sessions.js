@@ -49,7 +49,7 @@ function Figures({ data, roots, used, partial, unlisted }) {
   return html`<${KpiRow} data-test="figures">
     <${Kpi} label="Active" value=${atLeast(data.counts.active, partial) ?? "—"} text=${partial && !data.counts.active ? UNSURE : "writing or updated moments ago"} />
     <${Kpi} label="Idle" value=${atLeast(data.counts.idle, partial) ?? "—"} text=${[partial && !data.counts.idle ? UNSURE : "", ended].filter(Boolean).join(" · ")} />
-    <${Kpi} label="Worktrees" value=${`${atLeast(used, partial) ?? "—"} of ${atLeast(roots.length, unlisted)}`} unit="in use" text="with at least one session" />
+    <${Kpi} label="Worktrees" value=${`${atLeast(used, partial) ?? "—"}${unlisted ? "" : ` of ${roots.length}`}`} unit="in use" text="with at least one session" />
     <${Kpi} label="Tokens" value=${sum(tokens, compact)} text="all listed sessions that report them" />
     <${Kpi} label="Cost" value=${sum(cost, money)} text="all listed sessions that report it" />
   <//>`;

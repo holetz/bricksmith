@@ -539,7 +539,7 @@ export function whatWaits(panels, inbox, trouble = "") {
     loading ? `${plural(loading, "panel")} still loading` : "",
     ...troubles,
   ].filter(Boolean).join(", ") || (list ? "nothing waits" : "nothing waits in the panels' summaries");
-  const count = waiting ? `${waiting > 99 ? 99 : waiting}${gaps || waiting > 99 ? "+" : ""}` : gaps ? "?" : "";
+  const count = waiting ? `${waiting > 99 ? 99 : waiting}${partial || waiting > 99 ? "+" : ""}` : gaps ? "?" : "";
   return { waiting, partial, unread, cut, words, count };
 }
 

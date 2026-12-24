@@ -344,6 +344,31 @@ def test_a_list_that_never_answered_leaves_the_count_of_the_summaries_as_a_floor
     expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "unknown")
 
 
+class Slow(Bench):
+    """A panel whose first summary does not end until ``gate`` opens."""
+
+    gate = threading.Event()
+
+    def summary(self, ctx: PortalContext) -> Summary:
+        self.gate.wait(30)
+        return super().summary(ctx)
+
+
+@pytest.mark.parametrize("greenhouse", [lambda: [Bench("seeds", "attention", 3), Slow("climate")]], indirect=True)
+def test_the_badge_is_a_floor_while_a_panel_loads(page: Page) -> None:
+    Slow.gate.clear()
+    try:
+        page.sign_in("#/seeds")
+        bell = page.page.locator("[data-test=notices]")
+        expect(bell).to_have_attribute("aria-label", "Notices: at least 3 items waiting, 1 panel still loading")
+        expect(bell.locator(".top-count")).to_have_text("3+")
+        Slow.gate.set()
+        expect(bell).to_have_attribute("aria-label", "Notices: 3 items waiting", timeout=15_000)
+        expect(bell.locator(".top-count")).to_have_text("3")
+    finally:
+        Slow.gate.set()
+
+
 @pytest.mark.parametrize("greenhouse", [lambda: [Bench("seeds", "attention", 1), Warehouse()]], indirect=True)
 def test_a_panel_that_is_not_set_up_changes_neither_the_bell_nor_home(page: Page) -> None:
     page.sign_in()
