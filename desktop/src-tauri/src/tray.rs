@@ -11,7 +11,7 @@ use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, 
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
 
-use crate::state::{self, PanelRow, TrayState};
+use crate::state::{self, PanelRow, Summary, TrayState};
 
 const TRAY_ID: &str = "bricksmith";
 pub const MENU_SUMMARY: &str = "summary";
@@ -91,6 +91,7 @@ fn icon_bytes(state: TrayState) -> &'static [u8] {
         "tray-attention.png" => include_bytes!("../icons/tray-attention.png"),
         "tray-critical.png" => include_bytes!("../icons/tray-critical.png"),
         "tray-running.png" => include_bytes!("../icons/tray-running.png"),
+        "tray-unknown.png" => include_bytes!("../icons/tray-unknown.png"),
         _ => include_bytes!("../icons/tray-offline.png"),
     }
 }
@@ -137,7 +138,7 @@ pub fn build(app: &AppHandle, autostart: bool) -> tauri::Result<()> {
     )?;
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(Image::from_bytes(icon_bytes(TrayState::Offline))?)
-        .tooltip(state::tooltip(TrayState::Offline, ""))
+        .tooltip(state::tooltip(None, ""))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(on_menu_event)
@@ -161,20 +162,20 @@ pub fn build(app: &AppHandle, autostart: bool) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Shows a state on the icon, the tooltip and the title. Call on the main thread.
-pub fn show_state(app: &AppHandle, tray_state: TrayState, project: &str, muted: bool) {
+/// Shows a reading on the icon, the tooltip and the title. Call on the main thread.
+pub fn show_state(app: &AppHandle, summary: Option<&Summary>, project: &str, muted: bool) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
-    if let Ok(icon) = Image::from_bytes(icon_bytes(tray_state)) {
+    if let Ok(icon) = Image::from_bytes(icon_bytes(state::tray_state(summary))) {
         let _ = tray.set_icon(Some(icon));
     }
-    let mut tip = state::tooltip(tray_state, project);
+    let mut tip = state::tooltip(summary, project);
     if muted {
         tip.push_str(" (notifications muted)");
     }
     let _ = tray.set_tooltip(Some(tip));
-    let _ = tray.set_title(state::title(tray_state));
+    let _ = tray.set_title(state::title(summary));
 }
 
 /// Lists the panels in the go-to-screen submenu. Nothing happens when the list is what is
@@ -305,9 +306,16 @@ mod tests {
             TrayState::Attention,
             TrayState::Critical(2),
             TrayState::Running,
+            TrayState::Unknown,
             TrayState::Offline,
         ] {
             assert!(Image::from_bytes(icon_bytes(s)).is_ok(), "{s:?}");
+            let other = s != TrayState::Offline;
+            assert_eq!(
+                icon_bytes(s) != icon_bytes(TrayState::Offline),
+                other,
+                "{s:?}"
+            );
         }
     }
 }

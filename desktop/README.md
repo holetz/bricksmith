@@ -14,14 +14,16 @@ summary to color the tray icon. It is derived from quenching-desktop (MIT); see 
 
   | Portal state | Tray | Icon |
   | --- | --- | --- |
-  | `ok`, `unknown` | all clear | teal disc |
+  | `ok` | all clear | teal disc |
   | `attention` | needs attention | amber triangle |
   | `critical` | critical, with the waiting count in the tooltip (and beside the icon where the tray shows text) | red diamond |
   | `running` | running | blue ring |
+  | `unknown`, or a word the app does not know | not known, with how many panels could not be read, were read in part or still load | gray square with a question mark |
   | no answer, starting, failed | offline | gray crossed ring |
 
   Each state has its own shape and its own words in the tooltip, so color never carries it alone.
-  `unknown` counts as all clear: a panel that cannot read explains why on its own screen.
+  What was not read is named in every state and makes the critical count a floor: *at least 3 items*
+  in the tooltip, `3+` beside the icon.
 - **Summary window.** A left click (Windows) or **Show summary** (the first menu item: on Linux the
   AppIndicator opens the menu on any click) opens a compact window with the overall state and one
   row per panel. Choosing a row opens that screen in the main window.

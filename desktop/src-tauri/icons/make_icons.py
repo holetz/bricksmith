@@ -4,8 +4,8 @@
 The app mark is a rounded tile in the DESIGN.md primary teal carrying two light bricks. The tray
 icons are one per state, and each state has its own shape as well as its own color, so color never
 carries the state alone: all clear is a filled disc, attention a triangle, critical a diamond,
-running a ring and offline a ring crossed by a bar. Run from anywhere: ``python3 make_icons.py``;
-it writes beside itself.
+running a ring, unknown a square with a question mark and offline a ring crossed by a bar.
+Run from anywhere: ``python3 make_icons.py``; it writes beside itself.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ AMBER: Color = (0xB4, 0x53, 0x09)
 RED: Color = (0xB9, 0x1C, 0x1C)
 BLUE: Color = (0x1D, 0x4E, 0xD8)
 GRAY: Color = (0x78, 0x71, 0x6C)
+STONE: Color = (0x57, 0x53, 0x4E)
 WHITE: Color = (0xFF, 0xFF, 0xFF)
 
 
@@ -72,10 +73,28 @@ def _ring(u: float, v: float) -> Pixel:
     return (*BLUE, 255) if 0.55 < r < 0.9 else CLEAR  # noqa: PLR2004
 
 
+def _question(u: float, v: float) -> Pixel:
+    corner = 0.3
+    edge = math.hypot(max(abs(u) - (0.88 - corner), 0.0), max(abs(v) - (0.88 - corner), 0.0))
+    if edge > corner:
+        return CLEAR
+    r, turn = math.hypot(u, v + 0.22), math.atan2(v + 0.22, u)
+    hook = 0.2 < r < 0.42 and not math.pi / 2 < turn < math.pi * 0.95  # noqa: PLR2004 - open at its lower left
+    stem = abs(u) < 0.11 and (0.1 < v < 0.36 or 0.48 < v < 0.68)  # noqa: PLR2004
+    return (*WHITE, 255) if edge > corner - 0.1 or hook or stem else (*STONE, 255)
+
+
 def _offline(u: float, v: float) -> Pixel:
     r = math.hypot(u, v)
     bar = abs(u - v) < 0.18 and r < 0.9  # noqa: PLR2004
     return (*GRAY, 255) if bar or 0.6 < r < 0.9 else CLEAR  # noqa: PLR2004
+
+
+#: The tray icon of each state.
+TRAY: dict[str, Callable[[float, float], Pixel]] = {
+    "ok": _disc, "attention": _triangle, "critical": _diamond, "running": _ring,
+    "unknown": _question, "offline": _offline,
+}  # fmt: skip
 
 
 def rgba(size: int, shape: Callable[[float, float], Pixel]) -> bytes:
@@ -117,9 +136,7 @@ def main() -> None:
     for name, size in (("32x32.png", 32), ("128x128.png", 128), ("128x128@2x.png", 256), ("icon.png", 512)):
         (HERE / name).write_bytes(png(size, _app))
     (HERE / "icon.ico").write_bytes(ico([16, 32, 48, 256]))
-    for state, shape in (
-        ("ok", _disc), ("attention", _triangle), ("critical", _diamond), ("running", _ring), ("offline", _offline),
-    ):  # fmt: skip
+    for state, shape in TRAY.items():
         (HERE / f"tray-{state}.png").write_bytes(png(64, shape))
 
 
