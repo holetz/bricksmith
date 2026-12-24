@@ -66,7 +66,7 @@ function Glossary({ data, query }) {
     ${partial ? html`<div class="notice" role="status" data-test="skipped"><span>${plural(data.skipped, "entry", "entries")} of
       docs/glossary.md could not be read as a term, so this is not all of it: ${SHAPE}.</span></div>` : null}
     ${shown.length ? html`<ul class="terms" data-test="terms">${shown.map((t, i) => html`<li key=${`${i} ${t.term}`}>
-      <strong>${inline(t.term)}</strong> · ${inline(t.definition)}</li>`)}</ul>`
+      <p><strong>${inline(t.term)}</strong> · ${inline(t.definition)}</p></li>`)}</ul>`
       : html`<div class="state-view empty" data-test="no-term" role="status">${!data.terms.length
         ? `No term was read from docs/glossary.md${partial ? "." : `: ${SHAPE}.`}`
         : `No term ${partial ? "that was read " : ""}matches “${query.trim()}”.`}</div>`}

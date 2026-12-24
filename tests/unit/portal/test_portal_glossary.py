@@ -86,6 +86,23 @@ def test_an_address_with_parentheses_leaves_nothing_behind(tmp_path: Path) -> No
     assert glossary.read(tmp_path)["terms"] == [{"term": "Bud", "definition": "see here and there."}]
 
 
+def test_numbered_and_set_in_lists_are_read_and_a_comment_mark_in_a_text_hides_nothing(tmp_path: Path) -> None:
+    text = "## Terms ##\n\n  * **Bud** — opens with `<!--` in code.\n\n1. **Sap** — a juice. <!-- aside -->\n"
+    _write(tmp_path, text + "2) Bark\n")
+    found = glossary.read(tmp_path)
+    assert [(e["term"], e["definition"]) for e in found["terms"]] == [
+        ("Bud", "opens with `<!--` in code."),
+        ("Sap", "a juice."),
+    ]
+    assert found["skipped"] == 1
+
+
+def test_a_long_line_of_marks_is_read_at_once(tmp_path: Path) -> None:
+    for mark in ("[", "<!--", " "):
+        _write(tmp_path, "# " + mark * 25_000 + "x\n* **Bud** — " + mark * 25_000 + "x\n")
+        assert [e["term"] for e in glossary.read(tmp_path)["terms"]] == ["Bud"]
+
+
 def test_no_file_is_no_glossary(tmp_path: Path) -> None:
     assert glossary.read(tmp_path) == {"present": False, "terms": [], "skipped": 0}
     (tmp_path / "docs").write_text("a file where the folder would be")

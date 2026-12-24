@@ -24,16 +24,17 @@ if TYPE_CHECKING:
 PATH = "docs/glossary.md"
 MAX_BYTES = 256 * 1024
 
-_HEADING = re.compile(r"^(#{1,6})\s+(.*?)[\s#]*$")
+_HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _FENCE = re.compile(r"^\s{0,3}(```|~~~)")
-_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
-_ITEM = re.compile(r"^[-*+]\s+(.*)$")
+# a comment opens a line and may span several, or opens and closes inside one: "<!--" in the middle of a text is text
+_COMMENT = re.compile(r"^[ \t]*<!--.*?(?:-->|\Z)|<!--(?:(?!<!--)[^\n])*?-->", re.DOTALL | re.MULTILINE)
+_ITEM = re.compile(r"^(?:[-*+]|\d{1,9}[.)])\s+(.*)$")
 _NESTED = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _OPENS = ("**", "__", "[")
 _TERM = re.compile(r"^(?:\*\*(.+?)\*\*|__(.+?)__|\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\))\s*(.*)$")
 _SEPARATOR = re.compile(r"^(?:[\u2014\u2013:]|--?(?=\s))\s*")
 # an address may hold one level of parentheses ("Bud_(botany)")
-_LINK = re.compile(r"\[([^\]]+)\]\(((?:[^()]|\([^()]*\))*)\)")
+_LINK = re.compile(r"\[([^\[\]]+)\]\(((?:[^()]|\([^()]*\))*)\)")
 
 
 class Unreadable(Exception):  # noqa: N818 - a signal carrying the reason the screen shows
@@ -99,7 +100,7 @@ def _terms_section(lines: list[str]) -> list[str] | None:
     for line in lines:
         heading = _HEADING.match(line)
         if not level:
-            if heading and heading.group(2).casefold() == "terms":
+            if heading and heading.group(2).rstrip(" \t#").casefold() == "terms":
                 level = len(heading.group(1))
         elif heading and len(heading.group(1)) <= level:
             break
@@ -113,7 +114,8 @@ def _blocks(lines: list[str]) -> Iterator[tuple[str, str]]:
     item: list[str] = []
     blank, table = False, 0
     for line in [*lines, "#"]:
-        found = _ITEM.match(line)
+        # the first item of a list may be set in by up to three spaces; after it, a set-in line belongs to the item
+        found = _ITEM.match(line if item or line.startswith("    ") else line.lstrip(" "))
         indented = line[:1] in (" ", "\t")
         ends = found or _HEADING.match(line) or line == "#" or line.startswith(("|", ">")) or (blank and not indented)
         if item and ends and line.strip():

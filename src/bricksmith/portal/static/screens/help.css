@@ -37,9 +37,8 @@
   font: 700 11px/18px var(--font); text-align: center; white-space: nowrap;
 }
 .help .glossary .terms { list-style: none; margin: 0; padding: 0; }
-.help .glossary .terms li {
-  padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.5; max-width: 90ch; overflow-wrap: anywhere;
-}
+.help .glossary .terms li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.5; }
+.help .glossary .terms p { max-width: 90ch; margin: 0; overflow-wrap: anywhere; }
 .help .glossary .terms li:first-child { border-top: 0; }
 .help .glossary .btn { align-self: flex-start; }
 .help .entries { list-style: none; margin: 0; padding: 0; }
