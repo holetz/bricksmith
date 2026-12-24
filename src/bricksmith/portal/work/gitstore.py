@@ -245,7 +245,7 @@ class GitStoreSource:
             stage=self._stage(front, sections, tasks, archived=path.startswith("specs/archive/")),
             stage_derived=True,
             epic=None if epic is None else str(epic),
-            is_epic=front.get("workItemType") == "epic" or bool(self._members(sections)),
+            is_epic="epic" in (front.get("workItemType"), front.get("level")) or bool(self._members(sections)),
             records=records,
             rank=level if isinstance(level, int) else None,
             complexity=complexity_of(front),
