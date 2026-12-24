@@ -80,11 +80,54 @@ def test_a_count_read_in_part_is_a_floor_in_the_window(window: Any) -> None:  # 
     assert page.locator("#panels .badge").all_inner_texts() == ["3+", "2"]
 
 
+DASH = "\u2013"
+UNSET = _row("costs", "unknown", unset=True, reason="no SQL warehouse: set [portal] warehouse")
+THREE_CASES = [
+    ({"tray": "clear"}, "all clear", (_row("stock", "ok"), UNSET), ["ok", "not set up"]),
+    (
+        {"tray": "unknown"},
+        "not known: 1 panel could not be read",
+        (_row("orders", "unknown", unread=True, reason="timed out"), UNSET),
+        ["not known", "not set up"],
+    ),
+    ({"tray": "unset"}, "nothing is set up", (UNSET,), ["not set up"]),
+]
+
+
+@pytest.mark.parametrize(("tray", "label", "rows", "words"), THREE_CASES)
+def test_a_panel_that_is_not_set_up_is_listed_as_such_in_neutral(
+    window: Any,  # noqa: ANN401
+    tray: dict[str, object],
+    label: str,
+    rows: tuple[dict[str, object], ...],
+    words: list[str],
+) -> None:
+    page = window(_snapshot(tray, label, None, *rows))
+    assert page.locator("#state-label").inner_text() == label
+    titles = page.locator("#panels li button > span:nth-child(2)").all_inner_texts()
+    assert [title.split(" — ")[1] for title in titles] == words
+    last = page.locator("#panels li").last
+    assert "set [portal] warehouse" in last.inner_text()
+    assert last.locator(".badge").inner_text() == DASH
+    neutral = _color(page, "#panels li:last-child .badge")
+    looks = page.evaluate("""() => ['ok', 'unknown', 'attention', 'critical', 'running'].map((state) => {
+        const badge = document.body.appendChild(document.createElement('span'));
+        badge.className = 'badge s-' + state;
+        const color = getComputedStyle(badge).backgroundColor;
+        badge.remove();
+        return color;
+    })""")
+    assert neutral not in looks
+    if tray == {"tray": "unset"}:
+        assert page.locator("#state-badge").inner_text() == DASH
+        assert _color(page, "#state-badge") == neutral
+
+
 def test_the_committed_icons_are_what_the_script_draws() -> None:
     drawn = runpy.run_path(str(ICONS / "make_icons.py"))
     shapes = drawn["TRAY"]
     images = {name: drawn["png"](64, shape) for name, shape in shapes.items()}
-    assert "unknown" in images
+    assert {"unknown", "unset"} <= set(images)
     assert len(set(images.values())) == len(images)
     for name, image in images.items():
         assert (ICONS / f"tray-{name}.png").read_bytes() == image, name

@@ -25,7 +25,7 @@ from concurrent.futures import Future, wait
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.cache import Key, ReadCache
-from bricksmith.portal.panel import Summary, heaviest
+from bricksmith.portal.panel import Summary, aggregate
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection
@@ -136,14 +136,8 @@ class Summaries:
         self.cache.invalidate(lambda key: key.monitor == panel_id, monitors=(panel_id,))
 
     def aggregate(self, ctx: PortalContext, wait_seconds: float) -> dict[str, Any]:
-        """Return what the tray reads: the heaviest state, the items waiting in all, and each panel's summary."""
-        found = self.collect(ctx, wait_seconds)
-        rows = [{"id": p.id, "title": p.title, **found[p.id]} for p in self.registry.panels]
-        return {
-            "state": heaviest([r["state"] for r in rows]),
-            "waiting": sum(r["waiting"] for r in rows),
-            "panels": rows,
-        }
+        """Return what the tray reads (:func:`bricksmith.portal.panel.aggregate`), with the wait of :meth:`collect`."""
+        return aggregate(self.registry.panels, self.collect(ctx, wait_seconds))
 
 
 __all__ = ["PENDING_TEXT", "READ", "Summaries", "pending"]

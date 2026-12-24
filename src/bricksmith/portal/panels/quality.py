@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.guards import Refused
 from bricksmith.errors import ConfigError
-from bricksmith.portal.panel import Action, Panel, Summary
+from bricksmith.portal.panel import Action, Panel, Summary, WrongSetting
 from bricksmith.quality import dimensions, measures
 
 if TYPE_CHECKING:
@@ -40,7 +40,7 @@ def _declaration(ctx: PortalContext) -> dimensions.Declaration | str:
         measures.parse(table)
         return dimensions.parse(table)
     except ConfigError as error:
-        return str(error)
+        return WrongSetting(error)
 
 
 def _inside(project: Path, ref: str) -> Path | None:

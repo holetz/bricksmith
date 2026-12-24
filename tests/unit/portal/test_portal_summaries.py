@@ -88,7 +88,7 @@ def test_a_slow_panel_is_pending_within_the_deadline_and_cached_once_it_answers(
     found = summaries.collect(_ctx(), 0.2)
     assert found["slow"] == {
         "state": "unknown", "waiting": 0, "text": PENDING_TEXT, "source": "fake", "reason": "", "unread": True,
-        "partial": False, "pending": True,
+        "partial": False, "unset": False, "pending": True,
     }  # fmt: skip
     assert found["fast"]["state"] == "attention"
     assert "pending" not in found["fast"]
@@ -154,7 +154,7 @@ def test_the_aggregate_takes_the_heaviest_state_and_the_waiting_count() -> None:
     summaries = Summaries(Registry([Counted("a", "attention"), Counted("b"), Gated("c", gate)]), wait_for=settle(1))
     aggregate = summaries.aggregate(_ctx(), 0.2)
     assert aggregate["state"] == "attention"
-    assert aggregate["waiting"] == 2
+    assert (aggregate["waiting"], aggregate["set_up"]) == (2, 3)  # one that still loads was asked
     assert [row["id"] for row in aggregate["panels"]] == ["a", "b", "c"]
     assert aggregate["panels"][2]["pending"] is True
     gate.set()

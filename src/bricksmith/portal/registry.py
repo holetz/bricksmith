@@ -19,7 +19,7 @@ import traceback
 from importlib.metadata import entry_points
 from typing import TYPE_CHECKING, Any
 
-from bricksmith.portal.panel import SECTIONS, Panel, Summary, check, heaviest, weight
+from bricksmith.portal.panel import SECTIONS, Panel, Summary, WrongSetting, aggregate, check, weight
 from bricksmith.portal.reasons import short_reason
 
 if TYPE_CHECKING:
@@ -88,6 +88,11 @@ def _unread(error: Exception, panel: Panel, what: str) -> str:
     return f"the {what} failed: {short_reason(error, panel.id)}"
 
 
+def _set_up(panel: Panel, reason: str) -> bool:
+    """Tell a panel that somebody set up and cannot answer (``reason`` says why) from one that is not set up."""
+    return isinstance(panel, Broken) or isinstance(reason, WrongSetting)
+
+
 class Registry:
     """The panels of one portal, in navigation order, with every call to a panel isolated."""
 
@@ -139,7 +144,8 @@ class Registry:
         try:
             reason = panel.available(ctx)
             if reason:
-                return Summary("unknown", source=panel.source, reason=reason, unread=isinstance(panel, Broken))
+                asked = _set_up(panel, reason)
+                return Summary("unknown", source=panel.source, reason=str(reason), unread=asked, unset=not asked)
             found = panel.summary(ctx)
             if not isinstance(found, Summary):
                 reason = "the panel's summary is not a Summary"
@@ -159,8 +165,8 @@ class Registry:
     def inbox(self, ctx: PortalContext) -> dict[str, list[dict[str, Any]]]:
         """Return ``items`` (what waits, heaviest state first) and ``unread`` (the panels whose items are not known).
 
-        An unread panel is ``{panel, title, reason}``: its inbox raised, or the panel itself could not be loaded. A
-        panel that is not set up in this project has no inbox to read and is in neither list.
+        An unread panel is ``{panel, title, reason}``: its inbox raised, what is declared for it is wrong, or the panel
+        itself could not be loaded. A panel that is not set up in this project has no inbox and is in neither list.
         """
         items: list[dict[str, Any]] = []
         unread: list[dict[str, Any]] = []
@@ -170,8 +176,8 @@ class Registry:
                 missing = panel.available(ctx)
                 if not missing:
                     items.extend([item.payload() for item in panel.inbox(ctx)])
-                elif isinstance(panel, Broken):
-                    reason = missing
+                elif _set_up(panel, missing):
+                    reason = str(missing)
             except Exception as error:  # noqa: BLE001 - one panel's failure is its own state, never the portal's
                 reason = _unread(error, panel, "inbox")
             if reason:
@@ -184,13 +190,8 @@ class Registry:
         return [{**p.describe(ctx), "summary": self.summary(p, ctx).payload()} for p in self.panels]
 
     def aggregate(self, ctx: PortalContext) -> dict[str, Any]:
-        """Return what the tray reads: the heaviest state, the items waiting in all, and each panel's summary."""
-        rows = [{"id": p.id, "title": p.title, **self.summary(p, ctx).payload()} for p in self.panels]
-        return {
-            "state": heaviest([r["state"] for r in rows]),
-            "waiting": sum(r["waiting"] for r in rows),
-            "panels": rows,
-        }
+        """Return what the tray reads (:func:`bricksmith.portal.panel.aggregate`), computing every summary now."""
+        return aggregate(self.panels, {p.id: self.summary(p, ctx).payload() for p in self.panels})
 
     def read(self, panel: Panel, name: str, ctx: PortalContext, query: dict[str, str]) -> Any:  # noqa: ANN401
         """Run one named read; raise :class:`KeyError` for an unknown read and :class:`Unavailable` when it cannot."""

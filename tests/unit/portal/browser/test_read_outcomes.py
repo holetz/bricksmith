@@ -342,3 +342,15 @@ def test_a_list_that_never_answered_leaves_the_count_of_the_summaries_as_a_floor
         "aria-label", "Notices: at least 1 item waiting, the last read failed"
     )
     expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "unknown")
+
+
+@pytest.mark.parametrize("greenhouse", [lambda: [Bench("seeds", "attention", 1), Warehouse()]], indirect=True)
+def test_a_panel_that_is_not_set_up_changes_neither_the_bell_nor_home(page: Page) -> None:
+    page.sign_in()
+    bell = page.page.locator("[data-test=notices]")
+    expect(bell).to_have_attribute("aria-label", "Notices: 1 item waiting")
+    expect(bell.locator(".top-count")).to_have_text("1")
+    expect(page.page.locator("[data-test=greeting-line]")).to_contain_text("· 1 item waits for you")
+    expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "ok")
+    found = page.page.evaluate("async () => (await fetch('/api/summary')).json()")
+    assert (found["state"], found["set_up"]) == ("attention", 1)

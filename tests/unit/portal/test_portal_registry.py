@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import InboxItem, Panel, PortalContext, Summary
 from bricksmith.portal.panels.about import PANEL as ABOUT
 from bricksmith.portal.registry import BUILTINS, Broken, Registry, Unavailable
@@ -112,7 +113,9 @@ def test_unavailable_and_failing_panels_answer_unknown_with_the_reason(portal_re
     missing, failing = registry.get("warehouse"), registry.get("failing")
     assert missing is not None
     assert failing is not None
-    assert registry.summary(missing, portal_registry_ctx) == Summary("unknown", reason="no warehouse configured")
+    assert registry.summary(missing, portal_registry_ctx) == Summary(
+        "unknown", reason="no warehouse configured", unset=True
+    )
     assert registry.summary(failing, portal_registry_ctx) == Summary(
         "unknown", reason="the summary failed: RuntimeError: boom", unread=True
     )
@@ -180,3 +183,52 @@ def test_a_multi_line_statement_error_becomes_one_short_reason_and_the_detail_st
     assert reason.startswith("the summary failed: table or view not found: a.b.c; ")
     assert "\n" not in reason
     assert "== SQL ==" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("panels", "state", "set_up", "waiting"),
+    [
+        (["ok", "missing"], "ok", 1, 0),
+        (["missing"], "unknown", 0, 0),
+        ([], "unknown", 0, 0),
+        (["ok", "failing"], "unknown", 2, 0),
+        (["missing", "failing"], "unknown", 1, 0),
+        (["missing", "waiting"], "attention", 1, 2),
+    ],
+)
+def test_a_panel_that_is_not_set_up_does_not_change_the_state(
+    portal_registry_ctx: PortalContext, panels: list[str], state: str, set_up: int, waiting: int
+) -> None:
+    class Fine(Panel):
+        id, title, section = "fine", "Fine", "data"
+
+    known = {"ok": Fine(), "missing": Missing(), "failing": Failing(), "waiting": Waiting()}
+    registry = Registry.load(builtins=ONLY_ABOUT, plugins=[Point(name, known[name]) for name in panels])
+    found = registry.aggregate(portal_registry_ctx)
+    assert (found["state"], found["set_up"], found["waiting"]) == (state, set_up, waiting)
+    assert [r["id"] for r in found["panels"] if r["unset"]] == ["warehouse"] * ("missing" in panels)
+
+
+WRONG = [
+    ("stability", {"monitoring": {"scope": "main.mon", "oops": 1}}),
+    ("model-monitoring", {"monitoring": {"scope": "main.mon", "serving": "yes"}}),
+    ("models", {"models": {"scopes": ["orchard"]}}),
+    ("bi", {"bi": {"oops": 1}}),
+    ("quality", {"quality": {"oops": 1}}),
+]
+
+
+@pytest.mark.parametrize(("panel_id", "tables"), WRONG)
+def test_a_panel_set_up_wrongly_is_not_known_and_never_not_set_up(
+    tmp_path: Path, panel_id: str, tables: dict[str, Any]
+) -> None:
+    registry = Registry.load(plugins=[], enabled=[panel_id])
+    [panel] = registry.panels
+    bare = PortalConfig(profile="free", warehouse="wh1")
+    summary = registry.summary(panel, PortalContext(tmp_path, bare))
+    assert (summary.state, summary.unset, summary.unread) == ("unknown", True, False)
+    ctx = PortalContext(tmp_path, PortalConfig(profile="free", warehouse="wh1", tables=tables))
+    summary = registry.summary(panel, ctx)
+    assert (summary.state, summary.unset, summary.unread) == ("unknown", False, True)
+    assert summary.reason
+    assert registry.inbox(ctx)["unread"] == [{"panel": panel_id, "title": panel.title, "reason": summary.reason}]

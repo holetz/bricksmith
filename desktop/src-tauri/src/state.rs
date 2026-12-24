@@ -1,4 +1,4 @@
-//! The portal's `/api/summary` as the tray shows it: one of six states, an icon, a tooltip and
+//! The portal's `/api/summary` as the tray shows it: one of seven states, an icon, a tooltip and
 //! the count beside the icon. Pure functions, tested alone.
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,8 @@ pub struct PanelRow {
     pub pending: bool,
     /// Only a part was read: `waiting` is a floor.
     pub partial: bool,
+    /// The panel is not set up in this project: nobody asked it, so it says nothing of the state.
+    pub unset: bool,
 }
 
 /// What `/api/summary` answers: the heaviest state, the items waiting and every panel's row.
@@ -26,6 +28,8 @@ pub struct PanelRow {
 pub struct Summary {
     pub state: String,
     pub waiting: u32,
+    /// How many panels of the project are set up; absent on an older portal, which does not say.
+    pub set_up: Option<u32>,
     pub panels: Vec<PanelRow>,
     pub project: String,
     pub at: String,
@@ -56,12 +60,14 @@ pub enum TrayState {
     Running,
     /// The portal answers and something it should say is not known: never the same as clear.
     Unknown,
+    /// No panel is set up in this project, so there is nothing to be clear about.
+    Unset,
     /// The portal is not answering: starting, failed, or the read did not come back.
     Offline,
 }
 
 /// Maps the summary to the tray. No summary is offline; only `ok` with every panel read is all
-/// clear; `unknown` and an unrecognised word are unknown.
+/// clear; `unknown` and an unrecognised word are unknown, unless no panel is set up at all.
 pub fn tray_state(summary: Option<&Summary>) -> TrayState {
     let Some(summary) = summary else {
         return TrayState::Offline;
@@ -70,6 +76,9 @@ pub fn tray_state(summary: Option<&Summary>) -> TrayState {
         "critical" => TrayState::Critical(summary.waiting),
         "attention" => TrayState::Attention,
         "running" => TrayState::Running,
+        "ok" | "unknown" if summary.set_up == Some(0) && gaps(summary).is_empty() => {
+            TrayState::Unset
+        }
         "ok" if gaps(summary).is_empty() => TrayState::Clear,
         _ => TrayState::Unknown,
     }
@@ -83,6 +92,7 @@ pub fn icon_name(state: TrayState) -> &'static str {
         TrayState::Critical(_) => "tray-critical.png",
         TrayState::Running => "tray-running.png",
         TrayState::Unknown => "tray-unknown.png",
+        TrayState::Unset => "tray-unset.png",
         TrayState::Offline => "tray-offline.png",
     }
 }
@@ -116,6 +126,7 @@ pub fn label(summary: Option<&Summary>) -> String {
         TrayState::Critical(n) => format!("critical: {floor}{n} items waiting"),
         TrayState::Running => "running".into(),
         TrayState::Unknown => "not known".into(),
+        TrayState::Unset => "nothing is set up".into(),
         TrayState::Offline => "offline".into(),
     };
     match (missing.is_empty(), state) {
@@ -215,6 +226,10 @@ mod tests {
             None,
             Some(summary("ok", 0)),
             Some(summary("unknown", 0)),
+            Some(Summary {
+                set_up: Some(0),
+                ..summary("unknown", 0)
+            }),
             Some(summary("running", 0)),
             Some(summary("attention", 1)),
             Some(summary("critical", 1)),
@@ -225,8 +240,8 @@ mod tests {
             .collect();
         let words: std::collections::HashSet<_> =
             readings.iter().map(|r| label(r.as_ref())).collect();
-        assert_eq!(icons.len(), 6);
-        assert_eq!(words.len(), 6);
+        assert_eq!(icons.len(), 7);
+        assert_eq!(words.len(), 7);
     }
 
     #[test]
@@ -283,10 +298,59 @@ mod tests {
             format!("critical: at least 3 items waiting; {gaps}")
         );
         assert_eq!(title(Some(&critical)), Some("3+".into()));
-        // a panel nobody set up is unknown with nothing that failed
         assert_eq!(label(Some(&summary("unknown", 0))), "not known");
         // whatever the word says, a missing panel is never all clear
         assert_eq!(tray_state(Some(&missing("ok", 0))), TrayState::Unknown);
+    }
+
+    /// A summary of a panel that is not set up beside `others`, `set_up` of which are.
+    fn beside_unset(state: &str, set_up: u32, others: Vec<PanelRow>) -> Summary {
+        let unset = PanelRow {
+            state: "unknown".into(),
+            reason: "no warehouse".into(),
+            unset: true,
+            ..PanelRow::default()
+        };
+        Summary {
+            set_up: Some(set_up),
+            panels: others.into_iter().chain([unset]).collect(),
+            ..summary(state, 0)
+        }
+    }
+
+    #[test]
+    fn a_panel_that_is_not_set_up_leaves_the_all_clear() {
+        let read = beside_unset("ok", 1, vec![PanelRow::default()]);
+        assert_eq!(tray_state(Some(&read)), TrayState::Clear);
+        assert_eq!(label(Some(&read)), "all clear");
+    }
+
+    #[test]
+    fn a_panel_that_is_set_up_and_fails_stays_not_known() {
+        let failed = PanelRow {
+            unread: true,
+            ..PanelRow::default()
+        };
+        let read = beside_unset("unknown", 1, vec![failed.clone()]);
+        assert_eq!(tray_state(Some(&read)), TrayState::Unknown);
+        assert_eq!(
+            label(Some(&read)),
+            "not known: 1 panel could not be read",
+            "the one not set up is not counted"
+        );
+        // a screen of the portal itself that fails is not "nothing is set up" either
+        let read = beside_unset("unknown", 0, vec![failed]);
+        assert_eq!(tray_state(Some(&read)), TrayState::Unknown);
+    }
+
+    #[test]
+    fn no_panel_set_up_is_said_and_is_never_all_clear() {
+        for word in ["ok", "unknown"] {
+            let read = beside_unset(word, 0, vec![PanelRow::default()]);
+            assert_eq!(tray_state(Some(&read)), TrayState::Unset, "{word}");
+            assert_eq!(label(Some(&read)), "nothing is set up");
+            assert_eq!(title(Some(&read)), None);
+        }
     }
 
     #[test]
@@ -299,9 +363,14 @@ mod tests {
         assert_eq!(parsed.panels[0].id, "monitoring");
         assert_eq!(parsed.panels[0].waiting, 2);
         assert!(!parsed.panels[0].unread, "an older portal does not say");
-        let gap = r#"{"state": "unknown", "panels": [{"id": "jobs", "unread": true, "pending": true, "partial": true}]}"#;
-        let row = &parse_summary(gap).unwrap().panels[0];
-        assert!(row.unread && row.pending && row.partial);
+        let gap = r#"{"state": "unknown", "panels": [{"id": "jobs", "unread": true, "pending": true, "partial": true},
+            {"id": "costs", "unset": true}], "set_up": 1}"#;
+        assert_eq!(parsed.set_up, None, "nor how many panels are set up");
+        let read = parse_summary(gap).unwrap();
+        let row = &read.panels[0];
+        assert!(row.unread && row.pending && row.partial && !row.unset);
+        assert!(read.panels[1].unset);
+        assert_eq!(read.set_up, Some(1));
         assert!(parse_summary("<html>").is_err());
     }
 

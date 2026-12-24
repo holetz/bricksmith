@@ -92,6 +92,7 @@ fn icon_bytes(state: TrayState) -> &'static [u8] {
         "tray-critical.png" => include_bytes!("../icons/tray-critical.png"),
         "tray-running.png" => include_bytes!("../icons/tray-running.png"),
         "tray-unknown.png" => include_bytes!("../icons/tray-unknown.png"),
+        "tray-unset.png" => include_bytes!("../icons/tray-unset.png"),
         _ => include_bytes!("../icons/tray-offline.png"),
     }
 }
@@ -307,6 +308,7 @@ mod tests {
             TrayState::Critical(2),
             TrayState::Running,
             TrayState::Unknown,
+            TrayState::Unset,
             TrayState::Offline,
         ] {
             assert!(Image::from_bytes(icon_bytes(s)).is_ok(), "{s:?}");

@@ -12,6 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
+from bricksmith.portal.panel import WrongSetting
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -37,14 +39,17 @@ def settings_of(config: PortalConfig) -> Settings | str:
     table = config.tables.get(TABLE, {})
     unknown = sorted(set(table) - set(KEYS))
     if unknown:
-        return f"[portal.models] has unknown keys: {', '.join(unknown)} (known: {', '.join(KEYS)})"
+        return WrongSetting(f"[portal.models] has unknown keys: {', '.join(unknown)} (known: {', '.join(KEYS)})")
     scopes = table.get("scopes")
+    missing = "no scopes: set [portal.models] scopes to a list of catalog.schema names"
+    if scopes is None:
+        return missing
     if (
         not isinstance(scopes, list)
         or not scopes
         or not all(isinstance(s, str) and s.count(".") == 1 and all(s.split(".")) for s in scopes)
     ):
-        return "no scopes: set [portal.models] scopes to a list of catalog.schema names"
+        return WrongSetting(missing)
     return Settings(tuple(s.strip() for s in scopes))
 
 

@@ -4,7 +4,8 @@
 The app mark is a rounded tile in the DESIGN.md primary teal carrying two light bricks. The tray
 icons are one per state, and each state has its own shape as well as its own color, so color never
 carries the state alone: all clear is a filled disc, attention a triangle, critical a diamond,
-running a ring, unknown a square with a question mark and offline a ring crossed by a bar.
+running a ring, unknown a square with a question mark, nothing set up an outlined square with a dash and offline a
+ring crossed by a bar.
 Run from anywhere: ``python3 make_icons.py``; it writes beside itself.
 """
 
@@ -84,6 +85,16 @@ def _question(u: float, v: float) -> Pixel:
     return (*WHITE, 255) if edge > corner - 0.1 or hook or stem else (*STONE, 255)
 
 
+def _dash(u: float, v: float) -> Pixel:
+    corner = 0.3
+    edge = math.hypot(max(abs(u) - (0.88 - corner), 0.0), max(abs(v) - (0.88 - corner), 0.0))
+    if edge > corner:
+        return CLEAR
+    inner = max(abs(u), abs(v)) < 0.68  # noqa: PLR2004
+    bar = abs(u) < 0.4 and abs(v) < 0.1  # noqa: PLR2004
+    return (*WHITE, 255) if inner and not bar else (*GRAY, 255)
+
+
 def _offline(u: float, v: float) -> Pixel:
     r = math.hypot(u, v)
     bar = abs(u - v) < 0.18 and r < 0.9  # noqa: PLR2004
@@ -93,7 +104,7 @@ def _offline(u: float, v: float) -> Pixel:
 #: The tray icon of each state.
 TRAY: dict[str, Callable[[float, float], Pixel]] = {
     "ok": _disc, "attention": _triangle, "critical": _diamond, "running": _ring,
-    "unknown": _question, "offline": _offline,
+    "unknown": _question, "unset": _dash, "offline": _offline,
 }  # fmt: skip
 
 

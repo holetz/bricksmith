@@ -25,7 +25,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from bricksmith.portal.panel import InboxItem, Summary
+from bricksmith.portal.panel import InboxItem, Summary, WrongSetting
 from bricksmith.portal.reasons import short_reason
 
 if TYPE_CHECKING:
@@ -71,7 +71,7 @@ def settings_of(config: PortalConfig) -> Settings | str:
     table = config.tables.get(TABLE, {})
     unknown = sorted(set(table) - set(KEYS))
     if unknown:
-        return f"[portal.monitoring] has unknown keys: {', '.join(unknown)} (known: {', '.join(KEYS)})"
+        return WrongSetting(f"[portal.monitoring] has unknown keys: {', '.join(unknown)} (known: {', '.join(KEYS)})")
     if not config.warehouse:
         return "no warehouse: set [portal] warehouse (or --warehouse)"
     scope = table.get("scope")
@@ -79,9 +79,9 @@ def settings_of(config: PortalConfig) -> Settings | str:
         return "no scope: set [portal.monitoring] scope to the catalog.schema of the monitoring tables"
     for key in ("stability_prefix", "model_prefix", "settings_table", "job"):
         if key in table and not (isinstance(table[key], str) and table[key].strip()):
-            return f"[portal.monitoring] {key} must be a non-empty string"
+            return WrongSetting(f"[portal.monitoring] {key} must be a non-empty string")
     if "serving" in table and not isinstance(table["serving"], bool):
-        return "[portal.monitoring] serving must be true or false"
+        return WrongSetting("[portal.monitoring] serving must be true or false")
     return Settings(
         scope.strip(), table.get("stability_prefix", "stability_"), table.get("model_prefix", "model_monitoring_"),
         table.get("serving", False), table.get("settings_table"), table.get("job"),

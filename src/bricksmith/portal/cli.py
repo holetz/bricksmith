@@ -183,10 +183,12 @@ def _panels(args: argparse.Namespace) -> int:
 
     project, config, registry = settings(args)
     aggregate = registry.aggregate(PortalContext(project, config))
-    lines = [f"{aggregate['state']} · {aggregate['waiting']} waiting · {project.name}"]
+    whole = aggregate["state"] if aggregate["set_up"] else "nothing is set up"
+    lines = [f"{whole} · {aggregate['waiting']} waiting · {project.name}"]
     for row in aggregate["panels"]:
         why = f" ({row['reason']})" if row["reason"] else ""
-        lines.append(f"  {row['state']:<9} {row['id']:<16} {row['text'] or row['title']}{why}")
+        state = "not set up" if row["unset"] else row["state"]
+        lines.append(f"  {state:<10} {row['id']:<16} {row['text'] or row['title']}{why}")
     emit(args, aggregate, "\n".join(lines))
     return EXIT_OK
 

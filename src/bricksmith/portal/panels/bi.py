@@ -32,7 +32,7 @@ from bricksmith.app.guards import Refused
 from bricksmith.errors import ConfigError
 from bricksmith.portal.bi.dashboards import DEFAULT_STALE_HOURS, catalog
 from bricksmith.portal.bi.semantic import AlreadyRunning, SemanticError
-from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Summary, heaviest
+from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Summary, WrongSetting, heaviest
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -220,7 +220,7 @@ class BI(Panel):
         try:
             settings = settings_of(ctx)
         except ConfigError as error:
-            return str(error)
+            return WrongSetting(error)
         if not settings.dashboards and settings.semantic is None:
             return "nothing declared: list dashboards in [portal.bi] dashboards or declare [portal.bi.semantic]"
         if not (settings.dashboards and (ctx.config.profile or ctx.token)) and settings.semantic is None:
