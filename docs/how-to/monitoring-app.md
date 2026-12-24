@@ -3,7 +3,7 @@ type: how-to
 title: "Monitoring workspace app"
 description: "How to run the monitoring workspace app locally or as a Databricks App, decide on alerts, change parameters, cache reads and add the optional Lakebase accelerator."
 resource: "src/bricksmith/app/**"
-timestamp: "2026-12-22T12:00:00-03:00"
+timestamp: "2026-12-24T12:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -36,6 +36,9 @@ between the monitors, each with its own overview (`#/stability`, `#/model`):
 - **Model monitoring** has one button per model version, then its figures, the metric families, a table with the value,
   light, judged periods in a row outside green and rule of each metric, and the open alerts of that version.
 
+Each overview has two tabs. **Overview** is the page above, and **Alerts** (`#/stability/~alerts`, `#/model/~alerts`) is
+the queue of every dataset or model in one list. See [Triage the queue](#triage-the-queue).
+
 **Open dataset** (or **Open the model**) leads to the detail. Its head carries the state, criticality, domain and gate as
 tags and the actions; its tabs (Series, Alerts, Runs, and Marks, Settings or Replay where they apply) live in the URL
 hash, so a link opens the same view and the back button works. The
@@ -53,9 +56,11 @@ A light is always a word on a colour: **Critical**, **Attention** and **Up to da
 - **Numbers.** An integer is exact. Any other value has 4 significant digits, or as many more as it takes to tell it apart
   from the limits beside it; the full value is in the tooltip when the text is shorter. A missing value is a dash, never 0,
   and has no bar.
-- **One scale.** The model overview shows a metric judged by a `relative` or `control` [limit](model-monitoring.md#limit-kinds)
-  on the scale of that limit, with the measured value under it. When no judged value was stored, it shows the measured
-  value and says which scale the limits are on, so the two are not compared.
+- **One scale.** A model's metric judged by a `relative` or `control` [limit](model-monitoring.md#limit-kinds) is shown on the
+  scale of that limit, with the measured value beside it. When no judged value was stored, the page shows the measured value
+  and says which scale the limits are on, so the two are not compared. In the charts of a detail this holds for a whole
+  series: one line never mixes two scales. The limits are left out when they judge another scale than the line, and the trend
+  band, which belongs to the measured value, is left out of a line of judged values.
 - **Light in words.** Only a green light reads "inside green"; a point with no rule or no data says so. Periods with
   neither are skipped when the page counts judged periods in a row outside green.
 - **Time.** A timestamp shows in your time zone; a calendar date, such as the day a setting takes effect, never moves.
@@ -71,10 +76,38 @@ A light is always a word on a colour: **Critical**, **Attention** and **Up to da
 - **A long history of marks.** A read brings at most 5,000 rows of marks, the newest ones. When older ones were left out,
   the page says since when marks were read, and their count says "at least", because an older mark may still be in force.
   The API answers `{"marks": [...], "cut": {"since", "partial"}}`, where `since` is the time the oldest one was written.
+- **A long history of decisions.** A read brings at most 5,000 decisions, the newest ones, and the timeline of an alert says
+  since when they were read. The state of each alert and the check for a newer decision use the latest decision of every
+  alert, whatever the length of the history.
 - **Your own operations.** An operations object you pass to the app needs `read_series(name, **filters)`, which returns a
   `bricksmith.monitor.operations.SeriesRead`. Without it the series route answers `501`, and the preview of a change says
   that the series could not be read instead of counting no change. `read_marks(name)` is optional and returns the same
   type: with only `marks`, the answer has no `cut`, so nothing says whether the list is whole.
+
+### Response time and periods behind schedule
+
+Two figures of the overview come from a read of their own, one statement each per refresh.
+
+**Time to first decision** (both monitors) is the median wait, in whole days, from the run that first saw an alert to the
+first decision on it. It counts the alerts first decided on in the last 90 days and says how many they are. The figure covers
+every dataset or model of the monitor.
+
+**Periods behind schedule** (stability) adds up the periods that were late or missing in the last run of each dataset that
+declares a [cadence](stability.md#cadence-late-periods-and-gaps). Its tooltip names the datasets. A dataset whose monitor
+stopped running keeps the count of its last run. Model monitoring has no such figure, because its declaration has no
+cadence.
+
+| What was read | Time to first decision | Periods behind schedule |
+| --- | --- | --- |
+| Enough to count | the median and the number of alerts | the count and the number of datasets |
+| Nothing | a dash and "no alert was decided in 90 days" | a dash and "no dataset has run" |
+| A part | a dash and "a median needs 5" below five alerts; the alerts with no known first date are counted apart | "at least", with the datasets known after their next run; the ones that declare no cadence are counted apart |
+| Tables from before this release | a dash until the next run keeps the first date | a dash until the next run of each dataset |
+| The read failed | "not read" and why | "not read" and why |
+
+After a refresh that fails, neither figure keeps the number it had. The API gives them at `GET /api/<monitor>/response` and
+`GET /api/stability/behind`. An operations object of your own may lack `response` or `behind`: that figure then says that
+it could not be read.
 
 ### The charts
 
@@ -161,7 +194,9 @@ the generated job forwards to the runner as `--reprocess`.
 
 ### Triage the queue
 
-The Alerts tab is built to clear dozens of alerts in a sitting:
+The Alerts tab is built to clear dozens of alerts in a sitting. The one of a detail holds the alerts of one dataset or
+model. The one of the overview holds all of them, with the dataset or model of each alert as a column, a filter and a group.
+Everything else is the same, and a decision on alerts of several datasets writes one signed row per alert:
 
 - **Find**: sort by any column; filter by severity, state, column, metric, segment and pending; search the messages;
   group by column, metric or segment, with counts and collapsible groups.
@@ -303,8 +338,10 @@ resources are proven offline only.
 
 ## Limits
 
-- Writes are not transactional across the check and the append: a same-instant race can pass both writes, and the fold
-  still takes the latest.
+- One app process decides on one dataset or model at a time, so of two people who decide on the same alert the second gets
+  `409`. Two processes over the same tables can still both write in the same second, and the fold takes the latest.
+- A write of several decisions that stops midway answers how many rows were written; read the queue again before you
+  retry.
 - The page was not driven in a browser by the live proof; it called the API.
 - A period range in one mark is not offered; mark each selector.
 - Lakebase serves `status`, `alerts`, `incidents` and `series_index` only; series, actions, runs and marks come from the
