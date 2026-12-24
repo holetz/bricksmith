@@ -757,14 +757,14 @@ def test_a_new_latest_run_waits_for_a_person_to_look_for_its_plan(page: Page, jo
     refresh_periodically(page)
     expect(page.page.locator("[data-test=run-id]")).to_have_text("g1")
     expect(path).to_have_text(
-        "Critical path and planned starts not known: the periodic refresh does not look for the plan "
-        "of a run. Read again looks for it."
+        "Critical path and planned starts not known: the periodic refresh does not look for the plan of a run."
     )
     page.shot("runs-plan-not-looked-for")
     refresh_periodically(page)
     assert len(asked) == 1
-    page.page.click("[data-test=refresh]")
+    page.page.click("[data-test=look-again]")
     expect(path).to_have_text(f"◆ Critical path: {SOAK} → {WEIGH}")
+    expect(page.page.locator("[data-test=look-again]")).to_have_count(0)
     assert len(asked) == 2
     log_run(project, "g2", plan_of(project).fingerprint, FULL, start=START + timedelta(hours=2))
     refresh_periodically(page)
@@ -790,7 +790,7 @@ def test_a_plan_read_that_failed_is_not_tried_again_by_the_periodic_refresh(
         refresh_periodically(page)
     expect(path).to_contain_text("the local plan could not be read (source down)")
     assert len(asked) == 1
-    page.page.click("[data-test=refresh]")
+    page.page.click("[data-test=look-again]")
     expect(path).to_have_text(f"◆ Critical path: {SOAK} → {WEIGH}")
 
 

@@ -3,7 +3,7 @@
 // beside the chosen task's detail. Status is always a word and a symbol; the critical path is marked "◆" and listed in
 // text, so nothing depends on colour.
 import {
-  html, api, isAsked, useResource, ResourceView, useState, useEffect, useRef, PageHead, Card, Split, KpiRow, Kpi, Table, Facts,
+  html, api, isAsked, readAgain, useResource, ResourceView, useState, useEffect, useRef, PageHead, Card, Split, KpiRow, Kpi, Table, Facts,
   Select, Segmented, SearchField, DecisionStrip, Legend, Behind, plural, stylesheet,
 } from "/static/js/kit.js";
 
@@ -160,7 +160,9 @@ function TimelineCard({ run, looking }) {
   return html`<${Card} title=${byWorker ? "Workers" : "Plan versus actual"} data-test="timeline-card"
       actions=${rows.length ? html`<${Segmented} label="Timeline view" data-test="timeline-view" value=${byWorker ? "lanes" : "plan"} onPick=${setPicked}
         options=${[["lanes", "By worker"], ["plan", "Against the plan"]]} />` : null}>
-      <p class="note path" data-test="critical-path">${pathWords(run, looking)}</p>
+      <div class="path"><p class="note" data-test="critical-path">${pathWords(run, looking)}</p>
+        ${run.plan.state === "unlooked" && !(looking.run === run.run_id && looking.busy)
+          ? html`<button type="button" class="btn btn-small" data-test="look-again" onClick=${readAgain}>Read again</button>` : null}</div>
       ${byWorker ? html`<${Lanes} run=${run} />` : html`<${Timeline} run=${run} />`}
       <${Legend} data-test="timeline-legend" items=${byWorker ? drawn : [outline, ...drawn]} />
       ${rows.length ? null : html`<p class="note" data-test="no-lanes">${noLanes(run)}</p>`}
@@ -194,7 +196,7 @@ function pathWords(run, looking) {
   if (run.plan.state !== "unlooked") return `Critical path and planned starts not known: ${run.plan.reason}.`;
   if (looking.run === run.run_id && looking.error) return `Critical path and planned starts not known: the local plan could not be read (${looking.error.message})`;
   if (looking.run === run.run_id && looking.busy) return "Critical path: reading the local plan…";
-  return "Critical path and planned starts not known: the periodic refresh does not look for the plan of a run. Read again looks for it.";
+  return "Critical path and planned starts not known: the periodic refresh does not look for the plan of a run.";
 }
 
 // A task ran when it succeeded or failed; the others are named by their own state, never counted as run.
