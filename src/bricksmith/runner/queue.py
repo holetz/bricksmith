@@ -43,7 +43,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.errors import BricksmithError, PlanError, ValidationError
-from bricksmith.ops.events import WORKER_STARTED
+from bricksmith.ops.events import WORKER_STARTED, events_of_run
 from bricksmith.plan.model import RUN
 from bricksmith.runner.report import NOT_RUN, RunReport, TaskResult
 from bricksmith.runner.schedule import remaining_paths
@@ -397,6 +397,9 @@ class WorkerSummary:
     the worker's code-revision decision (:mod:`bricksmith.runner.queue_revision`); it is a record of the run, not one of
     the tallies, so two summaries compare equal whatever it holds. ``startup`` is the worker's startup record
     (:class:`~bricksmith.runner.startup.WorkerStartup`) once it made its first claim, when it was given one.
+    ``sink_failures`` counts the events that could not be built or that the event sink raised on while the worker ran
+    (workers that share one :class:`~bricksmith.ops.events.RunEvents` share its count); above zero, the run log may
+    lack part of the run. ``startup`` and ``sink_failures`` are not compared either.
     """
 
     worker_id: str
@@ -407,6 +410,7 @@ class WorkerSummary:
     revision: RevisionDecision | None = field(default=None, compare=False)
     stopped: str = ""
     startup: WorkerStartup | None = field(default=None, compare=False)
+    sink_failures: int = field(default=0, compare=False)
 
 
 def default_worker_id() -> str:
@@ -480,6 +484,10 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     unfinished, so a multi-node worker never takes a light task and a light worker never takes the exclusive one.
     Without it the worker claims any row and returns when every row is finished.
 
+    ``options['events']`` is a sink, or a :class:`~bricksmith.ops.events.RunEvents` made for this run and for the plan
+    the worker runs; one made for another is refused before any claim. Every event of the worker goes through it. An
+    event that cannot be built or delivered never fails a claim: it is counted on ``WorkerSummary.sink_failures``.
+
     With ``startup`` (the instants a submitter and the entrypoint knew, see :mod:`bricksmith.runner.startup`) the worker
     stamps its first successful claim, emits one ``worker_started`` event with the record through ``options['events']``
     and returns the record on ``WorkerSummary.startup``; a worker that claims nothing emits nothing.
@@ -502,6 +510,9 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     if setup.decision.refused:
         return WorkerSummary(owner, revision=setup.decision)
     plan, project_root, options["revision"] = setup.plan, setup.root, setup.revision
+    options["events"] = stream = events_of_run(
+        options.get("events"), plan.fingerprint, run_id=run_id, environment=execution.environment
+    )
     entries = {e.task_id: e for e in plan.entries}
     mine = {t for t, e in entries.items() if worker_class is None or class_of(e) == worker_class}
     execute = task_worker(
@@ -512,7 +523,7 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     lost: list[str] = []
     timed_out: list[str] = []
     stop = _cost_stop(cost_ceiling, measured_cost, run_id, notifier)
-    stamp = _StartupStamp(startup, owner, worker_class, clock, options.get("events"))
+    stamp = _StartupStamp(startup, owner, worker_class, clock, stream)
     while True:
         rows = _checked_rows(setup.fingerprint, store, run_id)
         if _settle_blocked(store, rows, clock()) or settle_lost(store, rows, clock()):
@@ -528,6 +539,7 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
                 revision=setup.decision,
                 stopped=why,
                 startup=stamp.record,
+                sink_failures=stamp.sink_failures(),
             )
         claimed = lease.claim(rows, mine)
         if claimed is None:
@@ -551,7 +563,7 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
 
 @dataclass
 class _StartupStamp:
-    """A worker's startup record: stamped at its first successful claim and emitted into the run log once."""
+    """A worker's startup record, stamped at its first claim and emitted once, and the failures of its events."""
 
     given: WorkerStartup | None
     owner: str
@@ -559,6 +571,15 @@ class _StartupStamp:
     clock: Callable[[], float]
     events: RunEvents | None
     record: WorkerStartup | None = None
+    failed_before: int = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Keep the failures the events already had: a given ``RunEvents`` may have been used before this worker."""
+        self.failed_before = self.events.sink_failures if self.events is not None else 0
+
+    def sink_failures(self) -> int:
+        """Return how many events were not fully delivered since the worker started."""
+        return self.events.sink_failures - self.failed_before if self.events is not None else 0
 
     def claimed(self) -> None:
         """Stamp the first claim now, on the first call only; without a given record nothing is stamped."""

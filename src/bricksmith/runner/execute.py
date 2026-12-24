@@ -20,7 +20,7 @@ from bricksmith.ops.events import (
     TASK_FINISHED,
     TASK_RETRY,
     TASK_STARTED,
-    RunEvents,
+    events_of_run,
 )
 from bricksmith.ops.runlog import process_identity
 from bricksmith.plan.build import DEFAULT_OPERATION, check_authorization, validate_plan
@@ -49,7 +49,7 @@ if TYPE_CHECKING:
     from bricksmith.graph.model import TaskGraph
     from bricksmith.monitor.stability.config import NotifyPolicy
     from bricksmith.monitor.stability.incident import Upstream
-    from bricksmith.ops.events import EventSink
+    from bricksmith.ops.events import EventSink, RunEvents
     from bricksmith.ops.notify import AlertNotifier
     from bricksmith.plan.model import Plan
     from bricksmith.protection import PrincipalLookup
@@ -392,7 +392,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     loader: Loader = load_task_class,
     sleep: Callable[[float], None] = time.sleep,
     externals: ExternalProvider | None = None,
-    events: EventSink | None = None,
+    events: EventSink | RunEvents | None = None,
     run_id: str | None = None,
     notifier: AlertNotifier | None = None,
     notify: object = None,
@@ -418,7 +418,9 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
 
     With an ``events`` sink the run emits structured events (``run_started``, ``task_started``,
     ``task_retry``, ``task_finished``, ``run_finished``; see :mod:`bricksmith.ops`); the sink never
-    changes the report, and its failures are ignored.
+    changes the report, and its failures never fail the run. A :class:`~bricksmith.ops.events.RunEvents` made for this
+    plan is used as it is, with its run id when ``run_id`` is not given
+    (:func:`~bricksmith.ops.events.events_of_run`).
 
     With a ``notifier`` the stability alerts that open, escalate or recur are delivered through it after the task's
     rows are stored. ``notify`` is the project default policy (``True``, ``False`` or ``{on, min_severity}``) for
@@ -478,7 +480,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     if milestones is not None and not dry_run:
         milestones.require()
     commit, tag = ("", None) if dry_run else _origin(project_root, execution, revision, origin_lookup)
-    stream = RunEvents(events, plan.fingerprint, environment=execution.environment, run_id=run_id) if events else None
+    stream = events_of_run(events, plan.fingerprint, run_id=run_id, environment=execution.environment)
     if stream:
         stream.emit(RUN_STARTED, fields={
             "concurrency": limit, "dry_run": dry_run, "tasks": len(plan.entries), "process": process_identity(),
@@ -524,7 +526,7 @@ def task_worker(  # noqa: PLR0913 - the per-task settings of run_plan
     loader: Loader = load_task_class,
     sleep: Callable[[float], None] = time.sleep,
     externals: ExternalProvider | None = None,
-    events: EventSink | None = None,
+    events: EventSink | RunEvents | None = None,
     input_inspector: InputInspector | None = None,
     revision: str | None = None,
     origin_lookup: PrincipalLookup | None = None,
@@ -533,13 +535,15 @@ def task_worker(  # noqa: PLR0913 - the per-task settings of run_plan
 
     It is checked like :func:`run_plan` (no plan errors, grants authorized, a sandbox run has an owner). Every result
     carries ``run_id``; with ``events`` each call emits that task's ``task_started``/``task_finished`` events.
+    ``events`` is a sink, or a :class:`~bricksmith.ops.events.RunEvents` made for this run and plan
+    (:func:`~bricksmith.ops.events.events_of_run`).
     """
     if plan.errors:
         msg = "the plan has errors and cannot start: " + "; ".join(f"{i.code}: {i.message}" for i in plan.errors)
         raise PlanError(msg)
     check_authorization(plan)
     commit, tag = _origin(project_root, execution, revision, origin_lookup)
-    stream = RunEvents(events, plan.fingerprint, environment=execution.environment, run_id=run_id) if events else None
+    stream = events_of_run(events, plan.fingerprint, run_id=run_id, environment=execution.environment)
     return _Worker(
         Path(project_root), execution, table_io, _granted(plan), retry or RetryPolicy(), loader, sleep, externals,
         stream, run_id, input_inspector=input_inspector, slices=period_slices(plan.entries),

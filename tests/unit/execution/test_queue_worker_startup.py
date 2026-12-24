@@ -39,9 +39,10 @@ def given() -> WorkerStartup:
 def test_the_worker_record_holds_the_four_times_and_the_event_carries_them(tmp_path: Path) -> None:
     store, root = queued(tmp_path)
     sink = ListSink()
-    events = RunEvents(sink, "fp", run_id="run-1")
+    plan = plan_of(root)
+    events = RunEvents(sink, plan.fingerprint, run_id="run-1")
     summary = work(
-        plan_of(root), store, root, InMemoryTableIO(), startup=given(), worker_id="w1", worker_class=None,
+        plan, store, root, InMemoryTableIO(), startup=given(), worker_id="w1", worker_class=None,
         events=events, clock=Ticks(),
     )  # fmt: skip
     record = summary.startup
@@ -68,9 +69,9 @@ def test_a_worker_that_claims_nothing_emits_nothing(tmp_path: Path) -> None:
     store, root = queued(tmp_path)
     work(plan_of(root), store, root, InMemoryTableIO())  # a first worker runs the whole queue
     sink = ListSink()
-    summary = work(
-        plan_of(root), store, root, InMemoryTableIO(), startup=given(), events=RunEvents(sink, "fp", run_id="run-1")
-    )
+    plan = plan_of(root)
+    events = RunEvents(sink, plan.fingerprint, run_id="run-1")
+    summary = work(plan, store, root, InMemoryTableIO(), startup=given(), events=events)
     assert summary.startup is None
     assert sink.events == []
 
@@ -78,7 +79,8 @@ def test_a_worker_that_claims_nothing_emits_nothing(tmp_path: Path) -> None:
 def test_a_worker_without_startup_behaves_as_before(tmp_path: Path) -> None:
     store, root = queued(tmp_path)
     sink = ListSink()
-    summary = work(plan_of(root), store, root, InMemoryTableIO(), events=RunEvents(sink, "fp", run_id="run-1"))
+    plan = plan_of(root)
+    summary = work(plan, store, root, InMemoryTableIO(), events=RunEvents(sink, plan.fingerprint, run_id="run-1"))
     assert summary.startup is None
     assert len(summary.ran) == 4
     assert all(e.kind != WORKER_STARTED for e in sink.events)

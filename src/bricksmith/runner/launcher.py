@@ -41,13 +41,14 @@ from statistics import median
 from typing import TYPE_CHECKING, Protocol
 
 from bricksmith.errors import ValidationError
+from bricksmith.ops.events import events_of_run
 from bricksmith.runner.queue import BLOCKED, CLAIMED, FAILED, PENDING, SKIPPED, SUCCEEDED, SUSPECT, TERMINAL
 from bricksmith.runner.schedule import DEFAULT_SECONDS, remaining_paths
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from bricksmith.ops.events import RunEvents
+    from bricksmith.ops.events import EventSink, RunEvents
     from bricksmith.plan.model import Plan, PlanEntry
     from bricksmith.runner.queue import QueueRow, QueueStore
 
@@ -565,16 +566,19 @@ def run_launcher(  # noqa: PLR0913 - the run, its pool and how the loop paces it
     poll_seconds: float = 5.0,
     clock: Callable[[], float] = time.time,
     wait: Callable[[float], None] = time.sleep,
-    events: RunEvents | None = None,
+    events: EventSink | RunEvents | None = None,
 ) -> LauncherReport:
     """Start, hold and stop ``pool``'s workers for the frozen run ``run_id`` until every row is terminal.
 
     ``durations`` are the expected seconds per task (:func:`~bricksmith.runner.schedule.durations_from_runs`). The
     queue must already be frozen (:func:`~bricksmith.runner.queue.freeze_plan`); an empty queue is refused.
+    With ``events`` (a sink, or a :class:`~bricksmith.ops.events.RunEvents` made for this run and plan) each cycle is
+    one ``launcher_cycle`` event.
     """
     if poll_seconds < 0:
         msg = "poll_seconds must be at least 0"
         raise ValidationError(msg)
+    stream = events_of_run(events, plan.fingerprint, run_id=run_id)
     seen = _Sightings()
     started: list[str] = []
     stopped: list[str] = []
@@ -600,8 +604,8 @@ def run_launcher(  # noqa: PLR0913 - the run, its pool and how the loop paces it
             stopped.append(stop.worker_id)
         started += [pool.start(start.worker_class) for start in last.starts]
         _LOG.info("launcher %s cycle %d: %s", run_id, cycles, last.summary())
-        if events is not None:
-            events.emit("launcher_cycle", fields=last.to_dict())
+        if stream is not None:
+            stream.emit("launcher_cycle", fields=last.to_dict())
         wait(poll_seconds)
 
 
