@@ -1,6 +1,8 @@
 /* The runs screen's own rules, linked by runs.js (the portal's content security policy allows no inline style). */
 .runs .kpi-row { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
 .runs .kpi { padding: 10px 12px; }
+/* the mark stays on the line of its word */
+.runs .kpi-label { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
 .runs .chart { width: 100%; min-height: 240px; }
 /* the run picker takes its longest option whole, up to the panel's width */
 .runs .page-actions, .runs .page-actions .field { max-width: 100%; min-width: 0; }
@@ -30,5 +32,11 @@
 .runs .detail-head h2 { font-size: 18px; line-height: 1.3; }
 .runs h3 { margin-bottom: 6px; font-size: 12px; color: var(--muted); }
 .runs .error-text { max-height: 240px; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* at the narrow width the class and weight give way before the task's name does; the detail keeps both */
+.runs .table .col-size { white-space: nowrap; }
+@media (max-width: 1100px) {
+  .runs .kpi { padding: 10px 8px; }
+  .runs .table .col-size { display: none; }
+}
 /* left aligned on purpose: the assistant button sits over the right edge of the panel */
 .runs .table .col-late { white-space: nowrap; font-variant-numeric: tabular-nums; }

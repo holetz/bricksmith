@@ -37,6 +37,8 @@ if TYPE_CHECKING:
     from bricksmith.portal.panel import PortalContext, Read
 
 TRACES = Path(".bricksmith") / "traces"
+#: Where the runner keeps the plan a queued run opened with (``runner.fingerprint``, which loads only for a look).
+RECORDS = ".bricksmith/fingerprints"
 #: How many runs the history keeps from the run log, besides the older ones that failed in the last 24 hours.
 HISTORY = 30
 #: A running task is stuck past this many times its expected duration, and never before :data:`STUCK_FLOOR`.
@@ -129,7 +131,10 @@ def _with_plan(record: RunRecord, plan: RunPlan) -> tuple[RunRecord, RunPlan]:
     if record.state not in (RUNNING, ABANDONED):
         return record, RunPlan(UNREAD, f"the run log holds nothing about {len(missing)} of the tasks this run planned")
     state = "pending" if record.state == RUNNING else "not-run"
-    named = {tid: TaskRecord(tid, SKIPPED if tid in plan.skips else state) for tid in missing}
+    # a log that may miss lines cannot say that a task it does not name never started
+    named = {
+        tid: TaskRecord(tid, SKIPPED if tid in plan.skips else state, at_least=record.incomplete) for tid in missing
+    }
     return replace(record, tasks={**record.tasks, **named}), plan
 
 
@@ -175,6 +180,15 @@ def _lanes(entry: Entry, elapsed: float | None) -> dict[str, Any]:
     return {"rows": rows, "unplaced": unplaced, "untimed": len(untimed)}
 
 
+def _ran_on(record: RunRecord) -> dict[str, list[str]]:
+    """Return per task the classes recorded for the processes that held it, where the log has any."""
+    found = {
+        tid: sorted({c for stint in task.stints for c in record.worker_classes(stint.process)})
+        for tid, task in record.tasks.items()
+    }
+    return {tid: classes for tid, classes in found.items() if classes}
+
+
 def _since(origin: datetime | None, when: str) -> float | None:
     moment = _instant(when)
     return None if origin is None or moment is None else max(0.0, (moment - origin).total_seconds())
@@ -212,7 +226,7 @@ class Runs(Panel):
     order = 40
     icon = "queue"
     screen = Path(__file__).parent.parent / "static" / "screens" / "runs.js"
-    source = f"{DEFAULT_PATH.as_posix()} and {TRACES.as_posix()}/*.json"
+    source = f"{DEFAULT_PATH.as_posix()}, {TRACES.as_posix()}/*.json and {RECORDS}/*.json"
     cli = "bricksmith portal panels --panel runs --project {project}"
 
     def __init__(self, now: Callable[[], datetime] | None = None) -> None:
@@ -392,7 +406,9 @@ class Runs(Panel):
 
         ``plan`` says whether the run's own plan is known. Unless it is, ``critical_path`` and every ``planned_start``
         are ``None``, ``sizes`` is empty and ``depends_on`` holds only what the log recorded. ``remaining`` is what is
-        left of the path of a running run.
+        left of the path of a running run. ``incomplete`` says that the run's log may be missing lines,
+        ``attempts_at_least`` names the tasks whose attempts are a floor, and
+        ``ran_on`` gives the classes recorded for the workers that held a task (none recorded: the task is absent).
         """
         self.plans.asked(str(ctx.extras.get("press") or ""))
         entry = self._chosen(ctx, query)
@@ -414,6 +430,9 @@ class Runs(Panel):
             "sizes": {tid: dict(size) for tid, size in entry.plan.sizes.items()},
             "stuck": self.stuck(entry), "trace": trace,
             "blocks": {tid: list(t.blocks) for tid, t in details.items() if t.blocks},
+            "incomplete": bool(record and record.incomplete),
+            "attempts_at_least": [tid for tid, t in details.items() if t.at_least],
+            "ran_on": _ran_on(record) if record else {},
         }  # fmt: skip
         return Partial(found) if entry.plan.state == UNLOOKED else found
 

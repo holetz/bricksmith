@@ -186,3 +186,48 @@ def test_a_first_attempt_again_on_the_same_process_opens_a_new_stint() -> None:
     assert parse_runs(stream.getvalue().splitlines()).runs[0].tasks["a"].stints == [
         Stint("shed-7", at(0)), Stint("shed-7", at(2), at(3), "succeeded"),
     ]  # fmt: skip
+
+
+def _claims(sink: RunLogSink, *, opened: bool = True) -> None:
+    """A queue task claimed twice: each claim counts its own attempts from one."""
+    events = RunEvents(sink, "fp1", run_id="q1", clock=_clock(datetime(2026, 1, 1, tzinfo=UTC)))
+    if opened:
+        events.emit(WORKER_STARTED, fields={"worker_id": "host-1-ab", "worker_class": "large"})
+    events.emit(TASK_STARTED, task_id="soak", attempt=1, fields={"process": "host-1"})
+    events.emit(TASK_STARTED, task_id="soak", attempt=1, fields={"process": "host-2"})
+    events.emit(TASK_RETRY, task_id="soak", attempt=1)
+    events.emit(TASK_STARTED, task_id="soak", attempt=2, fields={"process": "host-2"})
+    events.emit(TASK_FINISHED, task_id="soak", attempt=2, state="succeeded", seconds=1.0)
+
+
+def test_attempts_count_the_starts_over_every_claim_of_a_task(tmp_path: Path) -> None:
+    sink = RunLogSink.for_project(tmp_path)
+    _claims(sink)
+    task = read_runs(sink.path).runs[0].tasks["soak"]
+    assert (task.attempts, task.at_least) == (3, False)
+    assert "attempts_at_least" not in task.payload()
+
+
+def test_a_queue_log_that_opens_with_a_first_attempt_is_not_late(tmp_path: Path) -> None:
+    sink = RunLogSink.for_project(tmp_path)
+    _claims(sink, opened=False)
+    assert read_runs(sink.path).runs[0].tasks["soak"].at_least is False
+
+
+def test_attempts_are_a_floor_when_a_line_cannot_be_read(tmp_path: Path) -> None:
+    sink = RunLogSink.for_project(tmp_path)
+    _claims(sink)
+    with sink.path.open("a", encoding="utf-8") as stream:
+        stream.write("torn{\n")
+    task = read_runs(sink.path).runs[0].tasks["soak"]
+    assert (task.attempts, task.at_least, task.payload()["attempts_at_least"]) == (3, True, True)
+
+
+@pytest.mark.parametrize(("lost", "attempts"), [(3, 2), (4, 2), (5, 2)])
+def test_attempts_are_a_floor_when_the_log_starts_late(tmp_path: Path, lost: int, attempts: int) -> None:
+    sink = RunLogSink.for_project(tmp_path)
+    _claims(sink)
+    lines = sink.path.read_text(encoding="utf-8").splitlines(keepends=True)
+    sink.path.write_text("".join(lines[lost:]), encoding="utf-8")
+    task = read_runs(sink.path).runs[0].tasks["soak"]
+    assert (task.attempts, task.at_least) == (attempts, True)
