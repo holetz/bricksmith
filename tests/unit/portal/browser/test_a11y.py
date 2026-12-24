@@ -94,6 +94,33 @@ def test_the_check_gives_the_focus_back(screen: Page) -> None:
     expect(screen.page.locator("[data-test=theme]")).to_be_focused()
 
 
+#: A slow page with an effect that waits for the paint, as the shell's focus on a new screen does: it runs in a timer
+#: after the next frame. A key pressed before that frame meets it, so a check that does not wait fails every time.
+LATE_FOCUS = """() => {
+  window.requestAnimationFrame = (run) => setTimeout(run, 500);
+  let ran = false;
+  const effect = () => { if (!ran) { ran = true; document.getElementById("main-content").focus(); } };
+  requestAnimationFrame(() => setTimeout(effect));
+  document.addEventListener("keydown", effect, true);
+}"""
+
+
+def test_the_check_lets_the_focus_of_a_new_screen_land_first(screen: Page) -> None:
+    screen.page.evaluate(LATE_FOCUS)
+    assert violations(screen.page) == []
+    expect(screen.page.locator("#main-content")).to_be_focused()  # given back to where the new screen put it
+
+
+@pytest.mark.parametrize("event", ["focusin", "keydown"])
+def test_a_page_that_steals_the_focus_still_fails(screen: Page, event: str) -> None:
+    screen.page.evaluate(
+        "(event) => document.addEventListener(event, (e) => { if (e.target.id !== 'main-content')"
+        " document.getElementById('main-content').focus(); }, true)",
+        event,
+    )
+    assert violations(screen.page) == ["the keyboard does not reach a.skip-link"]
+
+
 def test_the_contrast_check_leaves_out_only_what_it_says(screen: Page) -> None:
     screen.page.set_content(
         "<html lang=en><body><main><h1>Title</h1><button disabled>off</button><p aria-disabled=true>off too</p>"
