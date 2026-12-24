@@ -392,7 +392,8 @@ class Runs(Panel):
 
         ``plan`` says whether the run's own plan is known. Unless it is, ``critical_path`` and every ``planned_start``
         are ``None``, ``sizes`` is empty and ``depends_on`` holds only what the log recorded. ``remaining`` is what is
-        left of the path of a running run. ``attempts_at_least`` names the tasks whose attempts are a floor, and
+        left of the path of a running run. ``incomplete`` says that the run's log may be missing lines,
+        ``attempts_at_least`` names the tasks whose attempts are a floor, and
         ``ran_on`` gives the classes recorded for the workers that held a task (none recorded: the task is absent).
         """
         self.plans.asked(str(ctx.extras.get("press") or ""))
@@ -415,6 +416,7 @@ class Runs(Panel):
             "sizes": {tid: dict(size) for tid, size in entry.plan.sizes.items()},
             "stuck": self.stuck(entry), "trace": trace,
             "blocks": {tid: list(t.blocks) for tid, t in details.items() if t.blocks},
+            "incomplete": bool(record and record.incomplete),
             "attempts_at_least": [tid for tid, t in details.items() if t.at_least],
             "ran_on": _ran_on(record) if record else {},
         }  # fmt: skip

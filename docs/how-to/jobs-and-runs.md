@@ -108,7 +108,9 @@ validate is listed on the Runs screen with the reason; it never breaks the scree
   column is not shown in a window of 1100 px or less. For a running run its head says what is left of the critical path.
   The chosen task's side detail has where its planned duration comes from, its weight and worker class, the class of the
   worker that ran it, what it depends on and what it releases (both from the plan's edges), what its failure stopped when
-  the log says so, and its error. The class of the worker is *not known* when no worker that held the task recorded one.
+  the log says so, and its error. The class of the worker is *not known* when no worker that held the task recorded one,
+  and when the log may be incomplete and holds no start of the task; a complete log shows *—* for a task that never
+  started. What a failure stopped starts with *at least* when the log may be incomplete.
   Without the plan, *depends on* and *releases* say *at least* what the log shows a failure left behind, or *not known*.
 - **Attempts** are the starts the log holds for the task, over every claim of it. They are *at least* that many when the
   log starts late, holds a line nobody could read, or has an attempt number with no start for it, and *not known* when

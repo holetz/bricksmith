@@ -257,7 +257,9 @@ function ranOn(run, task) {
   if (run.origin !== "run log") return "not in a trace file";
   const classes = run.ran_on[task.id];
   if (classes) return classes.join(" or ");
-  return task.actual_start === null && !task.attempts ? "—" : "not known";
+  // "—" says the task never started, which only a log whose attempt count is exact can show
+  const never = task.actual_start === null && attempts(run, task) === 0;
+  return never ? "—" : "not known";
 }
 
 // The weight and the class a task declares, in one cell of the table.
@@ -286,7 +288,7 @@ function TaskDetail({ run, task }) {
       ["Attempts", attempts(run, task), { "data-test": "attempts" }],
       ["Depends on", fromEdges(run, task.depends_on), { "data-test": "depends" }],
       ["Releases", fromEdges(run, releases), { "data-test": "releases" }],
-      stopped ? ["Stopped downstream", stopped.join(", "), { "data-test": "stopped" }] : null,
+      stopped ? ["Stopped downstream", (run.incomplete ? "at least " : "") + stopped.join(", "), { "data-test": "stopped" }] : null,
     ]} />
     ${task.error ? html`<div><h3>Error</h3><pre class="error-text" data-test="task-error">${task.error}</pre></div>` : null}<//>`;
 }

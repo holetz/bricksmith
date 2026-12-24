@@ -14,8 +14,9 @@ import pytest
 from playwright.sync_api import expect
 
 from bricksmith.app.access import Access
+from bricksmith.context import ExecutionContext
 from bricksmith.ops.events import RUN_FINISHED
-from bricksmith.ops.runlog import DEFAULT_PATH
+from bricksmith.ops.runlog import DEFAULT_PATH, RunLogSink
 from bricksmith.portal import jobsource
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panels.costs import Costs
@@ -25,6 +26,8 @@ from bricksmith.portal.panels.runs import TRACES, Runs
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session, link
+from bricksmith.runner import InMemoryTableIO
+from bricksmith.runner.execute import run_plan
 from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.portal.browser.harness import serve
 from tests.unit.portal.test_portal_costs import DAILY, FakeSql
@@ -587,6 +590,46 @@ def test_a_task_an_incomplete_log_never_names_reads_not_known(
     expect(page.page.locator("[data-test=task-detail] [data-test=attempts]")).to_have_text("not known")
     expect(page.page.locator(f"[data-task='{WEIGH}'] td.num").first).to_have_text("not known")
     expect(page.page.locator(f"[data-task='{SOAK}'] td.num").first).to_have_text("at least 1")
+
+
+@pytest.mark.parametrize("torn", [False, True])
+def test_the_class_a_task_ran_on_is_not_known_when_the_log_may_have_lost_its_start(
+    page: Page, jobs_runs_served: Portal, *, torn: bool
+) -> None:
+    project = jobs_runs_served.project
+    write_tasks(project)
+    log_run(project, "g1", plan_of(project).fingerprint, [began(0, SOAK)], start=START + timedelta(hours=2, minutes=59))
+    if torn:
+        with (project / DEFAULT_PATH).open("a", encoding="utf-8") as stream:
+            stream.write("torn{\n")
+    page.sign_in("#/runs/g1")
+    page.page.locator(f"[data-task='{WEIGH}'] .row-pick").click()
+    detail = page.page.locator("[data-test=task-detail]")
+    expect(detail.locator("[data-test=ran-on]")).to_have_text("not known" if torn else "—")
+    page.shot(f"runs-never-named-{'torn' if torn else 'whole'}")
+
+
+@pytest.mark.parametrize("torn", [False, True])
+def test_what_a_failure_stopped_is_a_floor_when_the_log_may_be_incomplete(
+    page: Page, jobs_runs_served: Portal, *, torn: bool
+) -> None:
+    project = jobs_runs_served.project
+    write_tasks(project, TASKS.replace('ctx.write("sprout", ctx.read("soak"))', 'raise ValueError("no seed")'))
+    run_plan(
+        plan_of(project), project_root=project, execution=ExecutionContext("dev"), table_io=InMemoryTableIO(),
+        events=RunLogSink.for_project(project), run_id="f1", revision="r1",
+    )  # fmt: skip
+    if torn:
+        with (project / DEFAULT_PATH).open("a", encoding="utf-8") as stream:
+            stream.write("torn{\n")
+    page.sign_in("#/runs/f1")
+    detail = page.page.locator("[data-test=task-detail]")  # the failed task is chosen first
+    expect(detail.locator("h2")).to_have_text(SPROUT)
+    expect(detail.locator("[data-test=stopped]")).to_have_text(f"at least {HARVEST}" if torn else HARVEST)
+    page.shot(f"runs-stopped-{'torn' if torn else 'whole'}")
+    page.page.locator(f"[data-task='{WEIGH}'] .row-pick").click()
+    expect(detail.locator("h2")).to_have_text(WEIGH)
+    expect(detail.locator("[data-test=stopped]")).to_have_count(0)  # it stopped nothing
 
 
 def test_each_state_figure_carries_the_colour_of_its_bars(page: Page) -> None:
