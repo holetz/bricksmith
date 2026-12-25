@@ -5,10 +5,9 @@ from __future__ import annotations
 import re
 import subprocess
 from dataclasses import replace
-from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from bricksmith.portal.work.health import day
+from bricksmith.portal.work.days import age_of
 from bricksmith.portal.work.models import (
     ActivityEvent,
     Deliveries,
@@ -82,12 +81,6 @@ def _scalar(text: str) -> Any:  # noqa: ANN401, PLR0911 - a YAML-subset scalar i
     if text.startswith("[") and text.endswith("]"):
         return [_scalar(p) for p in text[1:-1].split(",") if p.strip()]
     return text
-
-
-def _age(created: object) -> int | None:
-    """Return the days since the day ``created``, or ``None`` when it is not a date."""
-    found = day(str(created or ""))
-    return max((datetime.now(UTC).date() - date.fromisoformat(found)).days, 0) if found else None
 
 
 def parse_frontmatter(block: str) -> dict[str, Any]:
@@ -254,7 +247,7 @@ class GitStoreSource:
             owner=as_str(front.get("owner")),
             team=as_str(front.get("team")),
             target=as_str(front.get("target")),
-            age_days=_age(front.get("date")),
+            age_days=age_of(front.get("date")),
             checked=counted["checked"],
             total=counted["total"],
             blocked=counted["blocked"],

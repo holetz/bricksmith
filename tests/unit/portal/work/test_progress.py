@@ -14,14 +14,24 @@ from bricksmith.portal.panels.portfolio import Portfolio
 from bricksmith.portal.panels.tasks import Tasks, _commit_page
 from bricksmith.portal.work import GitStoreSource
 from bricksmith.portal.work.source import WorkError
+from tests.fixtures.portal_clock import BEHIND, clock_at
 
+from . import test_deliveries
 from .test_deliveries import _close, _source, store  # noqa: F401 - the fixture over the real launcher
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+@pytest.fixture(autouse=True)
+def _evening_behind_utc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Run every test in an evening whose UTC day is already tomorrow, whatever the hour of the run."""
+    with clock_at(tmp_path, *BEHIND) as launcher:
+        monkeypatch.setattr(test_deliveries, "CQ", launcher)
+        yield
 
 
 def _tasks(run: Callable[..., None], spec: str, *lines: str) -> None:

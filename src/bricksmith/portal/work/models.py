@@ -161,7 +161,7 @@ class ActivityEvent:
 
 @dataclass(frozen=True)
 class Delivery:
-    """One spec closed as done: the day it was archived and, when the store says, the day it was created."""
+    """One spec closed as done: the local day it was archived and, when the store says, the day it was created."""
 
     spec: str
     delivered: str

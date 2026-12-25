@@ -6,13 +6,13 @@ import json
 import os
 import subprocess
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from bricksmith.portal.work import GitStoreSource, QuenchingCliSource, cli
+from bricksmith.portal.work.days import today
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -58,16 +58,11 @@ def _source(repo: Path) -> QuenchingCliSource:
     return QuenchingCliSource(repo, launcher=[sys.executable, str(CQ)])
 
 
-def _days() -> tuple[str, str]:
-    """The day an archive event carries now (UTC) and the creation day a spec gets now (the writer's own clock)."""
-    return datetime.now(UTC).date().isoformat(), datetime.now().astimezone().date().isoformat()
-
-
 def test_a_delivery_is_a_spec_closed_as_done_with_its_creation_day(
     store: tuple[Path, Callable[..., None]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo, run = store
-    before = _days()
+    before = today().isoformat()
     for n, title in enumerate(("Label the trays", "Water the beds", "Graft the pears", "Mulch the paths"), 1):
         run("new", f"s{n}", "--title", title)
     run("tags", "1", "spring")
@@ -76,11 +71,11 @@ def test_a_delivery_is_a_spec_closed_as_done_with_its_creation_day(
     _close(run, "3")
     found = _source(repo).deliveries("2000-01-01")
     assert (found.unread, found.untold, found.skipped, found.cut) == ("", 0, 0, False)
-    after = _days()  # the run may cross midnight between the two
+    after = today().isoformat()  # the run may cross midnight between the two
     assert {d.spec: d.tags for d in found.items} == {"1": ("spring",), "3": ()}
     for delivery in found.items:
-        assert delivery.delivered in {before[0], after[0]}
-        assert delivery.created in {before[1], after[1]}
+        assert delivery.delivered in {before, after}
+        assert delivery.created in {before, after}
     assert _source(repo).deliveries("2999-01-01").items == ()
     run("promote", "3", "--to", "plans")  # restored: the archive event stays, the delivery does not
     assert [d.spec for d in _source(repo).deliveries("2000-01-01").items] == ["1"]
@@ -97,9 +92,12 @@ def test_the_owner_team_and_target_come_from_the_launcher_and_the_branch(
     run("team", "1", "orchard")
     run("owner", "1", "ana")
     run("target", "1", "2027-02-10")
+    run("tags", "1", "spring")
     run("push")
     rows = {s.id: s for s in _source(repo).specs()}
     assert (rows["1"].team, rows["2"].team) == ("orchard", None)
+    assert (rows["1"].tags, rows["1"].assignee) == (("spring",), "ana")
+    assert (rows["2"].tags, rows["2"].assignee) == ((), None)
     assert (_source(repo).spec("1").summary.owner, _source(repo).spec("2").summary.owner) == ("ana", None)
 
     branch = GitStoreSource(repo)
