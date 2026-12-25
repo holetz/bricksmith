@@ -160,7 +160,10 @@ named.
 Start it with `--on-behalf-of --allow-host <host the proxy forwards>`: it listens on `DATABRICKS_APP_PORT`, reads the
 caller's token from `x-forwarded-access-token` on every request and builds the workspace client from it, so Unity
 Catalog grants on the monitoring tables decide who can read, mark or act. A statement the warehouse refuses for missing
-privileges is answered `403`. The platform supports only the `apps`, `files`, `genie` and `sql` user API scopes (`postgres`
+privileges is answered `403`, *access denied by the workspace grants*. Any other statement that fails is answered in fixed
+words (*the statement failed*, *a table it reads was not found*), never with the warehouse's text, which can quote the
+statement; run `bricksmith stability status` to read it. An unexpected failure is `internal error`, and the
+app's log names the errors with their file, line and function, without their text. The platform supports only the `apps`, `files`, `genie` and `sql` user API scopes (`postgres`
 too for the Lakebase accelerator), so the token reads and writes through the warehouse.
 
 Declare the app, its warehouse and its job from Python bundle resources
