@@ -106,7 +106,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 # the Azure storage schemes it names the container: both stay.
 _URL_TOKEN = re.compile(
     r"(?<=://)(?<!(?i:abfs)://)(?<!(?i:abfss)://)(?<!(?i:wasb)://)(?<!(?i:wasbs)://)"
-    r"(?![a-z]{1,4}@)[^/\s:?#\"'`<>\\]+(?=@)"
+    r"(?![a-z]{1,4}@)[^/\s:?#;,\"'`<>\\]+(?=@)"
 )
 _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}")
 

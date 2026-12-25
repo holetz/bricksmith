@@ -164,6 +164,7 @@ def test_a_plural_or_spaced_secret_name_hides_its_value(name: str) -> None:
         "mail: ana@host.example.invalid", "ssh://git@host.example.invalid/x", "https://user@host.example.invalid",
         "https://host.example.invalid/users/ana@x.example",
         "https://host.example.invalid?email=ana@x.example",
+        "jdbc:sqlserver://db.example.invalid;user=ana@seeds", "amqp://a.example.invalid,b@c",
         "abfss://seeds@crate.dfs.core.windows.net/x", "wasbs://seeds@crate.blob.core.windows.net/x",
     ],
 )  # fmt: skip
