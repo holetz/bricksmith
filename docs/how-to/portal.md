@@ -3,7 +3,7 @@ type: how-to
 title: "Project portal"
 description: "How to serve the project portal locally or as a Databricks App, read its one-line desktop handshake, configure it from bricksmith.toml and add a panel of your own."
 resource: "src/bricksmith/portal/**"
-timestamp: "2026-12-24T12:02:35-03:00"
+timestamp: "2026-12-24T22:40:00-03:00"
 audience: both
 authority: current
 ---
@@ -13,7 +13,8 @@ authority: current
 `bricksmith portal` serves one web shell over a project's fronts. Each front is a **panel**: a plain Python object
 that declares its place in the navigation, summarizes its state in one word, lists what waits for a person and answers
 named reads. The shell draws a graphite frame: the side navigation by section, with the connection and the age of the
-last read at its foot, and the top bar with the Ctrl+K (Cmd+K) palette, the notices, help and the light or dark theme.
+last read at its foot, and the top bar with the Ctrl+K (Cmd+K) search, the notices, help, the light or dark theme and
+the account button.
 Routes are `#/<panel>/<view>`; each panel brings its own screen module, drawn in the content panel. It needs
 the `portal` extra (`pip install 'bricksmith[portal]'`: FastAPI, uvicorn and the SDK); the root import stays light.
 [Decision 0029](../decisions/0029-project-portal-panels-and-local-handshake.md) explains the choices.
@@ -331,16 +332,29 @@ The detail of a Claude Code session gives the tokens in its context at the last 
 are not known: no reply yet, a compaction since, or a later line that could not be read. OpenCode keeps totals only, so
 nothing about context shows for its sessions.
 
+### Search and account
+
+The **Ctrl+K** palette lists the screens. What you type also finds, under a heading each, the open specs (by title or
+number), the jobs and the monitored datasets, at most eight of each with a count of the rest. It searches what the
+portal already holds for you: the last answers of Tasks, Jobs and Stability, asked from `GET /api/find` when the
+palette opens and filtered in the page, so typing reads nothing. A kind that was not read, could not be read, is not set
+up, has a wrong setting, is cut (only the first jobs) or is older than a failed read says so under the list, with a link
+to its screen; *Nothing matches* stands alone only when every kind was read whole. A job result opens the Jobs screen.
+
+The **account button** shows your initials and, when opened, your name (or your login, when the portal knows no name),
+the CLI profile and how the portal reads, from `GET /api/account`, which answers about the caller only. Under a
+Databricks App some screens read on your behalf and others with the portal's own identity. There is no sign-out.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
 | --- | --- |
-| `Ctrl K` or `Cmd K` | Open the go-to palette (again to close) |
-| `/` | Open the go-to palette |
+| `Ctrl K` or `Cmd K` | Open the search palette (again to close) |
+| `/` | Open the search palette |
 | `?` | Open Help |
 | `Esc` | Close the palette, the assistant or a dialog; focus returns to where it was |
 | `Arrow Up`, `Arrow Down`, `Enter` | Move through and open a palette result |
-| `Tab` | First stop is **Skip to content**, which focuses the screen; the palette keeps focus inside it |
+| `Tab` | First stop is **Skip to content**, which focuses the screen; the palette keeps focus inside it and reaches the links under its list |
 
 Shortcuts other than `Ctrl K` are ignored while you type in a field. Opening a screen moves focus to the content and
 announces it to screen readers. Every state carries its word and symbol, never colour alone. The browser suite runs an

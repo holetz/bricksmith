@@ -203,7 +203,8 @@ class Tasks(Panel):
         }
 
     def _open(self, ctx: PortalContext) -> list[SpecSummary]:
-        return [s for s in self.work(ctx).specs() if s.phase == "plans"]
+        specs = ctx.answers.run(self.id, ctx.identity, lambda: self.work(ctx).specs())  # kept for the search
+        return [s for s in specs if s.phase == "plans"]
 
     def _waiting(self, ctx: PortalContext) -> list[dict[str, Any]]:
         titles = {s.id: s.title for s in self._open(ctx)}
