@@ -627,7 +627,9 @@ def test_the_epic_view_keeps_a_dropped_spec_out_of_the_counts(page: Page) -> Non
     page.sign_in("#/tasks/epics")
     page.page.click("[data-epic='10']")
     page.page.wait_for_selector("[data-test=epic-graph]")
-    expect(page.page.locator("[data-test=progress]")).to_contain_text("0 of 2", use_inner_text=True)
+    done = page.page.locator("[data-test=progress] .kpi", has_text="Specs done")
+    expect(done.locator(".kpi-value")).to_have_text("—")  # the one not read may be done
+    expect(done).to_contain_text("1 spec not read")
     expect(page.page.locator("tr[data-member=S1] [data-test=member-state]")).to_have_text("Dropped")
     expect(page.page.locator("tr[data-member=S2] [data-test=member-state]")).to_have_text("Not read")
     expect(page.page.locator("[data-wave='1']").first).to_contain_text("1 dropped", use_inner_text=True)
@@ -724,4 +726,45 @@ def test_an_epic_with_tasks_not_read_never_says_that_nothing_waits(page: Page) -
     expect(waits).not_to_contain_text("nothing waits")
     expect(waits).not_to_contain_text("0 decisions")
     page.shot("tasks-epic-waits-unread")
+    assert page.console == []
+
+
+@pytest.mark.parametrize(("unread", "unchecked"), [(True, False), (False, True), (True, True)])
+def test_the_epic_counts_of_done_and_blocked_are_floors_when_a_spec_was_not_read(
+    page: Page,
+    unread: bool,  # noqa: FBT001
+    unchecked: bool,  # noqa: FBT001
+) -> None:
+    work = _work(page)
+    real = work.epic
+
+    def partly(ref: str) -> Any:  # noqa: ANN401 - the fake's epic
+        found = real(ref)
+        first, second, third = found.members[:3]
+        reason = "work-timeout: launcher exceeded 30s"
+        members = (
+            replace(first, group=1, status="done", stage="archive", waiting_on=()),
+            replace(second, group=1, status="open", stage="blocked", waiting_on=()),
+            replace(third, group=1, status="unverified", waiting_on=()) if unread else
+            replace(third, group=1, status="open", stage="ready", waiting_on=()),
+        )  # fmt: skip
+        if unchecked:
+            members = (*members, replace(third, label="S4", spec="99", group=1, status="open", stage="ready",
+                                         waiting_on=(), after=(), tasks_unread=reason))  # fmt: skip
+        return replace(found, members=members, progress=replace(found.progress, done=1))
+
+    work.epic = partly  # type: ignore[method-assign]
+    page.sign_in("#/tasks/epic%3A10")
+    done = "at least 1" if unread else "1"
+    total = 4 if unchecked else 3
+    figures = page.page.locator("[data-test=progress]")
+    expect(figures.locator(".kpi", has_text="Specs done").locator(".kpi-value")).to_have_text(f"{done} of {total}")
+    expect(figures.locator(".kpi", has_text="Waves done")).to_contain_text("at least 1 blocked")
+    wave = page.page.locator("tbody[data-wave='1'] tr.wave")
+    expect(wave).to_contain_text(f"{done} of {total} specs", use_inner_text=True)
+    expect(wave).to_contain_text("at least 1 blocked")
+    expect(wave).not_to_contain_text("all done")
+    expect(page.page.locator("[data-test=epic-health]")).to_contain_text("Blocked")
+    expect(page.page.locator(".page-head, main").first).to_contain_text("at least 1 of")
+    page.shot(f"tasks-epic-floor-{int(unread)}{int(unchecked)}")
     assert page.console == []

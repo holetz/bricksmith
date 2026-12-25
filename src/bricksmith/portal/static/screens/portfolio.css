@@ -38,6 +38,7 @@
 .pf-detail ul { margin: 4px 0 0; padding: 0; list-style: none; }
 .pf-detail ul.pf-waves { display: flex; flex-direction: column; gap: 6px; margin: 0; }
 .pf-wave { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) 150px; gap: 12px; align-items: center; }
+.pf-wave .num { white-space: normal; }
 .pf-mix { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .pf-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 10px 16px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
 .pf-legend span { display: inline-flex; gap: 5px; align-items: center; }
