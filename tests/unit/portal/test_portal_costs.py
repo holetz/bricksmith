@@ -244,6 +244,42 @@ def test_the_provider_reports_a_tasks_dbu_from_the_job_with_its_name_and_caches(
     assert len(fake.calls) == 4  # one overview served all three answers
 
 
+def _many(priced: int, unpriced: int) -> list[dict[str, Any]]:
+    """Usage of ``priced`` jobs (100 up, the lowest id the costliest) and ``unpriced`` jobs (500 up, the same)."""
+    return [row("2026-12-09", str(100 + n), "1", str(100 - n)) for n in range(priced)] + [
+        row("2026-12-09", str(500 + n), str(100 - n), "0", None, str(100 - n)) for n in range(unpriced)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("priced", "unpriced", "shown_priced", "shown_unpriced", "left_out"),
+    [(30, 0, 20, 0, 0), (30, 5, 15, 5, 0), (3, 5, 3, 5, 0), (20, 1, 19, 1, 0), (30, 25, 0, 20, 5), (0, 21, 0, 20, 1)],
+)
+def test_an_unpriced_job_is_listed_after_the_priced_ones_and_never_cut_in_silence(
+    priced: int, unpriced: int, shown_priced: int, shown_unpriced: int, left_out: int
+) -> None:
+    cost, _ = source(_many(priced, unpriced))
+    found = cost.overview(range(100, 600), days=30)
+    listed = [j["job_id"] for j in found["by_job"]]
+    assert listed == [str(100 + n) for n in range(shown_priced)] + [str(500 + n) for n in range(shown_unpriced)]
+    assert found["unlisted_unpriced"] == left_out
+    assert found["jobs_with_usage"] == priced + unpriced
+    assert len(found["usage"]) == priced + unpriced
+
+
+def test_a_job_priced_only_in_another_currency_is_not_cut_in_silence() -> None:
+    cost, _ = source([*_many(20, 0), row("2026-12-09", "900", "1", "1", "EUR")])
+    found = cost.overview(range(100, 901), days=30)
+    assert found["by_job"][-1]["job_id"] == "900"
+    assert len(found["by_job"]) == 20
+
+
+def test_the_provider_reports_the_usage_of_a_job_the_list_leaves_out() -> None:
+    cost, _ = source(_many(25, 0))
+    provider = SystemTablesUsageProvider(cost, lambda: [(100 + n, f"task_{n}") for n in range(25)])
+    assert provider.usage("task_24") == {"value": 1.0, "unit": "DBU", "source": "system.billing.usage"}
+
+
 def test_the_provider_reports_nothing_for_a_job_without_usage() -> None:
     cost, _ = source([])
     provider = SystemTablesUsageProvider(cost, lambda: [(11, "load_orders")])

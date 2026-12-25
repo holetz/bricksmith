@@ -64,13 +64,11 @@ function Spend({ stored, jobId }) {
   if (!data) return "reading…";
   if (!data.stored) return html`no billing answer kept: open ${costs}`;
   const id = String(jobId);
-  const found = data.by_job.find((j) => j.job_id === id);
   const at = html`<span class="note">read ${when(data.generated)}</span>`;
   // a little usage is never rounded to none
   const amount = (n) => (n > 0 && n < 0.05 ? "under 0.1" : n.toLocaleString("en-US", { maximumFractionDigits: 1 }));
-  if (found) return html`${amount(found.dbus)} DBU ${at}`;
+  if (Object.hasOwn(data.usage, id)) return html`${amount(data.usage[id])} DBU ${at}`;
   if (!data.job_ids.includes(id)) return html`this job was not in the ${costs} read ${at}`;
-  if (data.jobs_with_usage > data.by_job.length) return html`not among the ${data.by_job.length} costliest, see ${costs} ${at}`;
   return html`none billed ${at}`;
 }
 

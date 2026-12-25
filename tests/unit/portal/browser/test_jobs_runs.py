@@ -1137,7 +1137,7 @@ def test_dbu_comes_from_the_answer_costs_keeps(
     context.close()
 
 
-def test_a_job_the_costs_answer_left_out_says_so_not_zero(
+def test_a_job_the_costs_answer_did_not_read_says_so_not_zero(
     browser: Any,  # noqa: ANN401 - Playwright's browser
     jobs_spend_served: Portal,
     tmp_path: Path,
@@ -1146,12 +1146,12 @@ def test_a_job_the_costs_answer_left_out_says_so_not_zero(
     page = Page(context, cast("Any", jobs_spend_served), tmp_path)
     kept = {
         "stored": True, "days": 30, "generated": "2026-03-04T09:00:00+00:00", "job_ids": ["1"],
-        "jobs_with_usage": 25, "by_job": [{"job_id": str(n), "dbus": 9.0} for n in range(100, 120)],
+        "usage": {},
     }  # fmt: skip
     page.page.route("**/api/panels/costs/stored", lambda r: r.fulfill(json=kept))
     page.sign_in("#/jobs")
     said = page.page.locator("[data-test=detail] [data-test=dbu]")
-    expect(said).to_contain_text("not among the 20 costliest")
+    expect(said).to_contain_text("none billed")
     page.page.locator("[data-job='2'] .row-pick").click()
     expect(said).to_contain_text("this job was not in the Costs read")
     page.page.route("**/api/panels/costs/stored", lambda r: r.fulfill(status=503, json={"error": "source down"}))
