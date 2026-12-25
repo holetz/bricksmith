@@ -7,7 +7,7 @@ import re
 import socket
 import threading
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -21,6 +21,7 @@ from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
 from bricksmith.portal.work import Deliveries, Delivery, Epic, GitStoreSource, ScheduleNode, SpecSummary, WorkError
+from bricksmith.portal.work.days import today
 from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.harness import TOKEN, Harness
@@ -123,6 +124,7 @@ def test_the_name_health_and_tag_filters_narrow_the_epics(page: Page) -> None:
 
 
 def test_the_gantt_groups_bars_by_epic_with_state_words_edges_today_and_the_undated(page: Page) -> None:
+    before = today().isoformat()
     page.sign_in("#/portfolio/gantt")
     page.page.wait_for_selector("[data-test=gantt] [data-bar]")
     bars = page.page.locator("[data-test=gantt] [data-bar]")
@@ -137,9 +139,8 @@ def test_the_gantt_groups_bars_by_epic_with_state_words_edges_today_and_the_unda
     expect(page.page.locator("[data-group='10']")).to_contain_text("4 specs · 1 done", use_inner_text=True)
     edges = [e.get_attribute("data-edge") for e in page.page.locator("[data-test=gantt] [data-edge]").all()]
     assert edges == ["11->12", "12->13"]
-    assert (
-        page.page.locator("[data-test=today-line]").get_attribute("data-today") == datetime.now(UTC).date().isoformat()
-    )
+    shown = page.page.locator("[data-test=today-line]").get_attribute("data-today")
+    assert shown in {before, today().isoformat()}  # the run may cross midnight between the two
     expect(page.page.locator("[data-test=critical-path]")).to_have_text(
         "◆ Critical path: #11 → #13", use_inner_text=True
     )

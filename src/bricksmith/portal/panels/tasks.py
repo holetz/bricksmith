@@ -11,18 +11,19 @@ from __future__ import annotations
 import hashlib
 import re
 import subprocess
-from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from bricksmith.app.guards import Refused
 from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Partial, Summary
 from bricksmith.portal.reasons import one_line
+from bricksmith.portal.work import days
 from bricksmith.portal.work.health import blocked, epic_health, kind_of, specs_word
 from bricksmith.portal.work.models import Schedule
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+    from datetime import date
 
     from bricksmith.portal.panel import PortalContext, Read
     from bricksmith.portal.work.models import SpecSummary
@@ -167,7 +168,7 @@ class Tasks(Panel):
     def __init__(self, source: WorkSource | None = None, today: Callable[[], date] | None = None) -> None:
         """Use ``source`` and ``today`` (tests), or the project's work source, opened on first use, and the clock."""
         self._source = source
-        self._today = today or (lambda: datetime.now(UTC).date())
+        self._today = today or days.today
         self._opened: dict[Path, WorkSource] = {}
 
     # -- plumbing -----------------------------------------------------------------------

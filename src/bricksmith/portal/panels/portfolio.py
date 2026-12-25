@@ -8,13 +8,14 @@ placed on the calendar. The critical path and the slip are the schedule's, not d
 from __future__ import annotations
 
 import subprocess
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from statistics import median
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from bricksmith.app.guards import Refused
 from bricksmith.portal.panel import Link, Panel, Partial, Summary
+from bricksmith.portal.work import days
 from bricksmith.portal.work.health import (
     BUILDING,
     blocked,
@@ -186,7 +187,7 @@ class Portfolio(Panel):
     def __init__(self, source: WorkSource | None = None, today: Callable[[], date] | None = None) -> None:
         """Use ``source`` and ``today`` (tests), or the project's work source, opened on first use, and the clock."""
         self._source = source
-        self._today = today or (lambda: datetime.now(UTC).date())
+        self._today = today or days.today
         self._opened: dict[Path, WorkSource] = {}
 
     def work(self, ctx: PortalContext) -> WorkSource:

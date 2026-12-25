@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -25,6 +25,7 @@ from bricksmith.portal.work import (
     WorkError,
 )
 from bricksmith.portal.work.health import Dates, health
+from tests.fixtures.portal_clock import BEHIND, clock_at
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -188,7 +189,9 @@ def test_the_tag_filter_keeps_epics_and_members_with_the_tag(portal_portfolio_ct
     assert panel_over(FakeWork()).portfolio(portal_portfolio_ctx, {"tag": "nope"})["rows"] == []
 
 
-def test_gantt_bars_edges_critical_path_milestones_and_undated(portal_portfolio_ctx: PortalContext) -> None:
+def test_gantt_bars_edges_critical_path_milestones_and_undated(
+    portal_portfolio_ctx: PortalContext, tmp_path: Path
+) -> None:
     data = panel_over(FakeWork()).gantt(portal_portfolio_ctx, {})
     bars = {b["id"]: b for b in data["bars"]}
     assert set(bars) == {"11", "12", "13"}
@@ -203,8 +206,9 @@ def test_gantt_bars_edges_critical_path_milestones_and_undated(portal_portfolio_
     assert data["critical_path"] == ["11", "13"]
     assert data["zoom"] == "week"
     assert data["today"] == "2026-01-15"
-    own_clock = Portfolio(cast("Any", FakeWork())).gantt(portal_portfolio_ctx, {})
-    assert own_clock["today"] == datetime.now(UTC).date().isoformat()
+    with clock_at(tmp_path, *BEHIND):
+        own_clock = Portfolio(cast("Any", FakeWork())).gantt(portal_portfolio_ctx, {})
+    assert own_clock["today"] == "2026-12-24"  # the local day; the UTC one is the 25th
     assert data["reason"] is None
     assert [bars[i]["state"] for i in ("11", "12", "13")] == ["building", "blocked", "open"]
     (group,) = data["groups"]
