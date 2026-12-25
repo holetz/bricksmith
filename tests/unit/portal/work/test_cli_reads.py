@@ -25,7 +25,7 @@ LIST = {
             "id": 5,
             "title": "Epic",
             "phase": "plans",
-            "records": ["spec:epic"],
+            "records": {"approved": None},
             "epic": None,
             "workItemType": "epic",
             "claim": None,
@@ -34,12 +34,12 @@ LIST = {
             "id": 7,
             "title": "Child",
             "phase": "plans",
-            "records": ["spec:ranked"],
+            "records": {"priority": {"level": 1}, "approved": None},
             "epic": 5,
             "workItemType": None,
             "claim": None,
         },
-        {"id": 8, "title": "Waiting", "phase": "plans", "records": [], "epic": 5, "workItemType": None, "claim": None},
+        {"id": 8, "title": "Waiting", "phase": "plans", "records": {}, "epic": 5, "workItemType": None, "claim": None},
     ],
 }
 RANK = {
@@ -82,7 +82,7 @@ def test_no_launcher_is_a_work_error(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 
 def test_specs_merge_list_and_rank(fake_cq: FakeCq, tmp_path: Path) -> None:
-    fake_cq.reply("list --lean", LIST)
+    fake_cq.reply("list --full", LIST)
     fake_cq.reply("rank", RANK)
     specs = {s.id: s for s in source(fake_cq, tmp_path).specs()}
     assert specs["5"].is_epic
@@ -98,7 +98,7 @@ def test_specs_merge_list_and_rank(fake_cq: FakeCq, tmp_path: Path) -> None:
 
 
 def test_waiting_lists_ready_unapproved(fake_cq: FakeCq, tmp_path: Path) -> None:
-    fake_cq.reply("list --lean", LIST)
+    fake_cq.reply("list --full", LIST)
     fake_cq.reply("rank", RANK)
     waiting = source(fake_cq, tmp_path).waiting()
     assert [(w.spec, w.kind) for w in waiting] == [("8", "approval")]
@@ -165,7 +165,7 @@ def test_a_lease_reads_as_its_holder_and_a_level_as_an_epic(fake_cq: FakeCq, tmp
         {**row, "id": 3, "claim": {**lease, "live": False}},
         {**row, "id": 4, "level": "epic"},
     ]
-    fake_cq.reply("list --lean", {**LIST, "specs": rows})
+    fake_cq.reply("list --full", {**LIST, "specs": rows})
     fake_cq.reply("rank", RANK)
     specs = source(fake_cq, tmp_path).specs()
     assert [s.claim for s in specs] == ["4f2a", "ana", None, None]
@@ -176,12 +176,32 @@ def test_list_rows_carry_complexity_from_the_ranking_and_people_and_tags_when_pr
     fake_cq: FakeCq, tmp_path: Path
 ) -> None:
     rows = {**LIST, "specs": [{**LIST["specs"][1], "assignees": ["cy", "di"], "tags": "portal, ui"}]}
-    fake_cq.reply("list --lean", rows)
+    fake_cq.reply("list --full", rows)
     fake_cq.reply(
         "rank", {**RANK, "specs": [{"rank": 1, "id": 7, "stage": "executing", "priority": {"complexity": "high"}}]}
     )
     (child,) = source(fake_cq, tmp_path).specs()
     assert (child.complexity, child.assignee, child.tags) == ("high", "cy", ("portal", "ui"))
+
+
+def test_a_row_without_a_date_keeps_the_age_the_launcher_sent(fake_cq: FakeCq, tmp_path: Path) -> None:
+    dates = {"5": "1999-01-01", "7": None, "8": "soon", "9": "2999-01-01"}
+    rows = [{**LIST["specs"][1], "id": int(i), "date": value} for i, value in dates.items()]
+    fake_cq.reply("list --full", {**LIST, "specs": rows})
+    sent = [{"rank": n, "id": int(i), "service": {"ageDays": 4}} for n, i in enumerate(dates, 1)]
+    fake_cq.reply("rank", {**RANK, "specs": sent})
+    ages = {s.id: s.age_days for s in source(fake_cq, tmp_path).specs()}
+    assert (ages["5"] or 0) > 9000  # counted from its date, whatever was sent
+    assert (ages["7"], ages["8"], ages["9"]) == (4, 4, 0)
+
+
+def test_an_approved_record_is_read_from_the_listing_and_an_empty_one_is_not(fake_cq: FakeCq, tmp_path: Path) -> None:
+    row = {**LIST["specs"][2], "records": {"approved": {"by": "human"}, "pr": None}}
+    fake_cq.reply("list --full", {**LIST, "specs": [row]})
+    fake_cq.reply("rank", RANK)
+    work = source(fake_cq, tmp_path)
+    assert [s.records for s in work.specs()] == [("spec:approved",)]
+    assert work.waiting() == []
 
 
 def test_epic_composition(fake_cq: FakeCq, tmp_path: Path) -> None:
@@ -302,7 +322,7 @@ def test_the_schedule_holds_every_open_spec_and_the_path_of_the_linked_ones(fake
 
 def test_unknown_envelope_version_is_refused(fake_cq: FakeCq, tmp_path: Path) -> None:
     fake_cq.reply("rank", {**RANK, "version": "2.0.0"})
-    fake_cq.reply("list --lean", LIST)
+    fake_cq.reply("list --full", LIST)
     with pytest.raises(WorkError) as err:
         source(fake_cq, tmp_path).specs()
     assert err.value.code == "work-contract-version"
@@ -322,7 +342,7 @@ def test_timeout_and_output_cap(fake_cq: FakeCq, tmp_path: Path) -> None:
         source(fake_cq, tmp_path, timeout=0.3).waiting()
     assert err.value.code == "work-timeout"
     fake_cq.reply("rank", RANK)
-    fake_cq.reply("list --lean", LIST)
+    fake_cq.reply("list --full", LIST)
     with pytest.raises(WorkError) as err:
         source(fake_cq, tmp_path, output_cap=10).specs()
     assert err.value.code == "work-output-too-large"
@@ -330,7 +350,7 @@ def test_timeout_and_output_cap(fake_cq: FakeCq, tmp_path: Path) -> None:
 
 def test_bad_json_is_reported(fake_cq: FakeCq, tmp_path: Path) -> None:
     fake_cq.reply("rank", "not json")
-    fake_cq.reply("list --lean", LIST)
+    fake_cq.reply("list --full", LIST)
     with pytest.raises(WorkError) as err:
         source(fake_cq, tmp_path).specs()
     assert err.value.code == "work-bad-json"
@@ -338,7 +358,7 @@ def test_bad_json_is_reported(fake_cq: FakeCq, tmp_path: Path) -> None:
 
 def test_cache_hits_within_ttl_and_expires(fake_cq: FakeCq, tmp_path: Path) -> None:
     fake_cq.reply("rank", RANK)
-    fake_cq.reply("list --lean", LIST)
+    fake_cq.reply("list --full", LIST)
     fake_cq.reply("status", COUNTS)
     now = [0.0]
     src = source(fake_cq, tmp_path, ttl=5, clock=lambda: now[0])
@@ -354,7 +374,7 @@ def test_cache_invalidates_when_the_store_ref_moves(
     fake_cq: FakeCq, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake_cq.reply("rank", RANK)
-    fake_cq.reply("list --lean", LIST)
+    fake_cq.reply("list --full", LIST)
     fake_cq.reply("status", COUNTS)
     src = source(fake_cq, tmp_path, ttl=1000)
     ref = ["a"]
@@ -369,7 +389,7 @@ def test_cache_invalidates_when_the_store_ref_moves(
 
 def test_an_answer_asked_before_the_cache_was_dropped_is_not_kept(fake_cq: FakeCq, tmp_path: Path) -> None:
     fake_cq.reply("rank", RANK)
-    fake_cq.reply("list --lean", LIST)
+    fake_cq.reply("list --full", LIST)
     fake_cq.reply("status", COUNTS)
     work = source(fake_cq, tmp_path, clock=lambda: 0.0)
     run = work._run  # noqa: SLF001
