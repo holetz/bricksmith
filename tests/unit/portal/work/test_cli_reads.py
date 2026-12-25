@@ -328,12 +328,12 @@ def test_unknown_envelope_version_is_refused(fake_cq: FakeCq, tmp_path: Path) ->
     assert err.value.code == "work-contract-version"
 
 
-def test_refusal_keeps_the_cli_code(fake_cq: FakeCq, tmp_path: Path) -> None:
+def test_a_refused_read_keeps_the_cli_code_alone(fake_cq: FakeCq, tmp_path: Path) -> None:
     fake_cq.reply("status 9", {"ok": False, "code": "sp-not-found", "message": "no 9"}, code=2)
     with pytest.raises(WorkError) as err:
         source(fake_cq, tmp_path).spec("9")
     assert err.value.code == "sp-not-found"
-    assert err.value.message == "no 9"
+    assert err.value.message == ""
 
 
 def test_timeout_and_output_cap(fake_cq: FakeCq, tmp_path: Path) -> None:

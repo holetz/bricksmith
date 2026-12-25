@@ -12,14 +12,14 @@ import hashlib
 import re
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.guards import Refused
 from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Partial, Summary
-from bricksmith.portal.reasons import one_line
 from bricksmith.portal.work import days
 from bricksmith.portal.work.health import blocked, epic_health, kind_of, specs_word
 from bricksmith.portal.work.models import Schedule
+from bricksmith.portal.work.refusals import refuse_read, refuse_write
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -84,18 +84,6 @@ def _spec_ref(value: object, name: str = "id") -> str:
     if not _SPEC_REF.match(text):
         raise Refused(422, f"{name} is not a valid spec id")
     return text
-
-
-def _refuse(error: Exception) -> NoReturn:
-    """Turn a work-source error into the HTTP refusal the screen shows."""
-    from bricksmith.portal.work.source import WorkConflictError, WorkError  # noqa: PLC0415 - loaded where used
-
-    if isinstance(error, WorkConflictError):
-        raise Refused(409, f"the store changed since you loaded it ({error.code}); reload and try again") from error
-    if isinstance(error, WorkError):
-        status = 403 if error.code == "work-read-only" else 422
-        raise Refused(status, f"{error.code}: {error.message}" if error.message else error.code) from error
-    raise error
 
 
 def _bullets(body: str) -> list[str]:
@@ -282,7 +270,7 @@ class Tasks(Panel):
             try:
                 members = work.epic(epic).members
             except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
-                _refuse(error)
+                refuse_read(error)
             # a dropped member waits for nothing any more
             waiting_on = {m.spec: () if kind_of(m) == "dropped" else m.waiting_on for m in members if m.spec}
             specs = [s for s in specs if s.id in waiting_on]
@@ -338,7 +326,7 @@ class Tasks(Panel):
             detail = self.work(ctx).spec(spec_id)
             everything, waits = self._open(ctx), self._waits(ctx)
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
-            _refuse(error)
+            refuse_read(error)
         order = [h for h in SECTIONS if h in detail.sections or h in detail.bodies]
         order += [h for h in [*detail.sections, *detail.bodies] if h not in order and h not in SECTIONS]
         found = detail.bodies.get("Discoveries", "")
@@ -395,14 +383,14 @@ class Tasks(Panel):
 
         A schedule that fails takes only the verdict on the dates with it: the members were read, and stay.
         """
-        from bricksmith.portal.work.source import WorkError  # noqa: PLC0415 - loaded where used
+        from bricksmith.portal.work.source import WorkError, code_of  # noqa: PLC0415 - loaded where used
 
         epic_id = _spec_ref(query.get("id"))
         try:
             found = self.work(ctx).epic(epic_id)
             waits = self._waits(ctx)
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
-            _refuse(error)
+            refuse_read(error)
         members = [
             {
                 "label": m.label,
@@ -442,7 +430,7 @@ class Tasks(Panel):
         try:
             schedule = self.work(ctx).schedule()
         except WorkError as error:
-            failed = one_line(f"dates could not be read: {error}")
+            failed = f"dates could not be read ({code_of(error)})"
             schedule = Schedule(unread=failed)
         # Counted from the members: launchers differ on whether `progress` holds the dropped and unread ones.
         progress = found.progress
@@ -502,7 +490,7 @@ class Tasks(Panel):
             done = work.rank(spec_id, before=None if before is None else _spec_ref(before, "before"),
                              after=None if after is None else _spec_ref(after, "after"))  # fmt: skip
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
-            _refuse(error)
+            refuse_write(error)
         return {"ok": done.ok, "spec": done.spec_id, "detail": dict(done.detail)}
 
     def capture(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
@@ -512,7 +500,7 @@ class Tasks(Panel):
         try:
             done = work.capture(" ".join(title.split()), problem)
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
-            _refuse(error)
+            refuse_write(error)
         return {"ok": done.ok, "spec": done.spec_id}
 
     def note(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
@@ -522,7 +510,7 @@ class Tasks(Panel):
         try:
             done = work.note(spec_id, " ".join(text.split()))
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
-            _refuse(error)
+            refuse_write(error)
         return {"ok": done.ok, "spec": done.spec_id}
 
     def approve(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
@@ -532,7 +520,7 @@ class Tasks(Panel):
         try:
             done = work.approve(spec_id)
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
-            _refuse(error)
+            refuse_write(error)
         return {"ok": done.ok, "spec": done.spec_id}
 
 

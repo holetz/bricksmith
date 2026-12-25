@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
@@ -27,6 +28,11 @@ class WorkError(Exception):
         super().__init__(f"{code}: {message}" if message else code)
         self.code = code
         self.message = message
+
+
+def code_of(error: WorkError) -> str:
+    """Return the refusal's code when it reads as one: the launcher sends it, so any other text is not repeated."""
+    return error.code if re.fullmatch(r"[a-z0-9]{1,20}(?:-[a-z0-9]{1,20}){0,8}", error.code) else "work-refused"
 
 
 class WorkConflictError(WorkError):
