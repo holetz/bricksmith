@@ -43,6 +43,10 @@ SECRET = "s3cr3tInvented"  # noqa: S105 - looked for in what is shown and logged
 QUOTED = f"cannot reach https://ana:{SECRET}@garden.example/x\nSELECT '{SECRET}'"
 
 
+#: What answers from the monitoring tables: the summaries, the inbox, the screen and the search.
+FAILING = ("/api/panels", "/api/inbox", "/api/monitoring/stability/status", "/api/find")
+
+
 def leak(*_args: object, **_kwargs: object) -> NoReturn:
     try:
         raise OSError(QUOTED)  # noqa: TRY301 - the cause of the error below
@@ -141,10 +145,11 @@ def test_a_statement_the_warehouse_refused_is_said_in_fixed_words(
 
     config = PortalConfig(profile="free", warehouse="wh1", tables={"monitoring": {"scope": "main.mon"}})
     client = _client(tmp_path, PANEL, config=config)
-    shown = [client.get(p, headers=BEARER) for p in ("/api/panels", "/api/inbox", "/api/monitoring/stability/status")]
+    shown = [client.get(p, headers=BEARER) for p in FAILING]
     summary = next(p for p in shown[0].json()["panels"] if p["id"] == "stability")["summary"]
     assert summary["reason"] == "the summary failed: StatementError"
     assert (shown[2].status_code, shown[2].json()["error"]) == (400, "the statement failed")
+    assert (shown[3].status_code, shown[3].json()["kinds"][0]["read"]) == (200, "failed")  # the search
     assert SECRET not in "".join(r.text for r in shown) + caplog.text
 
 
