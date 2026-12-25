@@ -3,7 +3,7 @@ type: project
 title: "Configure Databricks test environments"
 description: "How this repository configures its free and corporate Databricks test environments."
 resource: "tests/remote/**, .env.example"
-timestamp: "2026-12-12T15:30:00-03:00"
+timestamp: "2026-12-25T20:45:00-03:00"
 audience: both
 authority: current
 ---
@@ -160,7 +160,10 @@ published screenshots keep only the Free warehouse id.
 
 `bricksmith env check` (module `bricksmith.preflight`) and `tests/remote` implement these behaviors.
 Run remote tests with `BRICKSMITH_RUN_REMOTE_TESTS=true uv run --group remote pytest tests/remote`;
-the `remote` dependency group is not installed by default:
+the `remote` dependency group is not installed by default. The repository gate (`scripts/verify_repo.sh`) first syncs the
+environment to `uv.lock` exactly, which removes that group again. To have it back, run `uv sync --locked --group remote`
+or the command above, which adds the group itself; `BRICKSMITH_VERIFY_REMOTE=1 scripts/verify_repo.sh` keeps it through
+the gate, as the CI job `extras` installs it:
 
 | Stage | Required proof |
 |---|---|
