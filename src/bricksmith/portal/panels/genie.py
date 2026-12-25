@@ -23,6 +23,7 @@ from bricksmith.portal.config import wrong_profile
 from bricksmith.portal.genie.api import DEFAULT_LIMIT, MAX_LIMIT, GenieApi, SdkGenie
 from bricksmith.portal.genie.triage import CLASSES, DECISIONS, FILE_NAME, TriageStore, make_row, parse_class
 from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Summary, WrongSetting
+from bricksmith.portal.reasons import provider_reason
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -258,7 +259,7 @@ class Genie(Panel):
 
     def _capture(self, ctx: PortalContext, fields: Mapping[str, str], cls: str) -> str:
         """Capture the spec a ``fix`` asks for through the work source; a refusal stops the triage."""
-        from bricksmith.portal.work.source import WorkConflictError, WorkError  # noqa: PLC0415 - loaded where used
+        from bricksmith.portal.work.refusals import refuse_write  # noqa: PLC0415 - loaded where used
 
         if ctx.extras.get("read_only") or ctx.role == "viewer":
             raise Refused(403, "writes are unavailable here")
@@ -272,19 +273,21 @@ class Genie(Panel):
             problem += f"\n\nCorrected SQL:\n{fields['sql']}"
         try:
             done = self.work(ctx).capture(title, problem)
-        except WorkConflictError as error:
-            raise Refused(409, f"the store changed ({error.code}); try again") from error
-        except WorkError as error:
-            raise Refused(403 if error.code == "work-read-only" else 422, str(error)) from error
+        except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
+            refuse_write(error)
         return str(done.spec_id or "")
 
     def propose(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
         """Ask the configured provider for a class; the answer is a proposal, never saved."""
+        from bricksmith.ai.base import AIError  # noqa: PLC0415 - kept off the root import
+
         parts = {name: _text(body, name, required=name == "question", limit=MAX_TEXT)
                  for name in ("question", "answer", "sql", "error")}  # fmt: skip
         text = "\n\n".join(f"{name.capitalize()}:\n{value}" for name, value in parts.items() if value)
         try:
             answer = (self._suggest or self._default_suggest)(ctx, text)
+        except AIError as error:
+            raise Refused(503, provider_reason(error)) from None
         except BricksmithError as error:
             raise Refused(503, error.message) from None
         return {"class": parse_class(answer), "raw": answer[:300]}

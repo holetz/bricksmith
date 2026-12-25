@@ -133,7 +133,7 @@ def test_lakebase_down_is_answered_by_the_warehouse_and_reported() -> None:
     assert status.status_code == 200 and status.json()["status"][0]["source"] == "warehouse"
     report = setup.client.get("/api/lakebase", headers=WHO).json()["lakebase"]
     assert report["enabled"] and report["fallbacks"] == 1 and report["reads"] == 0
-    assert report["last_error"] == "connection refused"
+    assert report["last_error"] == "OperationalError"
     assert report["host"] == "lakebase.example" and "credential" not in str(report)
 
 

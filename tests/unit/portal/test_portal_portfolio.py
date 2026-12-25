@@ -165,7 +165,7 @@ def test_portfolio_rows_carry_wave_progress_mix_risk_and_dates(portal_portfolio_
     assert reasons == {"12": "blocked on S1; slipping 4 days"}
     assert row["dates"] == {"start": "2026-01-05", "end": "2026-03-01"}
     assert (broken["id"], broken["waves"], broken["dates"]) == ("20", [], None)
-    assert "cannot read the data epic" in broken["error"]
+    assert broken["error"] == "sp-broken"
     assert data["tags"] == ["portal", "ui"]
 
 
@@ -500,7 +500,7 @@ def test_a_failed_read_of_the_deliveries_is_refused_and_leaves_the_rows(portal_p
     panel = panel_over(NoFeed())
     with pytest.raises(Refused) as failed:
         panel.deliveries(portal_portfolio_ctx, {})
-    assert "the store did not answer" in str(failed.value)
+    assert str(failed.value) == "the specs could not be read (sp-git-fetch)"
     assert panel.portfolio(portal_portfolio_ctx, {})["rows"]
     assert panel.summary(portal_portfolio_ctx).state == "attention"  # the tray reads no deliveries
 

@@ -190,7 +190,7 @@ def test_opencode_missing_or_unreadable_database_never_raises(tmp_path: Path) ->
     assert result.skipped == 0
     [unread] = result.unread  # a source that did not answer is named, not counted as one odd row
     assert unread.source == "opencode"
-    assert "file is not a database" in unread.reason
+    assert unread.reason == "DatabaseError"
 
 
 def test_claude_names_a_directory_it_cannot_list_and_keeps_the_others(

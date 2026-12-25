@@ -123,14 +123,15 @@ class RunDiagnosis:
         return "\n".join(lines)
 
 
-def _output(workspace: Any, run_id: object) -> tuple[str, str, str]:  # noqa: ANN401 - a WorkspaceClient or a fake
+def _output(workspace: Any, run_id: object, *, quote_errors: bool) -> tuple[str, str, str]:  # noqa: ANN401 - a client
     """Return the cleaned error, traceback tail and logs tail of one task run's output (empty when unavailable)."""
     if not isinstance(run_id, int):
         return "", "", ""
     try:
         out = workspace.jobs.get_run_output(run_id=run_id)
     except Exception as error:  # noqa: BLE001 - one task without output must not hide the others
-        return f"output unavailable: {clean_text(str(error), 200)}", "", ""
+        why = clean_text(str(error), 200) if quote_errors else type(error).__name__
+        return f"output unavailable: {why}", "", ""
     error = clean_text(str(getattr(out, "error", "") or ""), 500)
     trace = tail(clean_text(str(getattr(out, "error_trace", "") or "")))
     logs = tail(clean_text(str(getattr(out, "logs", "") or "")), 6)
@@ -154,11 +155,13 @@ def diagnose_run(
     run_id: int,
     *,
     job_ids: Collection[int] | None = None,
+    quote_errors: bool = True,
 ) -> RunDiagnosis:
     """Fetch ``run_id`` (a job run or a task run) and diagnose each of its failed tasks.
 
     ``job_ids`` narrows the run to those jobs (the portal passes its bundle's); a run of another job is refused before
-    any output is read.
+    any output is read. ``quote_errors=False`` (a screen) names a failed read by the type of its error alone; a command
+    keeps the platform's text, cleaned.
     """
     if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
         msg = "run id must be a positive number"
@@ -166,7 +169,8 @@ def diagnose_run(
     try:
         run = workspace.jobs.get_run(run_id=run_id)
     except Exception as error:  # noqa: BLE001 - the SDK's not-found and permission errors become one clear refusal
-        msg = f"cannot read run {run_id}: {clean_text(str(error), 200)}"
+        why = clean_text(str(error), 200) if quote_errors else type(error).__name__
+        msg = f"cannot read run {run_id}: {why}"
         raise ValidationError(msg) from None
     if job_ids is not None and getattr(run, "job_id", None) not in job_ids:
         msg = f"run {run_id} is not a run of this bundle's jobs"
@@ -187,7 +191,7 @@ def diagnose_run(
     for task in members:
         task_state = getattr(task, "state", None)
         task_id = getattr(task, "run_id", None)
-        error, trace, logs = _output(workspace, task_id)
+        error, trace, logs = _output(workspace, task_id, quote_errors=quote_errors)
         message = error or clean_text(str(getattr(task_state, "state_message", "") or ""), 500)
         tasks.append(TaskDiagnosis(keys[id(task)], task_id, _word(getattr(task_state, "result_state", None)),
                                    message, trace, logs))  # fmt: skip

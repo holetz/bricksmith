@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import importlib
 import logging
-import traceback
 from importlib.metadata import entry_points
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.failures import trail
 from bricksmith.portal.panel import SECTIONS, Panel, Summary, WrongSetting, aggregate, check, weight
 from bricksmith.portal.reasons import short_reason
 
@@ -75,16 +75,11 @@ def _from(loaded: object) -> object:
     return loaded
 
 
-def _failure(error: BaseException) -> str:
-    return f"{type(error).__name__}: {error}"
-
-
 def _unread(error: Exception, panel: Panel, what: str) -> str:
-    """Return the one-line reason ``what`` (the summary, the inbox) could not be read; the full detail is logged."""
+    """Return the one-line reason ``what`` (the summary, the inbox) could not be read; the log gets its trail."""
     if isinstance(error, Unavailable):
         return str(error)
-    traceback.print_exception(error)
-    LOG.warning("panel %s %s failed: %s", panel.id, what, _failure(error))
+    LOG.warning("panel %s %s failed: %s", panel.id, what, trail(error))
     return f"the {what} failed: {short_reason(error, panel.id)}"
 
 
@@ -116,8 +111,8 @@ class Registry:
             try:
                 panel = _from(load())
             except Exception as error:  # noqa: BLE001 - a panel that fails to load never breaks the portal
-                LOG.warning("panel %s failed to load: %s", name, _failure(error))
-                found.append(Broken(name, f"failed to load: {_failure(error)}"))
+                LOG.warning("panel %s failed to load: %s", name, trail(error))
+                found.append(Broken(name, f"failed to load: {type(error).__name__}"))
                 return
             problem = check(panel)
             if problem is not None or not isinstance(panel, Panel):
@@ -160,7 +155,7 @@ class Registry:
             try:
                 panel.renew(ctx)
             except Exception as error:  # noqa: BLE001 - one panel's failure is its own, never the portal's
-                LOG.warning("panel %s could not drop what it keeps: %s", panel.id, _failure(error))
+                LOG.warning("panel %s could not drop what it keeps: %s", panel.id, trail(error))
 
     def inbox(self, ctx: PortalContext) -> dict[str, list[dict[str, Any]]]:
         """Return ``items`` (what waits, heaviest state first) and ``unread`` (the panels whose items are not known).

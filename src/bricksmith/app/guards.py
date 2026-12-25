@@ -5,14 +5,18 @@ A request is served only when its ``Host`` is one of the allowed hosts (DNS-rebi
 browser sends one, an ``Origin`` on an allowed host (a cross-site form can send neither), with a body of at most
 :data:`MAX_BODY` bytes. A refusal is answered before routing, so it never builds operations or reaches a client.
 Every response carries ``Cache-Control: no-store``, ``X-Content-Type-Options: nosniff`` and a content security policy
-that allows only the app's own scripts and styles.
+that allows only the app's own scripts and styles. An exception that no route answered stops here: the web server would
+print its text, so the log gets its types and frames and the browser a plain ``500``.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
+
+from bricksmith.failures import trail
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, MutableMapping
@@ -24,6 +28,7 @@ if TYPE_CHECKING:
     type ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 
 MAX_BODY = 64 * 1024
+LOG = logging.getLogger("bricksmith.app")
 SECURITY_HEADERS = (
     (b"cache-control", b"no-store"),
     (b"x-content-type-options", b"nosniff"),
@@ -61,7 +66,19 @@ class Guards:
         except Refused as refused:
             await reply(send, refused.status, {"error": refused.message})
             return
-        await self.app(scope, _replay(body, receive), _secured(send))
+        started = False
+
+        async def watched(message: Message) -> None:
+            nonlocal started
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await self.app(scope, _replay(body, receive), _secured(watched))
+        except Exception as error:  # noqa: BLE001 - whatever escaped a route, its text reaches no log and no browser
+            LOG.error("a request failed outside its route's answer: %s", trail(error))  # noqa: TRY400 - no text
+            if not started:
+                await reply(send, 500, {"error": "internal error"})
 
     def check(self, method: str, headers: dict[str, str]) -> None:
         """Raise :class:`Refused` when the request must not be served; ``headers`` have lower-case names."""

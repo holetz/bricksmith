@@ -60,7 +60,26 @@ empty message says what the read behind it proved, and no more.
   `WrongSetting` makes it `unread` instead. A missing setting is not set up and a wrong one is not known: check every
   value that is declared before you name the first one that is missing, so a wrong value is never hidden. A panel that
   needs no configuration returns `Summary(unset=True)` itself, with a text and no `reason`, so its screen stays open.
-- The reason is one line from `bricksmith.portal.reasons.short_reason`. The stack stays in the log.
+- **No screen, API answer or log repeats the text of an error the package did not write.** A workspace, git, a launcher, a
+  file read or a provider can quote an address with its password, a token, a statement or a path. Say fixed words, plus the
+  type of the error or a code in the shape the source documents. This holds for the text of the error's cause too.
+
+  | What failed | What to say | From |
+  | --- | --- | --- |
+  | A panel's summary or inbox | a mapped reason, else the type | `bricksmith.portal.reasons.short_reason` |
+  | A read of the specs | the code of the refusal | `bricksmith.portal.work.refusals.refuse_read` |
+  | A write of the specs | the code and the launcher's message, redacted: it says what to change | `refuse_write` in the same module |
+  | A statement of the monitors | a mapped reason; `StatementError` marks the error whose text is the warehouse's | `bricksmith.monitor.operations.read_failure` |
+  | A call to an AI provider | a mapped reason, the type and the command that shows the cause | `bricksmith.portal.reasons.provider_reason` |
+
+- **The log keeps the types and the frames.** Write `bricksmith.failures.trail(error)`, never the error, `traceback` or
+  `exc_info`: it names every error of the chain with file, line and function, and no text. The person who needs the text runs
+  the command that reads the same source: a command prints it to the one who ran it.
+- A run's own record (its message, its failed views) keeps the text of its error, through `redact_text`: the owner of the
+  job reads it to repair the job.
+- **A helper shared with a command quotes the error only for the command.** The portal calls `diagnose_run` with
+  `quote_errors=False`, so a task output that could not be read is named by the type of the error.
+- A text the package writes itself, such as the field a write got wrong, is shown as it is.
 - A screen takes the states from the kit: `ResourceView` tells failed from empty, `Unread` names the sources that did not
   answer, `Behind` says that the last read failed under older data, and `atLeast` writes a floor
   ([Portal screens](../../how-to/portal-screens.md#states)).
