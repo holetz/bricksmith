@@ -82,13 +82,13 @@ waiting for a person, and its inbox lists them.
 
 A spec with a blocked task (`- [!]`) shows as **Blocked** and waits in the decision queue, whatever its stage. The age is
 counted from the spec's `date` in the full listing (`cq specs list --full`), and the task counts come from one
-`cq specs status --specs` call for every 20 open specs. When they are
-not read (a launcher without that call, a timeout), the screens say so: a count is then a floor or *not known*, the queue
-never says that nothing waits, and an epic with no bad state read is **Not known**.
+`cq specs status --specs` call for every 20 open specs. When the counts are not read (a launcher without that call, a
+timeout), the screens say so: a count is then a floor or *not known*, the queue never says that nothing waits, and an
+epic with no bad state read is **Not known**.
 
 The dates of a spec carry no time zone: the launcher writes them in the local day of the machine. So the portal counts
-an age, tells whether a target has passed and dates an approval in the local day of the machine it runs on, and so are
-the days of the deliveries in the Portfolio. `cq specs rank` counts its own `ageDays` in UTC: near midnight it can differ
+an age, tells whether a target has passed and dates an approval in the local day of the machine it runs on. The days of
+the deliveries in the Portfolio are local too. `cq specs rank` counts its own `ageDays` in UTC: near midnight it can differ
 by a day. The times of runs and events stay in UTC.
 
 The board groups the same cards by stage, complexity, epic or person, and filters by epic, tag, person and text. The bar
