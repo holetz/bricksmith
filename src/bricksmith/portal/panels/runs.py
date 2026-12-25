@@ -275,12 +275,14 @@ class Runs(Panel):
             files = []
         except OSError as error:
             files = []
-            problems.append({"file": TRACES.as_posix(), "error": f"the folder could not be listed: {error.strerror}"})
+            problems.append(
+                {"file": TRACES.as_posix(), "error": f"the folder could not be listed ({type(error).__name__})"}
+            )
         for file in files:
             try:
                 entries.append(Entry(load_trace(file), f"trace {file.name}"))
-            except ValidationError as error:
-                problems.append({"file": file.name, "error": str(error)})
+            except ValidationError:  # its text quotes the file or the path
+                problems.append({"file": file.name, "error": "it could not be read as a trace"})
         entries.sort(key=lambda e: _instant(e.started) or datetime.min.replace(tzinfo=UTC), reverse=True)
         return entries, problems, log
 

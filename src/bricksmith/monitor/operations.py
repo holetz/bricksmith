@@ -14,6 +14,9 @@ from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from bricksmith.errors import BricksmithError, PlatformAuthError, PlatformError
+from bricksmith.monitor.errors import StatementError
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -170,6 +173,13 @@ def read_failure(error: BaseException) -> str:
     return next((words for rule, words in _FAILURES if re.search(rule, text, re.IGNORECASE)), "the statement failed")
 
 
+def failure_of(error: BaseException) -> str:
+    """Return why a read failed for the report of a run: the package's own words, else fixed words and the type."""
+    if isinstance(error, BricksmithError) and not isinstance(error, (StatementError, PlatformError, PlatformAuthError)):
+        return error.message
+    return f"{read_failure(error)} ({type(error).__name__})"
+
+
 class Sql(Protocol):
     """What the operations need of a SQL runner."""
 
@@ -215,6 +225,7 @@ __all__ = [
     "SeriesRead",
     "Sql",
     "count_of",
+    "failure_of",
     "first_rows",
     "lacks_column",
     "latest_decisions_statement",

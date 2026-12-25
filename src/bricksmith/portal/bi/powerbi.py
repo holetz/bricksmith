@@ -8,6 +8,7 @@ HTTP call is injectable (``http``) so tests run over fakes; the default uses :mo
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import time
 import urllib.error
@@ -96,7 +97,7 @@ class PowerBI:
         url = f"{LOGIN}/{urllib.parse.quote(self.tenant_id, safe='')}/oauth2/v2.0/token"
         status, data = self._http("POST", url, {"Content-Type": "application/x-www-form-urlencoded"}, form)
         if status >= _ERROR or not isinstance(data, dict) or "access_token" not in data:
-            code = data.get("error") if isinstance(data, dict) else None
+            code = _word(data.get("error")) if isinstance(data, dict) else ""
             msg = f"the Power BI token request failed ({status}{f', {code}' if code else ''})"
             raise SemanticError(msg)
         lifetime = float(data.get("expires_in", 0)) - _EXPIRY_MARGIN
@@ -175,7 +176,7 @@ class PowerBI:
             str(reply.get("importState") or "Unknown"),
             tuple(str(item.get("id")) for item in reply.get("reports") or [] if isinstance(item, dict)),
             tuple(str(item.get("id")) for item in reply.get("datasets") or [] if isinstance(item, dict)),
-            str(error.get("code") or "") if isinstance(error, dict) else "",
+            _word(error.get("code")) if isinstance(error, dict) else "",
         )
 
 
@@ -190,9 +191,26 @@ class ImportState:
     error: str = ""
 
 
+def _word(code: object) -> str:
+    """Return an error code of the service, or ``""`` for a text that is not one: it could quote anything."""
+    return code if isinstance(code, str) and re.fullmatch(r"[A-Za-z_]{1,80}", code) else ""
+
+
+def _exception_code(text: object) -> str:
+    """Return the ``errorCode`` of a refresh's ``serviceExceptionJson``, or fixed words when it names none."""
+    if not text:
+        return ""
+    try:
+        found = json.loads(str(text))
+    except ValueError:
+        found = None
+    code = _word(found.get("errorCode")) if isinstance(found, dict) else ""
+    return code or "the refresh failed and the service gave no error code"
+
+
 def _error_code(reply: object) -> str:
     error = reply.get("error") if isinstance(reply, dict) else None
-    code = error.get("code") if isinstance(error, dict) else None
+    code = _word(error.get("code")) if isinstance(error, dict) else ""
     return f", {code}" if code else ""
 
 
@@ -200,8 +218,8 @@ def _refresh(item: dict[str, Any]) -> Refresh:
     ended = str(item.get("endTime") or "")
     status = str(item.get("status") or "")
     word = "running" if status == "Unknown" and not ended else status.lower() or "unknown"
-    error = item.get("serviceExceptionJson") or ""
-    return Refresh(word, str(item.get("startTime") or ""), ended, str(item.get("refreshType") or ""), str(error))
+    error = _exception_code(item.get("serviceExceptionJson"))
+    return Refresh(word, str(item.get("startTime") or ""), ended, str(item.get("refreshType") or ""), error)
 
 
 __all__ = ["API", "CONFLICT_MODES", "LOGIN", "SCOPE", "Http", "ImportState", "PowerBI", "urllib_http"]

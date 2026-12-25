@@ -32,8 +32,8 @@ defined inside :func:`create_app` is annotated with the ``Request`` class itself
 
 import hashlib
 import json
+import logging
 import threading
-import traceback
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,9 +44,10 @@ from bricksmith.app.cache import READ_AGAIN, Key, Presses, ReadCache
 from bricksmith.app.guards import Guards, Refused
 from bricksmith.app.settings import SettingsDesk, register
 from bricksmith.app.writeback import MARK_CONTENT, Conflict, Policy, Stopped, check, others, overlay, translate
-from bricksmith.errors import BricksmithError
+from bricksmith.errors import BricksmithError, PlatformAuthError, PlatformError
+from bricksmith.failures import trail
 from bricksmith.monitor.actions import RESOLUTIONS, action_row, latest_actions
-from bricksmith.monitor.errors import MonitorError
+from bricksmith.monitor.errors import MonitorError, StatementError
 from bricksmith.monitor.operations import read_failure
 from bricksmith.monitor.stability.marks import selector_of
 
@@ -60,6 +61,7 @@ if TYPE_CHECKING:
     from bricksmith.app.settings import SettingsFor
     from bricksmith.monitor.operations import Operations
 
+LOG = logging.getLogger("bricksmith.app")
 TOKEN_HEADER = "x-forwarded-access-token"  # noqa: S105 - the header's name, not a secret
 EMAIL_HEADER = "x-forwarded-email"
 STATIC = Path(__file__).parent / "static"
@@ -93,6 +95,15 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def _failure(error: BricksmithError) -> tuple[int, str]:
+    """Return the status and the words of a failure: the package's own text, but never the workspace's."""
+    if permission_denied(error.message):
+        return 403, "access denied by the workspace grants"
+    if isinstance(error, (StatementError, PlatformError, PlatformAuthError)):
+        return 400, read_failure(error)
+    return 400, error.message
+
+
 def _answer(request: "Request", work: "Callable[[], object]") -> "Response":
     """Run ``work`` and turn its result or its failure into the JSON reply; audit writes and every refusal."""
     try:
@@ -104,12 +115,10 @@ def _answer(request: "Request", work: "Callable[[], object]") -> "Response":
     except Refused as refused:
         reply = _json({"error": refused.message}, refused.status)
     except (MonitorError, BricksmithError) as error:
-        if permission_denied(error.message):
-            reply = _json({"error": f"access denied by the workspace grants: {error.message}"}, 403)
-        else:
-            reply = _json({"error": error.message}, 400)
-    except Exception:  # noqa: BLE001 - nothing of an unexpected failure is shown to the browser
-        traceback.print_exc()  # the operator's log (stderr) carries the cause the browser never sees
+        status, said = _failure(error)
+        reply = _json({"error": said}, status)
+    except Exception as error:  # noqa: BLE001 - nothing of an unexpected failure is shown to the browser
+        LOG.warning("%s failed: %s", request.url.path, trail(error))
         reply = _json({"error": "internal error"}, 500)
     if request.method == "POST" or reply.status_code >= 400:  # noqa: PLR2004 - the first error status
         audit(getattr(request.state, "identity", None), f"{request.method} {request.url.path}", str(reply.status_code))
@@ -498,7 +507,8 @@ class Workspace:
                 conflict.message = f"target {number} ({target.get('alert_id')}): {conflict.message}"
                 raise
             except (Refused, MonitorError) as error:
-                raise Refused(400, f"target {number} ({target.get('alert_id', '?')}): {error}") from None
+                said = _failure(error)[1] if isinstance(error, MonitorError) else error.message
+                raise Refused(400, f"target {number} ({target.get('alert_id', '?')}): {said}") from None
         rows: list[dict[str, Any]] = []
         fresh = [t for t, again in zip(targets, repeats, strict=True) if not again]
         for target in fresh:

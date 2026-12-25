@@ -187,15 +187,12 @@ class Models(Panel):
         name = name.strip()
         found = self.detail(ctx, {"name": name})
         title, problem = models.review_text(name, found, " ".join(reason.split()))
-        from bricksmith.portal.work.source import WorkConflictError, WorkError  # noqa: PLC0415 - loaded where used
+        from bricksmith.portal.work.refusals import refuse_write  # noqa: PLC0415 - loaded where used
 
         try:
             done = self.work(ctx).capture(title, problem)
-        except WorkConflictError as error:
-            raise Refused(409, f"the store changed ({error.code}); try again") from error
-        except WorkError as error:
-            status = 403 if error.code == "work-read-only" else 422
-            raise Refused(status, f"{error.code}: {error.message}" if error.message else error.code) from error
+        except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
+            refuse_write(error)
         return {"ok": done.ok, "spec": done.spec_id}
 
 

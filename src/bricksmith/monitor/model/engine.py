@@ -88,6 +88,7 @@ from bricksmith.monitor.stability.metrics import LAPLACE_COUNT, noise_floor
 from bricksmith.monitor.stability.metrics import Sample as PsiSample
 from bricksmith.monitor.stability.profile import period_date, period_text
 from bricksmith.monitor.trend import keeps, remember, trend_check
+from bricksmith.ops.redact import redact_text
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -752,7 +753,7 @@ class _Measurer:
         try:
             return self.items(family, column, frame, periods), 0
         except Exception as error:  # noqa: BLE001 - one family failing must not stop the others
-            reason = f"error: {type(error).__name__}: {error}"[:_REASON_LIMIT]
+            reason = redact_text(f"error: {type(error).__name__}: {error}", limit=_REASON_LIMIT)
             columns = list(self.config.critical_fields) if family == COMPLETENESS else [column]
             return [Item("", c, m, None, 0, reason) for m in FAMILY_METRICS[family] for c in columns], 1
 
@@ -1212,7 +1213,7 @@ def run_record(  # noqa: PLR0913 - one keyword per run record field
 
 def error_outcome(model: str, error: BaseException, output: str = "") -> Outcome:
     """Return the outcome recorded when the check itself failed."""
-    return Outcome(model, ERROR, FAILED, message=f"{type(error).__name__}: {error}", output=output)
+    return Outcome(model, ERROR, FAILED, message=redact_text(f"{type(error).__name__}: {error}"), output=output)
 
 
 __all__ = [
