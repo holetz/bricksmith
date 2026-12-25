@@ -61,7 +61,7 @@ type Opened = Callable[..., tuple[Page, SearchHarness]]
 
 
 @pytest.fixture
-def opened(browser: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Opened]:  # noqa: ANN401
+def palette_on(browser: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Opened]:  # noqa: ANN401
     """Serve the portal after ``arrange`` set its sources, and sign in on Help, which reads nothing."""
     profiles = tmp_path / "databrickscfg"
     profiles.write_text("[free]\nhost = https://seeds.invalid\n", encoding="utf-8")
@@ -113,8 +113,8 @@ def _seeds(sources: Kept) -> None:
     sources.datasets = [{"dataset": "seed_lots", "status": "green", "open_alerts": 0, "domain": "Vault"}]
 
 
-def test_each_kind_is_found_and_opened_from_the_keyboard(opened: Opened) -> None:
-    page, _ = opened(_seeds)
+def test_each_kind_is_found_and_opened_from_the_keyboard(palette_on: Opened) -> None:
+    page, _ = palette_on(_seeds)
     palette = _search(page, "  SEED  ")
     expect(_named(palette, "specs")).to_have_text(["Label the seed drawers"])
     expect(_named(palette, "jobs")).to_have_text(["Sow the seed trays"])
@@ -139,8 +139,8 @@ def test_each_kind_is_found_and_opened_from_the_keyboard(opened: Opened) -> None
     expect(page.page).to_have_url(re.compile(r"#/stability/seed_lots~series$"))
 
 
-def test_typing_sends_no_request_and_asks_no_source(opened: Opened) -> None:
-    page, harness = opened(_seeds)
+def test_typing_sends_no_request_and_asks_no_source(palette_on: Opened) -> None:
+    page, harness = palette_on(_seeds)
     before = harness.sources.all_reads
     assert all(before)  # the Jobs API, the warehouse, the run log and the specs were read for the panel list
     asked: list[str] = []
@@ -154,8 +154,8 @@ def test_typing_sends_no_request_and_asks_no_source(opened: Opened) -> None:
     assert harness.sources.all_reads == before
 
 
-def test_nothing_matches_only_when_every_kind_was_read_whole(opened: Opened) -> None:
-    page, _ = opened(_seeds)
+def test_nothing_matches_only_when_every_kind_was_read_whole(palette_on: Opened) -> None:
+    page, _ = palette_on(_seeds)
     palette = _search(page, "tractor")
     expect(palette.locator("li")).to_have_text(["Nothing matches."])
     expect(palette.locator("[data-test=palette-note]")).to_have_count(0)
@@ -163,8 +163,8 @@ def test_nothing_matches_only_when_every_kind_was_read_whole(opened: Opened) -> 
     expect(palette).to_have_count(1)  # nothing to open
 
 
-def test_a_kind_not_set_up_says_so_at_the_end_with_a_link_the_keyboard_reaches(opened: Opened) -> None:
-    page, _ = opened(_seeds, config=PortalConfig())
+def test_a_kind_not_set_up_says_so_at_the_end_with_a_link_the_keyboard_reaches(palette_on: Opened) -> None:
+    page, _ = palette_on(_seeds, config=PortalConfig())
     palette = _search(page, "tractor")
     expect(palette.locator("li")).to_have_text(["Nothing matches in what was searched."])
     notes = palette.locator("[data-test=palette-note]")
@@ -185,10 +185,10 @@ def test_a_kind_not_set_up_says_so_at_the_end_with_a_link_the_keyboard_reaches(o
 
 
 def test_a_failed_read_and_a_wrong_setting_are_said_without_their_values(
-    opened: Opened, monkeypatch: pytest.MonkeyPatch
+    palette_on: Opened, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     wrong = PortalConfig(profile="free", warehouse="wh1", tables={"monitoring": {"scope": SECRET}})
-    page, _ = opened(lambda s: (_seeds(s), monkeypatch.setattr(s.api, "list", s.fail)), config=wrong)
+    page, _ = palette_on(lambda s: (_seeds(s), monkeypatch.setattr(s.api, "list", s.fail)), config=wrong)
     palette = _search(page, "seed")
     expect(_named(palette, "specs")).to_have_count(1)  # what was read stays
     expect(palette.locator("[data-test=palette-note]")).to_have_text(
@@ -198,9 +198,9 @@ def test_a_failed_read_and_a_wrong_setting_are_said_without_their_values(
 
 
 def test_a_read_that_fails_after_a_good_one_keeps_the_names_and_says_so(
-    opened: Opened, monkeypatch: pytest.MonkeyPatch
+    palette_on: Opened, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    page, harness = opened(_seeds)
+    page, harness = palette_on(_seeds)
     sources = harness.sources
     monkeypatch.setattr(sources.api, "list", sources.fail)
     sources.failing = sources.specs.failing = True
@@ -214,7 +214,7 @@ def test_a_read_that_fails_after_a_good_one_keeps_the_names_and_says_so(
     )
 
 
-def test_a_kind_still_being_read_says_so_and_fills_in(opened: Opened, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_kind_still_being_read_says_so_and_fills_in(palette_on: Opened, monkeypatch: pytest.MonkeyPatch) -> None:
     release = threading.Event()
 
     def arrange(sources: Kept) -> None:
@@ -225,7 +225,7 @@ def test_a_kind_still_being_read_says_so_and_fills_in(opened: Opened, monkeypatc
     try:
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(Page, "ready", lambda _self: None)
-            page, _ = opened(arrange, before=lambda h: setattr(h.front.summaries, "panels_wait", 0.1), settle=False)
+            page, _ = palette_on(arrange, before=lambda h: setattr(h.front.summaries, "panels_wait", 0.1), settle=False)
         palette = _search(page, "seed")
         expect(palette.locator("[data-test=palette-note]")).to_contain_text(["Jobs were not read yet."])
         expect(palette.locator("li")).not_to_have_count(0)
@@ -234,8 +234,8 @@ def test_a_kind_still_being_read_says_so_and_fills_in(opened: Opened, monkeypatc
     expect(_named(palette, "jobs")).to_have_count(1, timeout=60_000)  # the pending summaries are asked again
 
 
-def test_a_search_that_cannot_be_asked_says_so_and_keeps_the_screens(opened: Opened) -> None:
-    page, _ = opened(_seeds)
+def test_a_search_that_cannot_be_asked_says_so_and_keeps_the_screens(palette_on: Opened) -> None:
+    page, _ = palette_on(_seeds)
     page.page.route("**/api/find", lambda route: route.abort())
     page.page.keyboard.press("Control+k")
     palette = page.page.locator("[data-test=palette]")
@@ -248,13 +248,13 @@ def test_a_search_that_cannot_be_asked_says_so_and_keeps_the_screens(opened: Ope
     expect(palette.locator("li")).to_have_text(["Nothing matches in what was searched."])
 
 
-def test_sixty_matches_are_cut_and_counted_and_a_capped_list_is_a_floor(opened: Opened) -> None:
+def test_sixty_matches_are_cut_and_counted_and_a_capped_list_is_a_floor(palette_on: Opened) -> None:
     def arrange(sources: Kept) -> None:
         sources.specs.rows = [SpecSummary(str(n), f"Bed {n}") for n in range(60)]
         sources.api.jobs = [job(n, f"Bed {n}", None) for n in range(60)]
         sources.api.runs = {n: [] for n in range(60)}
 
-    page, _ = opened(arrange)
+    page, _ = palette_on(arrange)
     palette = _search(page, "bed")
     expect(_named(palette, "specs")).to_have_count(8)
     expect(_named(palette, "jobs")).to_have_count(8)
@@ -267,12 +267,12 @@ def test_sixty_matches_are_cut_and_counted_and_a_capped_list_is_a_floor(opened: 
     expect(palette.locator("li.active")).to_be_in_viewport()
 
 
-def test_names_from_the_platform_are_text_and_an_odd_id_reaches_its_link(opened: Opened) -> None:
+def test_names_from_the_platform_are_text_and_an_odd_id_reaches_its_link(palette_on: Opened) -> None:
     def arrange(sources: Kept) -> None:
         sources.specs.rows = [SpecSummary("1", MARKUP), SpecSummary("2", "   "), SpecSummary("3", RTL + " x" * 200)]
         sources.datasets = [{"dataset": ODD, "status": "green", "open_alerts": 0, "domain": '"Vault" <b>'}]
 
-    page, _ = opened(arrange)
+    page, _ = palette_on(arrange)
     palette = _search(page, "sift")
     expect(_named(palette, "specs")).to_have_text([MARKUP])
     expect(palette.locator("img")).to_have_count(0)
@@ -289,8 +289,8 @@ def test_names_from_the_platform_are_text_and_an_odd_id_reaches_its_link(opened:
     assert page.page.title() != "1"
 
 
-def test_the_account_button_opens_the_name_the_profile_and_how_the_portal_reads(opened: Opened) -> None:
-    page, _ = opened()
+def test_the_account_button_opens_the_name_the_profile_and_how_the_portal_reads(palette_on: Opened) -> None:
+    page, _ = palette_on()
     button = page.page.locator("[data-test=account]")
     expect(button).to_have_text("AM")
     expect(button).to_have_attribute("aria-label", "Account of Ana Moss")
@@ -319,22 +319,22 @@ def test_the_account_button_opens_the_name_the_profile_and_how_the_portal_reads(
         (Identity("amoss", name="   "), "A", "amoss"),
     ],
 )
-def test_without_a_name_the_login_stands_for_it(opened: Opened, who: Identity, initials: str, shown: str) -> None:
-    page, _ = opened(before=lambda h: setattr(h.front, "local", who))
+def test_without_a_name_the_login_stands_for_it(palette_on: Opened, who: Identity, initials: str, shown: str) -> None:
+    page, _ = palette_on(before=lambda h: setattr(h.front, "local", who))
     expect(page.page.locator("[data-test=account]")).to_have_text(initials)
     page.page.locator("[data-test=account]").click()
     expect(page.page.locator("[data-test=account-name]")).to_have_text(shown)
 
 
-def test_a_wrong_profile_is_said_and_not_repeated(opened: Opened) -> None:
-    page, _ = opened(config=PortalConfig(profile=SECRET))
+def test_a_wrong_profile_is_said_and_not_repeated(palette_on: Opened) -> None:
+    page, _ = palette_on(config=PortalConfig(profile=SECRET))
     page.page.locator("[data-test=account]").click()
     profile = page.page.locator("[data-test=account-profile]")
     expect(profile).to_have_text("A wrong setting: check [portal] profile")
 
 
-def test_an_account_that_cannot_be_read_says_so_and_is_read_again_on_the_next_press(opened: Opened) -> None:
-    page, _ = opened()
+def test_an_account_that_cannot_be_read_says_so_and_is_read_again_on_the_next_press(palette_on: Opened) -> None:
+    page, _ = palette_on()
     page.page.route("**/api/account", lambda route: route.abort())
     page.page.reload()
     page.ready()
@@ -349,8 +349,8 @@ def test_an_account_that_cannot_be_read_says_so_and_is_read_again_on_the_next_pr
     expect(menu.locator("[data-test=account-name]")).to_have_text("Ana Moss")
 
 
-def test_on_behalf_of_the_person_does_not_claim_every_screen(opened: Opened) -> None:
-    page, _ = opened()
+def test_on_behalf_of_the_person_does_not_claim_every_screen(palette_on: Opened) -> None:
+    page, _ = palette_on()
     answer = {"name": "", "login": "ana@example.com", "profile": {"state": "unset"}, "on_behalf_of": True}
     page.page.route("**/api/account", lambda route: route.fulfill(json=answer))
     page.page.reload()
@@ -360,18 +360,18 @@ def test_on_behalf_of_the_person_does_not_claim_every_screen(opened: Opened) -> 
     expect(page.page.locator("[data-test=account-reads]")).to_contain_text("where a screen supports it")
 
 
-def test_a_name_that_is_not_well_formed_text_breaks_nothing(opened: Opened) -> None:
+def test_a_name_that_is_not_well_formed_text_breaks_nothing(palette_on: Opened) -> None:
     def arrange(sources: Kept) -> None:
         sources.datasets = [{"dataset": "lot\ud800", "status": "green", "open_alerts": 0, "domain": "Vault"}]
 
-    page, _ = opened(arrange)
+    page, _ = palette_on(arrange)
     palette = _search(page, "lot")
     expect(_named(palette, "datasets")).to_have_count(1)
     assert page.console == []
 
 
-def test_a_search_read_that_fails_after_a_good_one_keeps_the_results_and_says_so(opened: Opened) -> None:
-    page, _ = opened(_seeds)
+def test_a_search_read_that_fails_after_a_good_one_keeps_the_results_and_says_so(palette_on: Opened) -> None:
+    page, _ = palette_on(_seeds)
     palette = _search(page, "seed")
     expect(palette.locator("li")).to_have_count(3)
     page.page.route("**/api/find", lambda route: route.abort())
