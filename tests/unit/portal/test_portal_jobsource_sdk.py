@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from bricksmith.ops.runs import diagnose_run
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.jobsource import JobsSource
 from bricksmith.portal.panel import PortalContext
@@ -74,3 +75,31 @@ def test_home_shows_the_schedule_and_the_day_of_the_answer_the_jobs_panel_got(
     ]
     assert found["next"]["paused"] == 1
     assert [(e["run"], e["what"]) for e in found["events"]] == [("7", "ended"), ("8", "started"), ("7", "started")]
+
+
+def test_a_task_output_the_api_refuses_is_named_by_its_type_and_the_command_keeps_the_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "s3cr3tInvented"  # noqa: S105 - looked for in what the screen gets
+    failed = {"state": {"life_cycle_state": "TERMINATED", "result_state": "FAILED"}}
+    answers = {
+        "runs/get": (
+            200,
+            {"run_id": 7, "job_id": 1, "tasks": [{"task_key": "load", "run_id": 71, **failed}], **failed},
+        ),
+        "runs/get-output": (400, {"error_code": "INVALID_PARAMETER_VALUE", "message": f"near SELECT '{secret}'"}),
+    }
+    api = JobsApi({1: ("load", "demo", 1)})
+    others = api.answer
+
+    def answer(method: str, url: str, params: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        return answers.get(url.rsplit("/jobs/", 1)[-1].split("?", maxsplit=1)[0]) or others(method, url, params)
+
+    monkeypatch.setattr(api, "answer", answer)
+    workspace = api.client(monkeypatch)
+    panel = Jobs(lambda _profile: workspace, sdk=True)
+    found = panel.read_diagnose(PortalContext(tmp_path, PortalConfig(profile="free")), {"run_id": "7"})
+    assert [t["message"] for t in found["failed_tasks"]] == ["output unavailable: InvalidParameterValue"]
+    assert secret not in str(found)
+    [told] = diagnose_run(workspace, 7).tasks
+    assert told.message == f"output unavailable: near SELECT '{secret}'"

@@ -191,7 +191,7 @@ class Jobs(Panel):
         source = self.jobs_source(ctx)
         job_ids = {j["job_id"] for j in source.jobs()["jobs"]}
         try:
-            return diagnose_run(source.workspace, run_id, job_ids=job_ids).to_dict()
+            return diagnose_run(source.workspace, run_id, job_ids=job_ids, quote_errors=False).to_dict()
         except ValidationError:  # its text can quote the platform's answer
             raise Refused(404, f"run {run_id} could not be read, or is not a run of this bundle's jobs") from None
 

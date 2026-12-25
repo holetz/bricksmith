@@ -167,6 +167,23 @@ def test_a_job_the_workspace_refused_is_said_in_fixed_words(tmp_path: Path, read
     assert refused.value.message == said[read]
 
 
+def test_a_failed_task_whose_output_cannot_be_read_says_the_type_of_the_error(tmp_path: Path) -> None:
+    state = SimpleNamespace(life_cycle_state="TERMINATED", result_state="FAILED")
+    run = SimpleNamespace(job_id=1, state=state, tasks=[SimpleNamespace(task_key="load", run_id=71, state=state)])
+    listed = SimpleNamespace(job_id=1, settings=SimpleNamespace(name="load"))
+    jobs = SimpleNamespace(
+        list=lambda **_: [listed],
+        get=lambda **_: listed,
+        get_run=lambda **_: run,
+        list_runs=lambda **_: [],
+        get_run_output=leak,
+    )
+    panel = Jobs(lambda _profile: SimpleNamespace(jobs=jobs), sdk=True)
+    found = panel.read_diagnose(PortalContext(tmp_path, PortalConfig(profile="free")), {"run_id": "7"})
+    assert [t["message"] for t in found["failed_tasks"]] == ["output unavailable: RuntimeError"]
+    assert SECRET not in str(found)
+
+
 def test_a_project_whose_code_fails_leaves_the_plan_with_the_type_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

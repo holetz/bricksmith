@@ -77,6 +77,8 @@ empty message says what the read behind it proved, and no more.
   the command that reads the same source: a command prints it to the one who ran it.
 - A run's own record (its message, its failed views) keeps the text of its error, through `redact_text`: the owner of the
   job reads it to repair the job.
+- **A helper shared with a command quotes the error only for the command.** The portal calls `diagnose_run` with
+  `quote_errors=False`, so a task output that could not be read is named by the type of the error.
 - A text the package writes itself, such as the field a write got wrong, is shown as it is.
 - A screen takes the states from the kit: `ResourceView` tells failed from empty, `Unread` names the sources that did not
   answer, `Behind` says that the last read failed under older data, and `atLeast` writes a floor
