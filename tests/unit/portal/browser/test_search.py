@@ -358,3 +358,25 @@ def test_on_behalf_of_the_person_does_not_claim_every_screen(opened: Opened) -> 
     page.page.locator("[data-test=account]").click()
     expect(page.page.locator("[data-test=account-profile]")).to_have_text("Not set")
     expect(page.page.locator("[data-test=account-reads]")).to_contain_text("where a screen supports it")
+
+
+def test_a_name_that_is_not_well_formed_text_breaks_nothing(opened: Opened) -> None:
+    def arrange(sources: Kept) -> None:
+        sources.datasets = [{"dataset": "lot\ud800", "status": "green", "open_alerts": 0, "domain": "Vault"}]
+
+    page, _ = opened(arrange)
+    palette = _search(page, "lot")
+    expect(_named(palette, "datasets")).to_have_count(1)
+    assert page.console == []
+
+
+def test_a_search_read_that_fails_after_a_good_one_keeps_the_results_and_says_so(opened: Opened) -> None:
+    page, _ = opened(_seeds)
+    palette = _search(page, "seed")
+    expect(palette.locator("li")).to_have_count(3)
+    page.page.route("**/api/find", lambda route: route.abort())
+    page.page.evaluate("() => window.dispatchEvent(new Event('portal-read-again'))")
+    expect(palette.locator("[data-test=palette-behind]")).to_have_text(
+        "The last search read failed, so results may be out of date."
+    )
+    expect(palette.locator("li")).to_have_count(3)

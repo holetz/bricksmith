@@ -265,13 +265,14 @@ const KINDS = {
   },
   jobs: { title: "Jobs", noun: "jobs", href: () => link("jobs"), side: () => "" },
   datasets: {
-    title: "Monitored datasets", noun: "datasets", href: (i) => (i.name ? link("stability", i.name + "~series") : link("stability")),
-    side: (i) => i.note,
+    title: "Monitored datasets", noun: "datasets", side: (i) => i.note,
+    // a name with half a character in it has no address: its stand-in keeps the link from failing
+    href: (i) => (i.name ? link("stability", i.name.toWellFormed() + "~series") : link("stability")),
   },
 };
 
 // Names are compared as they are read: without the spaces around them, one space where there are more, in either case.
-const words = (text) => String(text).replace(/\s+/g, " ").trim().toLowerCase();
+const words = (text) => String(text).normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
 
 // What the line under the list says of one kind that was not read whole, or "".
 function notRead(kind) {
