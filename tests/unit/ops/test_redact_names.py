@@ -7,6 +7,7 @@ import time
 import pytest
 
 from bricksmith.ops.redact import redact_text, redact_value, sensitive_key
+from tests.fixtures import redact_before_662 as before
 
 STORAGE = "fs.azure.account.key.seeds.dfs.example.invalid"
 HIDDEN = [
@@ -213,3 +214,57 @@ def test_an_ordinary_word_after_capitals_keeps_its_value(word: str, shape: str) 
     name = shape.format(word)
     assert not sensitive_key(name)
     assert redact_text(f"{name}=north") == f"{name}=north"
+
+
+_VALUES = [f"ab{sep}frost-1234" for sep in (";", ",", "&", " ", "; ", ", ")]
+_VALUES += ["Server=h;Uid=u;Pwd=frost-1234", "Endpoint=sb://h/;K=frost-1234", "'ab;frost-1234'", '"ab frost-1234" x']
+_SECRET_WORDS = [
+    "PASS", "PASSWORD", "PASSWORDS", "PASSWD", "PASSPHRASE", "PASSCODE", "PWD", "SECRET", "SECRETS", "SECRET_KEY",
+    "TOKEN", "TOKENS", "TOKEN_KEY", "API_KEY", "APIKEY", "API-KEYS", "CREDENTIAL", "CREDENTIALS", "AUTHORIZATION",
+    "AUTH", "PRIVATE_KEY", "COOKIE", "DSN", "ACCESS_KEY", "ACCESS.KEY", "ACCESS_KEYS", "ACCOUNT_KEY",
+    "ENCRYPTION_KEY", "SIGNING_KEY", "SAS", "CONNSTR", "CONN_STR", "CONN_STRS", "CONNECTION_STRING",
+    "CONNECTION-STRINGS", "CONNSTRPROD", "token", "apiKey", "connStr",
+]  # fmt: skip
+_ALL_EXCEPTED = [
+    *(f"STRATEG{end}" for end in ("Y", "IES", "IC", "ICAL", "ICALLY", "IST", "ISTS", "IZE", "IZES", "IZED", "IZING")),
+    *(f"STREAM{end}" for end in ("", "S", "ED", "ING", "ER", "ERS")),
+    *(f"STRUCTUR{end}" for end in ("E", "ES", "ED", "ING", "AL", "ALLY")),
+    *(f"STRENGTH{end}" for end in ("", "S", "EN", "ENS", "ENED", "ENING", "ENER")),
+    *(f"STRESS{end}" for end in ("", "ES", "ED", "ING", "FUL")),
+    *(f"STRICT{end}" for end in ("", "LY", "NESS", "ER", "EST")),
+]
+
+
+def _assignments(name: str, turn: int) -> list[str]:
+    """Every value under ``name``; the way the assignment is written takes turns, which keeps the product small."""
+    heads = (f"{name}=", f"{name}: ", f"run {name} => ", f'"{name}": ', f"{{'{name}': ")
+    return [heads[(turn + i) % len(heads)] + value for i, value in enumerate(_VALUES)]
+
+
+@pytest.mark.parametrize("secret", _SECRET_WORDS)
+def test_an_ordinary_word_beside_a_secret_word_hides_what_was_hidden_before(secret: str) -> None:
+    for turn, word in enumerate(_ALL_EXCEPTED):
+        conn = ("CONN_", "CONN", "connection.")[turn % 3]
+        for name in (f"{conn}{word}_{secret}", f"{secret}_{conn}{word}"):
+            assert sensitive_key(name), name
+            for text in _assignments(name, turn):
+                was = before.redact_text(text)
+                assert "frost-1234" not in was, text
+                assert redact_text(text) == was, text
+
+
+def test_only_a_name_with_no_secret_word_shows_what_was_hidden_before() -> None:
+    shown = set()
+    names = [f"{conn}{word}{end}" for conn in ("CONN_", "db.CONN") for word in _ALL_EXCEPTED for end in ("", "_KEY")]
+    for turn, name in enumerate(names):
+        assert before.sensitive_key(name)
+        assert not sensitive_key(name)
+        shown |= {name for text in _assignments(name, turn) if redact_text(text) != before.redact_text(text)}
+    assert shown == set(names)
+
+
+@pytest.mark.parametrize("name", ["the token of CONN_STRICT", "CONN_STREAM access key", "api key CONNECTION_STRATEGY"])
+def test_a_quoted_name_with_spaces_and_a_secret_word_hides_the_whole_value(name: str) -> None:
+    for text in (f'"{name}": ab;frost-1234', f"'{name}' = ab, frost-1234"):
+        assert "frost-1234" not in before.redact_text(text)
+        assert redact_text(text) == before.redact_text(text)

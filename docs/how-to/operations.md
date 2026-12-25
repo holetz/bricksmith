@@ -36,8 +36,8 @@ encryption or signing key, in snake, kebab or camel case, or with a space betwee
 key`, `connection string`) count too, so prose such as `access key: missing` loses the word after the colon. A
 connection string is masked up to the end of its quotes or of its line. Its short name `str` counts with capitals
 glued after it (`CONNSTRPROD`), by name too, except where they spell a form of strategy, stream, structure,
-strength, stress or strict (`CONNECTION_STRATEGY`). Also masked: bearer and basic tokens, Databricks tokens, JSON
-web tokens, the password in a URL, the token of a URL that has no colon before the `@` (`https://<token>@host`; a
+strength, stress or strict (`CONNECTION_STRATEGY`) and the name holds no other secret word: `CONN_STRICT_TOKEN`
+stays masked up to the end of the line. Also masked: bearer and basic tokens, Databricks tokens, JSON web tokens, the password in a URL, the token of a URL that has no colon before the `@` (`https://<token>@host`; a
 name of up to four lowercase letters, such as `git`, and the container of an `abfss://` or `wasbs://` path stay),
 the `sig=` of a shared access URL and `Row(...)` contents. Cookie, DSN and bare `auth` assignments inside a text are
 **not** masked, and a secret under a harmless name in no known shape is not recognised.

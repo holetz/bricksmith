@@ -13,7 +13,8 @@ REDACTED = "<redacted>"
 MAX_TEXT = 500
 _MAX_SCAN = 32_768  # patterns scan at most this many characters, whatever the limit
 # A capital ``STR`` also opens a few ordinary words, and only those are let go: any other continuation, such as
-# ``CONNSTRPROD``, stays a connection string, because in doubt the value is hidden.
+# ``CONNSTRPROD``, stays a connection string, because in doubt the value is hidden. The exception is of the whole name:
+# one with another secret word (``CONN_STRICT_TOKEN``) is still masked as a connection string (``_ordinary``).
 _ORDINARY_STR = (
     r"(?-i:(?!(?<=STR)(?:ATEG(?:Y|IES|IC|ICAL|ICALLY|IST|ISTS|IZE|IZES|IZED|IZING)|EAM(?:S|ED|ING|ER|ERS)?"
     r"|UCTUR(?:E|ES|ED|ING|AL|ALLY)|ENGTH(?:S|EN|ENS|ENED|ENING|ENER)?|ESS(?:ES|ED|ING|FUL)?"
@@ -50,7 +51,7 @@ _NON_SECRET_PASS_PREFIXES = (
 )
 _OPEN_PASS = "(?<=[a-z])" + "".join(f"(?<!^{w})(?<![^a-z]{w})" for w in _NON_SECRET_PASS_PREFIXES) + "pass"
 _STR_WORD = rf"str{_ORDINARY_STR}(?:ing)?s?(?-i:(?![a-z]))"
-_CONNECTION_WORD = rf"conn(?:ection)?[._-]?{_STR_WORD}"
+_CONNECTION_WORD = r"conn(?:ection)?[._-]?str(?:ing)?s?(?-i:(?![a-z]))"
 _SAS_WORD = r"(?-i:(?<![A-Za-z])[Ss][Aa][Ss]|(?<=[a-z])S(?:as|AS))(?-i:(?![a-z]))"  # never "disaster"
 _CONNECTION = re.compile(_CONNECTION_WORD, re.IGNORECASE)
 _REST_OF_LINE = re.compile(r"[^\r\n]*")
@@ -255,13 +256,18 @@ def _unclosed_end(text: str, start: int, key_start: int) -> int:
     return end
 
 
+def _ordinary(header: str) -> bool:
+    """Whether only an ordinary word (``CONNECTION_STRATEGY``) makes the name in ``header`` look like a connection string."""
+    return bool(_CONNECTION.search(header)) and not _SENSITIVE_KEY.search(header)
+
+
 def _mask_assignments(text: str, header: re.Pattern[str] = _HEADER, connection: re.Pattern[str] = _CONNECTION) -> str:
     """Mask the value of every sensitive-looking ``key SEP value`` in one left-to-right sweep."""
     out: list[str] = []
     pos = 0
     ends = _bracket_ends(text)
     for match in header.finditer(text):
-        if match.start() < pos:
+        if match.start() < pos or _ordinary(match.group()):
             continue
         i = match.end()
         replacement: tuple[str, int] | None
