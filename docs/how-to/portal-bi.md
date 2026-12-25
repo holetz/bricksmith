@@ -44,8 +44,8 @@ source data, how many of its source tables are stale and its owner. The side det
 edit and the **freshness of its source tables**: the `catalog.schema.table` names its dataset queries read, each with its
 last update and a word (`fresh`, `stale`, `unknown`). A table whose update time cannot be read is `unknown`, never
 `fresh`. Names that are not three-part (a view of the same schema, a table function) are listed as not read. A declared
-name the workspace does not have is listed as not found, with the state `unknown`: it may have been renamed or removed,
-or the profile may not see it.
+name the workspace does not have is listed as not found by its place in the setting (*entry 2 of [portal.bi]
+dashboards*), with the state `unknown`: it may have been renamed or removed, or the profile may not see it.
 
 ## Semantic models
 
@@ -63,8 +63,8 @@ left out. The same holds for stale figures when a source table cannot be read or
 
 The panel is `attention` when a source table is stale or a model's latest refresh failed, `running` while a refresh runs,
 `unknown` when a declared dashboard was not found or not asked for, a dashboard has a source that could not be read, or a
-model's latest refresh is not known, and `ok` otherwise. The summary names the dashboards that were not found and the
-models whose history could not be read. Each stale dashboard, each one not found, each failed model and each model with
+model's latest refresh is not known, and `ok` otherwise. The summary tells the place of the dashboards that were not found and the
+models whose history could not be read, by its place when the provider gives no name. Each stale dashboard, each one not found, each failed model and each model with
 an unread history is an inbox item that opens this screen; the navigation counts the same items.
 
 ## Add another provider

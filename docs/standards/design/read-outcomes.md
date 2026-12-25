@@ -72,6 +72,16 @@ empty message says what the read behind it proved, and no more.
   | A statement of the monitors | a mapped reason; `StatementError` marks the error whose text is the warehouse's | `bricksmith.monitor.operations.read_failure` |
   | A call to an AI provider | a mapped reason, the type and the command that shows the cause | `bricksmith.portal.reasons.provider_reason` |
 
+- **A text that leaves the server names the setting, never its value.** A password or a token lands in the wrong key by
+  mistake, and a reason reaches Home, the bell, the tray and the assistant. Name the key and the form it expects:
+  *[portal.monitoring] scope must be catalog.schema*. The person opens the file and sees the value.
+  - An item of a list is told by its place (*entry 2 of [portal.bi] dashboards*), and so is a name its source did not
+    confirm. Names of keys and tables, a closed list of words and a line number may stay.
+  - A value a screen shows on purpose, such as a dimension or a scope, goes through `bricksmith.portal.shown.clean`. The
+    profile shows only when this machine has it.
+  - The text of `bricksmith.toml` goes only to a caller who may save it. Others get it cleaned, with a line that says so.
+  - A read made for a language model (`ctx.extras["for_model"]`) leaves out that text and any diff of it, whatever the
+    role. Mark the element that shows them `data-private`, so the assistant does not take them from the screen either.
 - **The log keeps the types and the frames.** Write `bricksmith.failures.trail(error)`, never the error, `traceback` or
   `exc_info`: it names every error of the chain with file, line and function, and no text. The person who needs the text runs
   the command that reads the same source: a command prints it to the one who ran it.
