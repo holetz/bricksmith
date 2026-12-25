@@ -22,6 +22,10 @@ them one declaration and one code path:
   ABT use the same lookups; the sample only selects closings.
 - **Predictions** follow one contract that [model monitoring](model-monitoring.md) reads as is.
 
+To choose the event, the horizon and the samples, follow
+[sample and event design](../standards/modeling/sample-and-event.md). If you use `stratify`, read
+[imbalance and calibration](../standards/modeling/imbalance-and-calibration.md) first.
+
 Closings, frequencies and lookups are the feature store's. See
 [decision 0015](../decisions/0015-model-development-stages.md) for the reasons.
 
