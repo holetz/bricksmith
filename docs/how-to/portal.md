@@ -324,7 +324,9 @@ The **Support** section holds these screens, which need no workspace, and **Abou
 - **About** lists the project the portal serves and the bricksmith and Python that run it.
 
 **Agent sessions** (section Development) shows the figures of the listed sessions, one tile per worktree with its latest
-session, a table filtered by state and harness, and the chosen session with its resume command. It only reads. A source
+session, a table filtered by state and harness, and the chosen session with its resume command. It only reads. A session
+started in a subfolder of the project or of one of its worktrees is listed too. A Claude Code transcript that may be of
+such a subfolder and names no working folder is left out and counted, so the counts read *at least*. A source
 that cannot be read (Claude Code, OpenCode or the list of git worktrees) is named with the reason, the counts of the other become *at least*, and the
 panel is `unknown` unless a session is active; *No agent sessions found* means that every source answered.
 With no session of this project the panel does not count in the state of the tray, the bell or Home.

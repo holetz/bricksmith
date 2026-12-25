@@ -24,6 +24,16 @@ def encode(path: Path) -> str:
     return re.sub(r"[^A-Za-z0-9]", "-", str(path))
 
 
+def _real(cwd: object) -> str:
+    """Return a written working folder with links and ``..`` resolved, or an empty string when it is not one."""
+    if not isinstance(cwd, str) or not Path(cwd).is_absolute():
+        return ""
+    try:
+        return os.path.realpath(cwd)
+    except (OSError, ValueError):
+        return ""
+
+
 def _epoch(stamp: object) -> float:
     if not isinstance(stamp, str):
         return 0.0
@@ -121,18 +131,76 @@ class Claude:
                 live[data["sessionId"]] = str(data.get("status", ""))
         return live
 
+    def _below(self, names: Sequence[str], result: Scan) -> list[Path]:
+        """Return the transcript directories whose name may be that of a folder inside a root, roots' own excluded.
+
+        The encoding loses information: the directory of a neighbour (``proj-x`` beside ``proj``) looks the same, so a
+        name alone never places a session.
+        """
+        prefixes = tuple(f"{name}-" for name in names)
+        try:
+            return sorted(
+                f for f in (self.home / "projects").iterdir() if f.name.startswith(prefixes) and f.name not in names
+            )
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+        except OSError as error:
+            result.failed(self.name, error)
+            return []
+
+    @staticmethod
+    def _starts_inside(file: Path, roots: Sequence[Path], result: Scan) -> bool:
+        """Return whether the first working folder the transcript names is inside a root.
+
+        Reading stops there, so nothing of another project is kept or counted. A transcript that names none is counted:
+        as skipped when something in it could not be read, else as unplaced.
+        """
+        broken = False
+        try:
+            with file.open(encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        broken = True
+                        continue
+                    cwd = record.get("cwd") if isinstance(record, dict) else None
+                    folder = _real(cwd)
+                    if folder:
+                        return under(folder, roots)
+        except OSError:
+            broken = True
+        if broken:
+            result.skipped += 1
+        else:
+            result.unplaced += 1
+        return False
+
     def read(self, roots: Sequence[Path]) -> Scan:
-        """Return the sessions of every root's transcript directory, whose ``cwd`` is under a root."""
+        """Return the sessions that ran in a root or in a folder inside one, each once."""
         result = Scan()
         live = self._live(result)
-        for root in roots:
-            for file in self._files(self.home / "projects" / encode(root), ".jsonl", result):
-                session = self._session(file, roots, live, result)
-                if session is not None:
-                    result.sessions.append(session)
+        names = list(dict.fromkeys(encode(root) for root in roots))
+        found = [
+            self._session(file, roots, live, result)
+            for name in names
+            for file in self._files(self.home / "projects" / name, ".jsonl", result)
+        ]
+        found += [
+            self._session(file, roots, live, result, below=True)
+            for folder in self._below(names, result)
+            for file in self._files(folder, ".jsonl", result)
+            if self._starts_inside(file, roots, result)
+        ]
+        once: dict[str, Session] = {}
+        for session in sorted((s for s in found if s is not None), key=lambda s: s.last_activity):
+            once[session.id] = session
+        result.sessions = list(once.values())
         return result
 
-    def _session(self, file: Path, roots: Sequence[Path], live: dict[str, str], result: Scan) -> Session | None:
+    def _session(
+        self, file: Path, roots: Sequence[Path], live: dict[str, str], result: Scan, *, below: bool = False
+    ) -> Session | None:
         facts: dict[str, Any] = {"cwd": "", "branch": "", "title": "", "cost": None, "last": 0.0}
         facts |= {"context": None, "context_gap": NO_REPLY}
         tokens, seen, agents = 0, set(), set()
@@ -152,8 +220,9 @@ class Claude:
             result.skipped += 1
             return None
         sid = file.stem
-        directory = facts["cwd"] or str(roots[0])
-        if not under(directory, roots):
+        # a transcript from below a root never falls back to the first root, and its folder is read resolved
+        directory = _real(facts["cwd"]) if below else facts["cwd"] or str(roots[0])
+        if not directory or not under(directory, roots):
             return None
         subdir = file.parent / sid / "subagents"
         count = len(agents) or (len(list(subdir.glob("*.jsonl"))) if subdir.is_dir() else 0)

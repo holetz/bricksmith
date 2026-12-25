@@ -1,0 +1,1 @@
+Agent sessions lists the Claude Code sessions started in a subfolder of the project or of a worktree, each once. A\ntranscript of a possible subfolder that names no working folder is left out and counted.\n
