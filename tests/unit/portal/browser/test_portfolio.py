@@ -555,3 +555,77 @@ def test_the_gantt_never_says_no_spec_is_blocked_over_tasks_not_read(portfolio_o
     expect(figures).to_contain_text("not known while tasks were not all read", use_inner_text=True)
     expect(figures).to_contain_text("—", use_inner_text=True)
     assert page.console == []
+
+
+class Partly(Harvest):
+    """Epic 10 with a done, a blocked and an open spec, and as asked one not read and one whose tasks were not read."""
+
+    def __init__(self, *, unread: bool, unchecked: bool, done: int = 1) -> None:
+        super().__init__()
+        self.unread, self.unchecked, self.shipped = unread, unchecked, done
+
+    def epics(self) -> list[SpecSummary]:
+        return [e for e in super().epics() if e.id == "10"]
+
+    def epic(self, spec_id: str) -> Epic:
+        found = super().epic(spec_id)
+        first, second, third, fourth = found.members
+        members = [
+            replace(first, status="done" if self.shipped else "open"),
+            replace(second, stage="blocked"),
+            replace(third, status="unverified") if self.unread else third,
+            replace(fourth, tasks_unread="work-timeout: launcher exceeded 30s") if self.unchecked else fourth,
+        ]
+        return replace(found, members=tuple(members))
+
+
+@pytest.mark.parametrize(("unread", "unchecked"), [(False, False), (True, False), (False, True), (True, True)])
+def test_done_and_blocked_are_floors_when_a_spec_was_not_read(
+    portfolio_over: Callable[..., Page],
+    unread: bool,  # noqa: FBT001
+    unchecked: bool,  # noqa: FBT001
+) -> None:
+    page = portfolio_over(Partly(unread=unread, unchecked=unchecked), date(2026, 1, 15))
+    done = "at least 1" if unread else "1"
+    blocked = "at least 1" if unread or unchecked else "1"
+    page.sign_in("#/portfolio")
+    figures = page.page.locator("[data-test=pf-figures]")
+    expect(figures.locator(".kpi", has_text="Specs done").locator(".kpi-value")).to_have_text(f"{done} of 4")
+    expect(figures.locator(".kpi", has_text="Specs at risk")).to_contain_text(f"{blocked} blocked")
+    row = page.page.locator("[data-epic='10']")
+    progress = row.locator("[data-test=epic-progress]")
+    expect(progress).to_contain_text(f"{done}/4 done · {blocked} blocked", use_inner_text=True)
+    row.locator("button[aria-expanded]").click()
+    numbers = row.locator("[data-test=wave-numbers]")
+    expect(numbers).to_contain_text(f"{done}/4 done · ■ {blocked} blocked")
+    for width in (980, 1440):
+        page.page.set_viewport_size({"width": width, "height": 900})
+        assert numbers.evaluate("(n) => n.scrollWidth <= n.clientWidth"), width
+    page.shot(f"portfolio-floor-{int(unread)}{int(unchecked)}")
+    page.page.goto(f"{page.portal.url}/#/portfolio/gantt")
+    expect(page.page.locator("[data-group='10'] .note")).to_contain_text(f"4 specs · {done} done")
+    expect(page.page.locator("[data-group-bar='10']")).to_contain_text("at least 25% done" if unread else "25% done")
+    kpi = page.page.locator("[data-test=gantt-figures] .kpi", has_text="Blocked specs")
+    expect(kpi.locator(".kpi-value")).to_have_text(blocked)
+    page.shot(f"gantt-floor-{int(unread)}{int(unchecked)}")
+    assert page.console == []
+
+
+def test_a_floor_of_no_done_spec_is_a_dash_and_never_zero(portfolio_over: Callable[..., Page]) -> None:
+    page = portfolio_over(Partly(unread=True, unchecked=True, done=0), date(2026, 1, 15))
+    page.sign_in("#/portfolio")
+    figures = page.page.locator("[data-test=pf-figures]")
+    expect(figures.locator(".kpi", has_text="Specs done").locator(".kpi-value")).to_have_text("—")
+    expect(page.page.locator("[data-test=epic-progress]")).to_contain_text("—/4 done", use_inner_text=True)
+    page.shot("portfolio-floor-none-done")
+    _themes(page)
+    page.page.goto(f"{page.portal.url}/#/portfolio/gantt")
+    expect(page.page.locator("[data-group='10'] .note")).to_contain_text("done: not known")
+    expect(page.page.locator("[data-group-bar='10']")).not_to_contain_text("% done")
+    cut = page.page.eval_on_selector_all(
+        ".gantt-name",
+        "(rows) => rows.filter((r) => r.scrollHeight > r.clientHeight).map((r) => r.textContent)",
+    )
+    assert cut == []
+    page.shot("gantt-floor-none-done")
+    assert page.console == []
