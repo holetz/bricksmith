@@ -92,12 +92,16 @@ class Jobs(Panel):
         found["cli"] = f"{found['cli']} --profile {ctx.config.profile or '<profile>'}"
         return found
 
+    def _read(self, ctx: PortalContext) -> dict[str, Any]:
+        """Read the jobs, and keep the answer for Home; a source that cannot be built is a read that failed."""
+        return ctx.answers.run(self.id, ctx.identity, lambda: self.jobs_source(ctx).jobs())
+
     def summary(self, ctx: PortalContext) -> Summary:
         """``attention`` with the failures of the last 24 hours, ``running`` while a job runs, else ``ok``.
 
         When the runs of those hours were not all read, a count is a floor and no failure read is ``unknown``.
         """
-        found = self.jobs_source(ctx).jobs()
+        found = self._read(ctx)
         failures, running, count = len(found["failures"]), found["running"], len(found["jobs"])
         jobs = f"the first {count} jobs" if found["capped"] else f"{count} jobs"
         scope = f"bundle {found['bundle']}" if found["bundle"] else "all visible jobs"
@@ -118,7 +122,7 @@ class Jobs(Panel):
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         """One item per run that failed in the last 24 hours, and one when not every run of those hours was read."""
-        found = self.jobs_source(ctx).jobs()
+        found = self._read(ctx)
         items = [
             InboxItem(
                 "jobs",
@@ -167,7 +171,7 @@ class Jobs(Panel):
 
     def read_jobs(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
         """Return the jobs, their runs, schedules and the 24-hour failures."""
-        return self.jobs_source(ctx).jobs()
+        return {key: value for key, value in self._read(ctx).items() if key != "recent"}  # Home's part
 
     def read_job(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
         """Return who ``?job_id=`` runs as, from one ``jobs.get``; a job outside the bundle is not answered."""

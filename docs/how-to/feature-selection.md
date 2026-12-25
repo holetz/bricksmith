@@ -18,7 +18,7 @@ trusting a notebook.
 
 The funnel reuses the monitoring core: stability bins come from `bricksmith.monitor.bins`, and PSI, KS and AUC
 from `bricksmith.monitor.stats`. Thresholds are configuration with defaults. A default is a starting point, not a
-standard your model must meet.
+standard your model must meet. [Binning and WoE](../standards/modeling/binning-and-woe.md) says when to change them.
 
 The [end-to-end model flow](model-flow.md) runs the funnel on a training ABT, stores the ledger and variables tables, and trains on the features it kept.
 

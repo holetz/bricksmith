@@ -13,7 +13,7 @@ import os
 from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
-from bricksmith.app.access import Access, parse_role_groups
+from bricksmith.app.access import Access, Groups, parse_role_groups
 from bricksmith.app.cache import ReadCache
 from bricksmith.app.lakebase import Accelerator, Minter, Store, autoscaling_minter, provisioned_minter
 from bricksmith.app.writeback import MAX_IGNORE_DAYS, Policy
@@ -115,14 +115,14 @@ def settings_for(args: argparse.Namespace) -> Callable[[str | None], SettingsOpe
     return lambda _token: ops
 
 
-def groups_for(host: str) -> Callable[[str | None], list[str]]:
-    """Return the reader of a caller's workspace groups, through the caller's own token."""
+def groups_for(host: str) -> Callable[[str | None], Groups]:
+    """Return the reader of a caller's workspace groups and display name, through the caller's own token."""
     from bricksmith.clients import import_extra  # noqa: PLC0415 - heavy integration, loaded where used
 
-    def read(token: str | None) -> list[str]:
+    def read(token: str | None) -> Groups:
         sdk = import_extra("databricks.sdk", "app")
         me = sdk.WorkspaceClient(host=host, token=token, auth_type="pat").current_user.me()
-        return [g.display for g in (me.groups or []) if g.display]
+        return Groups((g.display for g in (me.groups or []) if g.display), display_name=me.display_name or "")
 
     return read
 

@@ -172,10 +172,11 @@ def test_the_groups_of_a_caller_are_read_with_their_own_token(monkeypatch: pytes
         def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401
             seen.update(kwargs)
             groups = [SimpleNamespace(display="ops"), SimpleNamespace(display=None)]
-            self.current_user = SimpleNamespace(me=lambda: SimpleNamespace(groups=groups))
+            self.current_user = SimpleNamespace(me=lambda: SimpleNamespace(groups=groups, display_name="Ana Moss"))
 
     monkeypatch.setattr("bricksmith.clients.import_extra", lambda *_a: SimpleNamespace(WorkspaceClient=_Workspace))
-    assert cli.groups_for("https://h")("tok") == ["ops"]
+    found = cli.groups_for("https://h")("tok")
+    assert (found, found.display_name) == (["ops"], "Ana Moss")
     assert seen == {"host": "https://h", "token": "tok", "auth_type": "pat"}
 
 

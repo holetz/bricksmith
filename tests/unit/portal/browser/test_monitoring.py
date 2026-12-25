@@ -9,6 +9,7 @@ import socket
 import threading
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 import pytest
 import uvicorn
@@ -370,3 +371,38 @@ def test_the_standalone_page_sends_no_press_and_keeps_its_refresh(page: Page) ->
         assert set(marks) == {None}
     finally:
         alone.stop()
+
+
+def test_an_address_names_a_domain_and_the_overview_lists_its_datasets(page: Page, monitored: Monitoring) -> None:
+    odd = "Seeds & beds ~ 100%/year"  # what an address must not lose
+    monitored.stability.judge(1, domain=odd)
+    page.sign_in("#/stability/" + quote(f"~domain:{odd}", safe=""))
+    rows, pick = page.page.locator("[data-test=status-card]"), page.page.locator("[data-test=overview-domain]")
+    expect(rows).to_have_count(1)
+    expect(pick).to_have_value(odd)
+    page.page.evaluate("() => { location.hash = '#/stability'; }")
+    expect(rows).to_have_count(2)  # the plain address has every dataset again
+    page.page.evaluate("() => { location.hash = '#/stability/~domain%3Asales'; }")
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text("orders")
+    pick.select_option("")  # a person may leave the filter
+    expect(rows).to_have_count(2)
+    page.page.evaluate("() => { location.hash = '#/stability/~domain%3Agone'; }")
+    expect(page.page.locator("[data-test=overview]")).to_contain_text("No dataset is in this state.")
+    expect(pick).to_have_value("gone")  # the filter that hides them is in sight
+    assert page.console == []
+
+
+def test_a_domain_with_spaces_around_it_is_one_domain_in_the_address_and_in_the_filter(
+    page: Page, monitored: Monitoring
+) -> None:
+    monitored.stability.judge(0, domain=" Soil ")
+    monitored.stability.judge(1, domain="Soil")
+    page.sign_in("#/stability/" + quote("~domain:Soil", safe=""))
+    rows, pick = page.page.locator("[data-test=status-card]"), page.page.locator("[data-test=overview-domain]")
+    expect(pick).to_have_value("Soil")
+    expect(rows).to_have_count(2)
+    expect(pick.locator("option")).to_have_text(["All", "Soil"])
+    page.page.evaluate("() => { location.hash = '#/stability/~domain%3A%20Soil%20'; }")
+    expect(pick).to_have_value("Soil")
+    expect(rows).to_have_count(2)

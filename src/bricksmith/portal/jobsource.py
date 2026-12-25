@@ -8,6 +8,7 @@ the Quartz cron expression in the job's time zone (:func:`next_fire`). The same 
 tasks, compute and parameters (:func:`job_shape`); only :meth:`JobsSource.run_as` asks for one job. The API lists runs
 by start and keeps 60 days of them; a failure counts by its end, so each job is read until its runs prove that no older
 one ended inside the window, or up to :data:`RUNS_READ`, and the answer says when that was not enough (``partial``).
+``recent`` holds every run of that window the read brought, for the day Home shows.
 :meth:`JobsSource.run_now` and :meth:`JobsSource.repair` start a run or repair the failed tasks of one; every answer
 carries the equivalent ``databricks jobs`` command.
 """
@@ -367,11 +368,15 @@ class JobsSource:
         """Return the bundle's jobs with their schedule, recent runs and last state, and the 24-hour failures.
 
         ``partial`` tells that a failure of the window may be missing: the job list was capped, or the runs of the jobs
-        named in ``uncovered`` go back further than what was read.
+        named in ``uncovered`` go back further than what was read. ``recent`` is what was read of the window: ``since``,
+        its ``runs`` (the ones that started or ended in it, or have not ended) and, per job of ``uncovered``, the start
+        of the oldest run read (``floors``): a run that started before it may be missing.
         """
         since = (self._now() - FAILURE_WINDOW).isoformat(timespec="seconds")
         failures: list[dict[str, Any]] = []
         uncovered: list[str] = []
+        recent: list[dict[str, Any]] = []
+        floors: list[dict[str, str]] = []
         jobs: list[dict[str, Any]] = []
         capped = False
         for job in _listed(self.workspace.jobs) or []:
@@ -385,7 +390,14 @@ class JobsSource:
             name = str(getattr(settings, "name", "") or job_id)
             overlaps = (getattr(settings, "max_concurrent_runs", None) or 1) > 1
             read, covered = self._window(job_id, since, overlaps=overlaps) if isinstance(job_id, int) else ([], True)
-            uncovered += [] if covered else [name]
+            if not covered:
+                uncovered.append(name)
+                floors.append({"job": name, "since": min((r["started"] for r in read if r["started"]), default="")})
+            recent += [
+                {"job": name, **{key: run[key] for key in ("run_id", "state", "started", "ended")}}
+                for run in read
+                if run["state"] == "running" or max(run["started"], run["ended"]) >= since
+            ]
             failures += [
                 {**run, "job_name": name, "repair": self.command_repair(run["run_id"])}
                 for run in read
@@ -404,6 +416,7 @@ class JobsSource:
             "jobs": sorted(jobs, key=lambda j: j["name"].lower()),
             "failures": sorted(failures, key=lambda r: r["ended"] or r["started"], reverse=True),
             "partial": capped or bool(uncovered), "uncovered": sorted(uncovered, key=str.lower), "runs_read": RUNS_READ,
+            "recent": {"since": since, "runs": recent, "floors": floors},
             "running": sum(r["state"] == "running" for j in jobs for r in j["runs"][:1]),
         }  # fmt: skip
 

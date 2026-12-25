@@ -9,6 +9,7 @@ lives in [vision/](../vision/index.md).
 * [code/](code/index.md) — Spark performance, code conventions, AI coding guidelines, validation and Delta/Unity Catalog pitfalls
 * [data-modeling/](data-modeling/index.md) — grain and keys, table types, joins and cardinality, collapsing a source to the grain
 * [design/](design/index.md) — the design source (`.design/tokens.json`), the brand narrative and the production gate for generated artifacts
+* [modeling/](modeling/index.md) — decision guides for statistical models: samples and event, model family, binning and WoE, calibration, rejects and low-default portfolios
 * [naming/](naming/index.md) — column and table naming conventions, description writing and the opt-in `builtin:prefixed` preset
 
 ## Current docs
@@ -48,4 +49,14 @@ lives in [vision/](../vision/index.md).
 | [delta-pitfalls.md](code/delta-pitfalls.md) | Table operations whose side effects on history, access policies and schema surprise people, and the safe way to do each |
 | [spark-performance.md](code/spark-performance.md) | Five rules that keep Spark jobs from moving, recomputing or scanning more data than they need |
 | [validation.md](code/validation.md) | How a change to project code is proven before it merges: local gate, synthetic tests and live proofs |
+
+### modeling/
+
+| Doc | Covers |
+| --- | --- |
+| [binning-and-woe.md](modeling/binning-and-woe.md) | How to decide when to encode variables with weight of evidence, and which bins to accept |
+| [imbalance-and-calibration.md](modeling/imbalance-and-calibration.md) | How to handle rare events without distorting the predicted probabilities, and how to calibrate and check them |
+| [model-family.md](modeling/model-family.md) | How to choose between logistic regression and tree ensembles from constraints and a measured gain |
+| [rejects-and-low-default.md](modeling/rejects-and-low-default.md) | How to proceed when outcomes are missing for rejected cases or when a portfolio has almost no events |
+| [sample-and-event.md](modeling/sample-and-event.md) | How to define the event, its horizon and the development samples, and what to check for leakage and sample size |
 <!-- END GENERATED -->

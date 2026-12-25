@@ -17,6 +17,8 @@ Two packages close the development of a model:
 - `bricksmith.mlops.documentation` renders a technical model document, in Markdown and as self-contained HTML,
   from the artifacts one run persisted. The same run gives the same bytes every time.
 
+To choose between two model families, follow [logistic regression or trees](../standards/modeling/model-family.md).
+
 Both import only the standard library. Spark and MLflow are loaded only where they are used.
 
 The [end-to-end model flow](model-flow.md) evaluates scored samples, logs the evaluation to the training run and publishes the technical document beside it.

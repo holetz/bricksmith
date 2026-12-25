@@ -162,15 +162,30 @@ figures stay under a line that says so.
 
 ## Start from Home
 
-Home is the portal's first screen. It opens with a greeting, the date and how many items wait, then up to five key
+Home is the portal's first screen. It opens with a greeting, the date and how many items wait. The greeting has your
+display name when the identity gives one: the full name of your user in the operating system, or in a Databricks App with
+role groups the name that comes with your groups. An e-mail or a login is never used as a name. Then come up to five key
 figures: the panels with something to say first (heaviest state, then most items waiting), each with its state word, one
 line of text and the source. A panel that is `unknown` comes before every `ok` one. The panels beyond the five are counted
 by state in one line below, each a link to its screen.
 
 Below them, **My queue** is the merge of every panel's inbox, heaviest state first and then oldest first. A row shows the
 kind of item, its title, the panel and state, its age and one button. Filter by role (`viewer`, `operator`, `approver`,
-the least role able to act) with the switch beside the greeting, and by panel in the queue's head. **Latest failures**
-(failed and stuck runs, newest first) sits beside the queue, or below it on a narrow window.
+the least role able to act) with the switch beside the greeting, and by panel in the queue's head. **Today** and
+**Latest failures** (failed and stuck runs, newest first) sit beside the queue, or below it on a narrow window.
+
+Three cards show what the Jobs, Runs and Stability panels answered last:
+
+| Card | What it shows |
+| --- | --- |
+| Today | The latest eight starts and ends of today's runs, from the jobs and the local run log, each a link. Today is the day of your browser's time zone. |
+| Health by domain | The monitored datasets by the `domain` they declare: the worst state, how many are critical, attention and unknown, and the open alerts. A critical alert that is open makes its dataset critical whatever its light says. A domain opens Stability with its datasets only (`#/stability/~domain:<domain>`). With no declared domain there is no card. |
+| Next runs | The next five runs of the jobs with a cron schedule that is on, in your time zone, with the time in the job's own zone when it differs. A job that starts by a trigger has no cron schedule, so it is not listed. |
+
+These cards start no read of the workspace. Each uses the answer its panel gave you last, which the figures and the queue
+renew, so right after a start a card may say that a panel *has not been read yet*. When a later read failed, the card keeps
+the older answer and says from when it is. When a read did not cover the whole day, Today says from what time it does: the
+Jobs panel reads up to 100 runs of each job. `GET /api/panels/home/now` gives the same as JSON, with the times in UTC.
 
 An item may carry a primary action. Today the Tasks panel offers **Approve** on a spec waiting for approval (role
 approver) and the Jobs panel offers **Repair** on a failed run (role operator); the button runs the panel's own write,

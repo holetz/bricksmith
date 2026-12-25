@@ -16,7 +16,7 @@
 .home .others strong { color: var(--text); }
 .home .others a { color: var(--text); }
 
-/* the queue beside the failures */
+/* the queue beside today and the failures, the domains beside the next runs */
 .home .card-flush > .notice { margin: 12px 20px; }
 .home .split { gap: 18px; }
 .home .split-side { flex-basis: 340px; }
@@ -26,7 +26,7 @@
 .home .card-head .note { margin-left: auto; }
 .home .card-head .end { margin-left: 0; }
 .home .card-head select { min-height: 30px; font-size: 12px; }
-.home .queue, .home .failures { list-style: none; margin: 0; padding: 0; }
+.home .queue, .home .failures, .home .events, .home .next, .home .notes { list-style: none; margin: 0; padding: 0; }
 .home .queue li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 13px 20px; border-bottom: 1px solid var(--line); }
 .home .queue li:last-child { border-bottom: 0; }
 .home .queue .tag { flex: none; justify-content: center; width: 92px; padding: 3px 8px; overflow: hidden; text-overflow: ellipsis; }
@@ -39,7 +39,16 @@
 .home .age { white-space: nowrap; }
 .home .act { border-color: var(--primary); font-weight: 700; }
 .home .action-error { flex-basis: 100%; color: var(--critical-fg); font-size: var(--text-sm); }
-.home .failures { display: flex; flex-direction: column; gap: 12px; }
-.home .failures li { display: flex; gap: 12px; line-height: 1.4; }
-.home .failures .at { flex: none; width: 44px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.home .failures .dot { width: 10px; height: 10px; margin-top: 4px; }
+.home .failures, .home .events { display: flex; flex-direction: column; gap: 12px; }
+.home .failures li, .home .events li { display: flex; gap: 12px; line-height: 1.4; }
+.home .failures .at, .home .events .at { flex: none; width: 44px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.home .failures .dot, .home .events .dot { width: 10px; height: 10px; margin-top: 4px; }
+.home .next li { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.home .next li:first-child { padding-top: 0; }
+.home .next li:last-child { padding-bottom: 0; border-bottom: 0; }
+.home .next .when { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.home .events .title, .home .next .title, .home .table .title { overflow-wrap: anywhere; }
+.home .notes { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.home .card-flush > .notes { padding: 10px 20px; border-top: 1px solid var(--line); }
+.home .card-flush .table th:first-child, .home .card-flush .table td:first-child { padding-left: 20px; }
+.home [data-test=health] .card-head .end { margin-left: auto; font-size: 13px; }
