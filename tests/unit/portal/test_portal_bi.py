@@ -199,9 +199,26 @@ def test_a_declared_dashboard_that_was_not_found_is_named_and_waits(tmp_path: Pa
     bi, ctx = panel(workspace, FakeProvider()), context(tmp_path, {"dashboards": ["Sales", "Harvest"]})
     summary = bi.summary(ctx)
     assert (summary.state, summary.waiting, summary.partial) == ("unknown", 1, False)  # the item itself is known
-    assert "1 dashboards (0 with stale data, 1 declared but not found: Harvest)" in summary.text
+    assert (
+        "1 dashboards (0 with stale data, 1 declared but not found: entry 2 of [portal.bi] dashboards)" in summary.text
+    )
     [item] = bi.inbox(ctx)
-    assert (item.id, item.state, item.title) == ("missing:Harvest", "unknown", "Harvest: declared but not found")
+    assert (item.id, item.state, item.title) == (
+        "missing:entry 2 of [portal.bi] dashboards", "unknown",
+        "entry 2 of [portal.bi] dashboards: declared but not found",
+    )  # fmt: skip
+    assert "Harvest" not in json.dumps(bi.reads()["catalog"](ctx, {}))
+
+
+def test_a_model_the_provider_does_not_name_is_told_by_its_place_and_still_refreshes(tmp_path: Path) -> None:
+    provider = FakeProvider()
+    provider.models = lambda: [Model("m1", "Sales"), Model("m2", "m2")]  # type: ignore[method-assign]
+    bi, ctx = panel(FakeWorkspace(), provider), context(tmp_path, {"semantic": SEMANTIC})
+    rows = bi.reads()["semantic"](ctx, {})["models"]
+    place = "entry 2 of [portal.bi.semantic] models"
+    assert [(r["id"], r["name"]) for r in rows] == [("m1", "Sales"), (place, place)]
+    assert bi.writes()["refresh"].run(ctx, {"model": place}) == {"ok": True, "model": place, "accepted": True}
+    assert provider.triggered == ["m2"]
 
 
 def test_dashboards_nobody_could_ask_for_and_a_model_never_refreshed_are_not_ok(tmp_path: Path) -> None:

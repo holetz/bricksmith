@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.app.guards import Refused
 from bricksmith.errors import ConfigError
 from bricksmith.portal.panel import Action, Panel, Summary, WrongSetting
+from bricksmith.portal.shown import clean
 from bricksmith.quality import dimensions, measures
 
 if TYPE_CHECKING:
@@ -191,7 +192,7 @@ class Quality(Panel):
         measured, report, delivered, unmeasured = self._measures(ctx)
         blank = {"state": "unmeasured", "delay_days": 0, "uncaused": False} if unmeasured else {}
         gaps = [e.payload() for r in rows for e in r.gaps]
-        return {
+        found = {
             "dimensions": [r.payload() for r in rows],
             "gaps": gaps,
             "uncovered": [r.name for r in rows if r.state == dimensions.UNCOVERED],
@@ -209,6 +210,7 @@ class Quality(Panel):
                 "unmeasured": unmeasured,
             },
         }
+        return clean(found)  # the grid shows what is declared: a secret pasted in it stays out
 
     def writes(self) -> Mapping[str, Action]:
         """``gap-spec`` needs an operator."""
@@ -221,12 +223,12 @@ class Quality(Panel):
         evidence, dimension = body.get("evidence"), body.get("dimension")
         _decl, rows = self._evaluate(ctx)
         if isinstance(evidence, str) and evidence:
-            found = next(((r, e) for r in rows for e in r.evidence if e.evidence.id == evidence), None)
+            found = next(((r, e) for r in rows for e in r.evidence if clean(e.evidence.id) == clean(evidence)), None)
             if found is None or not found[1].gap:
                 raise Refused(404, "no such gap")
             title, problem = dimensions.gap_text(found[0].name, found[1])
         elif isinstance(dimension, str) and dimension:
-            row = next((r for r in rows if r.name == dimension), None)
+            row = next((r for r in rows if clean(r.name) == clean(dimension)), None)
             if row is None or row.state != dimensions.UNCOVERED:
                 raise Refused(404, "no such gap")
             title, problem = dimensions.gap_text(row.name, None)
@@ -235,7 +237,7 @@ class Quality(Panel):
         from bricksmith.portal.work.refusals import refuse_write  # noqa: PLC0415 - loaded where used
 
         try:
-            done = self.work(ctx).capture(title, problem)
+            done = self.work(ctx).capture(clean(title), clean(problem))
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
             refuse_write(error)
         return {"ok": done.ok, "spec": done.spec_id}

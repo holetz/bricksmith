@@ -148,22 +148,37 @@ def with_flags(
     return replace(config, **changes) if changes else config
 
 
+def profile_state(config: PortalConfig) -> str:
+    """Return ``unset``, ``set``, ``wrong`` (this machine has no such profile) or ``unread`` (not checked)."""
+    from bricksmith.env import UnreadableConfigError, require_profile_defined  # noqa: PLC0415 - loaded where used
+
+    if not config.profile:
+        return "unset"
+    try:
+        require_profile_defined(config.profile, os.environ)
+    except UnreadableConfigError:
+        return "unread"
+    except ConfigError:
+        return "wrong"
+    return "set"
+
+
+def shown_profile(config: PortalConfig) -> str | None:
+    """Return the profile's name when this machine has it, else ``None``: any other text may be a secret by mistake."""
+    return config.profile if profile_state(config) == "set" else None
+
+
 def wrong_profile(config: PortalConfig) -> WrongSetting | None:
     """Return why the declared profile is wrong (no such profile on this machine), or ``None``; it asks no workspace.
 
     For a panel that would answer without the profile, or name another setting as missing and hide the wrong one.
     """
-    from bricksmith.env import UnreadableConfigError, require_profile_defined  # noqa: PLC0415 - loaded where used
-
-    if not config.profile:
-        return None
-    try:
-        require_profile_defined(config.profile, os.environ)
-    except UnreadableConfigError:
+    state = profile_state(config)
+    if state == "unread":
         return WrongSetting(
             "[portal] profile could not be checked: the Databricks configuration file could not be read"
         )
-    except ConfigError:
+    if state == "wrong":
         return WrongSetting("[portal] profile must name a profile of this machine's Databricks configuration file")
     return None
 
@@ -174,6 +189,8 @@ __all__ = [
     "PortalConfig",
     "from_data",
     "load",
+    "profile_state",
+    "shown_profile",
     "with_flags",
     "wrong_profile",
 ]

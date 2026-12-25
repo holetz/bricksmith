@@ -232,7 +232,9 @@ def test_tab_counts_missing_names_and_a_filter_that_matches_nothing(
     monkeypatch.setitem(TABLES, "dashboards", ["Sales", "Gone board"])
     page.sign_in("#/bi")
     screen = page.page.locator("[data-test=bi]")
-    expect(screen.locator("[data-test=missing]")).to_contain_text("Gone board", use_inner_text=True)
+    expect(screen.locator("[data-test=missing]")).to_contain_text(
+        "entry 2 of [portal.bi] dashboards", use_inner_text=True
+    )
     expect(screen.locator("nav.tabs .tab-count")).to_have_text(["1", "2"], use_inner_text=True)
     page.page.fill("[data-test=search]", "zzz")
     expect(screen).to_contain_text("No dashboard matches this filter.", use_inner_text=True)
@@ -271,9 +273,13 @@ def test_a_dashboard_that_was_not_found_has_the_same_state_everywhere(
     bi_portal.provider.histories["m2"] = [Refresh("completed", "t3", "t4")]
     page.sign_in("#/bi")
     missing = page.page.locator("[data-test=missing]")
-    expect(missing).to_contain_text("1 declared dashboard not found in the workspace: Harvest.")
+    expect(missing).to_contain_text(
+        "1 declared dashboard not found in the workspace: entry 2 of [portal.bi] dashboards."
+    )
     expect(missing.locator(".state")).to_have_text("? unknown", use_inner_text=True)
-    expect(page.page.locator("[data-test=summary-text]")).to_contain_text("1 declared but not found: Harvest")
+    expect(page.page.locator("[data-test=summary-text]")).to_contain_text(
+        "1 declared but not found: entry 2 of [portal.bi] dashboards"
+    )
     expect(page.page.locator("[data-test=figures]")).not_to_contain_text("stale", ignore_case=True)
     expect(page.page.locator("[data-panel=bi] .sr-only[data-state]").first).to_have_text("unknown")
     page.shot("bi-missing")

@@ -46,7 +46,11 @@ def test_the_panel_keeps_the_contract_and_asks_an_approver_to_save() -> None:
     assert PANEL.writes()["save"].role == "approver"
 
 
-def test_summary_names_the_profile_and_refresh(tmp_path: Path) -> None:
+def test_summary_names_the_profile_and_refresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "databrickscfg").write_text("[free]\n", encoding="utf-8")
+    monkeypatch.setenv("DATABRICKS_CONFIG_FILE", str(tmp_path / "databrickscfg"))
+    wrong = PANEL.summary(_ctx(tmp_path, PortalConfig(profile="other", refresh_seconds=20)))
+    assert wrong.text == "profile is a wrong setting · refresh every 20 s"
     summary = PANEL.summary(_ctx(tmp_path, PortalConfig(profile="free", refresh_seconds=20)))
     assert (summary.state, summary.text) == ("ok", "profile free · refresh every 20 s")
 

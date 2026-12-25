@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.app.guards import Refused
 from bricksmith.errors import BricksmithError, ConfigError
 from bricksmith.portal.reasons import provider_reason
+from bricksmith.portal.shown import clean
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -238,7 +239,7 @@ class Assistant:
             {
                 "name": p.name,
                 "kind": p.kind,
-                "model": p.settings.get("model") or "",
+                "model": clean(p.settings.get("model")) or "",
                 "default": p.name == config.default,
             }
             for p in config.providers.values()

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.app.guards import Refused
 from bricksmith.errors import ConfigError
 from bricksmith.portal import brand, tomledit
+from bricksmith.portal.config import profile_state
 from bricksmith.portal.panel import Action, Panel, Summary
 
 if TYPE_CHECKING:
@@ -89,7 +90,9 @@ class Settings(Panel):
 
     def summary(self, ctx: PortalContext) -> Summary:
         """Report ``ok`` with the profile and the refresh interval in effect."""
-        text = f"profile {ctx.config.profile or 'not set'} · refresh every {ctx.config.refresh_seconds} s"
+        state = profile_state(ctx.config)
+        said = {"set": ctx.config.profile, "wrong": "is a wrong setting", "unread": "not checked"}.get(state, "not set")
+        text = f"profile {said} · refresh every {ctx.config.refresh_seconds} s"
         return Summary("ok", text=text, source=self.source)
 
     def reads(self) -> Mapping[str, Read]:
