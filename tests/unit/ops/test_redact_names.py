@@ -113,3 +113,73 @@ def test_masking_stays_linear_on_200_000_characters(unit: str) -> None:
     start = time.perf_counter()
     redact_text(text, limit=len(text))
     assert time.perf_counter() - start < 5.0
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("access_keys=frost-1234", "access_keys=<redacted>"),
+        ("storageAccessKeys: frost-1234 next", "storageAccessKeys: <redacted> next"),
+        ("API_KEYS=frost-1234", "API_KEYS=<redacted>"),
+        ("secret_keys=frost-1234", "secret_keys=<redacted>"),
+        ("access key: frost-1234", "access key: <redacted>"),
+        ("Private Keys = frost-1234", "Private Keys = <redacted>"),
+        ('{"api key": "frost-1234", "ok": 1}', '{"api key": "<redacted>", "ok": 1}'),
+        ("connection string: Server=a;Name=frost-1234", "connection string: <redacted>"),
+        ("Connection Strings = a;frost-1234", "Connection Strings = <redacted>"),
+        ("the conn str: a;frost-1234\nrows: 3", "the conn str: <redacted>\nrows: 3"),
+        ("connSTRValue=frost-1234", "connSTRValue=<redacted>"),
+        ("CONN_STR_PROD=frost-1234", "CONN_STR_PROD=<redacted>"),
+        ("CONNSTRS=frost-1234", "CONNSTRS=<redacted>"),
+        ("CONNSTRINGURL=frost-1234", "CONNSTRINGURL=<redacted>"),
+        ("clone https://frost-1234@host.example.invalid/x", "clone https://<redacted>@host.example.invalid/x"),
+        ("git+ssh://frost@1234@host.example.invalid", "git+ssh://<redacted>@host.example.invalid"),
+        ("https://token@host.example.invalid frost", "https://<redacted>@host.example.invalid frost"),
+        ("access key: password: frost-1234", "access key: <redacted> <redacted>"),
+        ("api_keys: secret = frost-1234", "api_keys: <redacted> = <redacted>"),
+        ("access keys=https://u:pa,frost-1234@host", "access keys=<redacted>"),
+    ],
+)  # fmt: skip
+def test_plural_and_spaced_names_and_a_bare_url_token_are_masked(text: str, expected: str) -> None:
+    out = redact_text(text)
+    assert out == expected
+    assert "frost-1234" not in out
+    assert redact_text(out) == expected
+
+
+def test_a_bare_url_token_does_not_break_the_masking_of_a_row() -> None:
+    assert redact_text("Row(frost: ://)@x end") == "Row(<redacted>)@x end"
+
+
+@pytest.mark.parametrize("name", ["access_keys", "api keys", "private key", "connection strings", "CONN_STRS"])
+def test_a_plural_or_spaced_secret_name_hides_its_value(name: str) -> None:
+    assert redact_value({name: "frost-1234"}) == {name: "<redacted>"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "CONNECTION_STRATEGY=retry", "CONNECTION_STREAM=north", "connection strategy: retry", "keyspace=north",
+        "access keyspace: north", "stringify=true", "connection stringify: on", "write to mail@host.example.invalid",
+        "mail: ana@host.example.invalid", "ssh://git@host.example.invalid/x", "https://user@host.example.invalid",
+        "https://host.example.invalid/users/ana@x.example",
+        "https://host.example.invalid?email=ana@x.example",
+        "abfss://seeds@crate.dfs.core.windows.net/x", "wasbs://seeds@crate.blob.core.windows.net/x",
+    ],
+)  # fmt: skip
+def test_a_near_miss_stays_as_written(text: str) -> None:
+    assert redact_text(text) == text
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "access keys ", "access key:", "a.access ", "access_keys", "conn str", "STRA", "://a", "://a@",
+        '"api keys" ', "private keys='", "connection string: a\\n", "a.b-",
+    ],
+)  # fmt: skip
+def test_the_second_sweep_stays_linear_on_1_mb(unit: str) -> None:
+    text = unit * (1_000_000 // len(unit))
+    start = time.perf_counter()
+    redact_text(text, limit=len(text))
+    assert time.perf_counter() - start < 30.0

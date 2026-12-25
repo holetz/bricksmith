@@ -26,15 +26,20 @@ Two rules apply, and the one for names is wider than the one for text.
 
 **By name.** The value of a field or job parameter is hidden when its name holds `pass`, `pwd`, `secret`, `token`,
 `credential`, `auth`, `cookie` or `dsn`, names a connection string or a SAS, or names an API, private, access, account,
-encryption or signing key, in snake, kebab or camel case. `primary_key`, `key_columns` and `partition_key` stay visible.
+encryption or signing key, in snake, kebab or camel case, or with a space between the two words, singular or plural.
+`primary_key`, `key_columns`, `partition_key` and `connection_strategy` stay visible.
 
 **Inside a text**, the value after `=` or `:` is masked when the name before it says password (`password`, `passwd`,
-`pwd`, `passphrase`), secret, token, credential, authorization, SAS, connection string (`connection_string`, `conn_str`)
-or an API, private, access, account, encryption or signing key, dotted storage keys such as
-`fs.azure.account.key.<account>.<host>` included. A connection string is masked up to the end of its quotes or of its
-line. Also masked: bearer and basic tokens, Databricks tokens, JSON web tokens, the password in a URL, the `sig=` of a
-shared access URL and `Row(...)` contents. Cookie, DSN and bare `auth` assignments inside a text are **not** masked, and
-a secret under a harmless name in no known shape is not recognised.
+`pwd`, `passphrase`), secret, token, credential, authorization, SAS, connection string (`connection_string`,
+`conn_str`) or an API, private, access, account, encryption or signing key, dotted storage keys such as
+`fs.azure.account.key.<account>.<host>` included. The plurals (`access_keys`) and the two-word spellings (`access
+key`, `connection string`) count too, so prose such as `access key: missing` loses the word after the colon. A
+connection string is masked up to the end of its quotes or of its line. Also masked: bearer and basic tokens,
+Databricks tokens, JSON web tokens, the password in a URL, the token of a URL that has no colon before the `@`
+(`https://<token>@host`; a name of up to four lowercase letters, such as `git`, and the container of an `abfss://`
+or `wasbs://` path stay), the `sig=` of a shared access URL and `Row(...)` contents. Cookie, DSN and bare `auth`
+assignments inside a text are **not** masked, and a secret under a harmless name in no known shape is not
+recognised.
 
 ## Reports and diagnosis
 
