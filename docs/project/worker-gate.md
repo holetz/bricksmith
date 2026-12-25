@@ -61,6 +61,11 @@ shape):
 each browser harness binds its own ephemeral port, and `tests/contract/test_dist.py` builds into its own temporary
 directory, so no test is pinned to one worker.
 
+A test id never holds a clock, a random value or a path of the run: the workers collect separately, and xdist refuses
+the whole suite when their names differ. Give a `parametrize` over such values fixed `ids`.
+`tests/contract/test_parity_ids.py` collects the freshness parity file under two clocks; no test does that for the whole
+suite, where one collection alone took 39.6 s (12733 tests).
+
 ### Measured
 
 CI times come from `gh run view <id> --json jobs`.
