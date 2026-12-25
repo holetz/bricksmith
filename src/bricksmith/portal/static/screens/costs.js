@@ -176,13 +176,23 @@ function failedCost(job, data) {
   return cell(job.wasted_cost, job.wasted_price, job.wasted_currencies, data.currency, data.wasted_capped);
 }
 
+// The list holds the costliest priced jobs and, apart from them, the unpriced by DBU: each part has its heading and says
+// how many jobs it leaves out. A list with no unpriced job is one part, and the card's note says how many it holds.
+function parts(data) {
+  const unpriced = data.by_job.filter((j) => j.price === "none").length;
+  if (!unpriced) return undefined;
+  const left = data.unlisted_unpriced;
+  const pricedLeft = data.jobs_with_usage - data.by_job.length - left;
+  const out = (n) => (n ? ` · ${plural(n, "more job")}${data.capped ? ` of the ${data.cap} read` : ""} not shown` : "");
+  const priced = `${data.currency ? `Priced in ${data.currency}` : "Priced"}, costliest first${out(pricedLeft)}`;
+  const none = `${data.currency ? `No price in ${data.currency}` : "No list price"}, most DBU first${out(left)}`;
+  return (job) => (job.price === "none" ? none : priced);
+}
+
 function TopConsumers({ data }) {
   if (!data.by_job.length) return html`<p class="note pad" data-test="no-jobs">No usage found for ${data.capped ? `the ${data.cap} jobs read` : "the project's jobs"} in this window.</p>`;
-  const left = data.unlisted_unpriced;
-  // unpriced jobs take the places first, so when some of them are out, every priced job is out too
-  const priced = data.jobs_with_usage - data.by_job.length - left;
-  return html`${left ? html`<p class="note pad" data-test="unlisted">Not shown: ${plural(left, "more job")} with usage and ${noPrice(data)}${priced ? ` and ${plural(priced, "priced job")}` : ""}${data.capped ? `, of the ${data.cap} jobs read` : ""}.</p>` : null}
-    <${Table} data-test="top-jobs" rows=${data.by_job} rowKey=${(j) => j.job_id} rowProps=${(j) => ({ "data-job": j.job_id })} columns=${[
+  return html`
+    <${Table} data-test="top-jobs" group=${parts(data)} rows=${data.by_job} rowKey=${(j) => j.job_id} rowProps=${(j) => ({ "data-job": j.job_id })} columns=${[
     { key: "name", label: "Job", render: (j) => html`<strong>${j.name}</strong><span class="sub">${j.job_id}</span>` },
     { key: "dbus", label: "DBU", num: true, render: (j) => number(j.dbus) },
     { key: "cost", label: "Cost", num: true, render: (j) => cell(j.cost, j.price, j.currencies, data.currency) },

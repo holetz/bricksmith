@@ -7,6 +7,7 @@
 .costs .pad { padding: 14px 16px; }
 .costs .alert { border-left: 4px solid var(--fill-critical); padding-left: var(--space-sm); }
 .costs details summary { cursor: pointer; font-size: 12px; font-weight: 600; }
+.costs .table .group th { background: var(--surface-2); white-space: normal; }
 .costs .table .sub { overflow-wrap: anywhere; }
 .costs code { overflow-wrap: anywhere; }
 .costs .floor { display: block; font-size: 11px; font-weight: 600; white-space: nowrap; }

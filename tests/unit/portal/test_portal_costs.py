@@ -253,7 +253,14 @@ def _many(priced: int, unpriced: int) -> list[dict[str, Any]]:
 
 @pytest.mark.parametrize(
     ("priced", "unpriced", "shown_priced", "shown_unpriced", "left_out"),
-    [(30, 0, 20, 0, 0), (30, 5, 15, 5, 0), (3, 5, 3, 5, 0), (20, 1, 19, 1, 0), (30, 25, 0, 20, 5), (0, 21, 0, 20, 1)],
+    [
+        (30, 0, 20, 0, 0),
+        (3, 5, 3, 5, 0),
+        (20, 1, 20, 1, 0),
+        (4, 23, 4, 10, 13),
+        (30, 25, 20, 10, 15),
+        (0, 11, 0, 10, 1),
+    ],
 )
 def test_an_unpriced_job_is_listed_after_the_priced_ones_and_never_cut_in_silence(
     priced: int, unpriced: int, shown_priced: int, shown_unpriced: int, left_out: int
@@ -270,8 +277,7 @@ def test_an_unpriced_job_is_listed_after_the_priced_ones_and_never_cut_in_silenc
 def test_a_job_priced_only_in_another_currency_is_not_cut_in_silence() -> None:
     cost, _ = source([*_many(20, 0), row("2026-12-09", "900", "1", "1", "EUR")])
     found = cost.overview(range(100, 901), days=30)
-    assert found["by_job"][-1]["job_id"] == "900"
-    assert len(found["by_job"]) == 20
+    assert [j["job_id"] for j in found["by_job"]] == [*(str(100 + n) for n in range(20)), "900"]
 
 
 def test_the_provider_reports_the_usage_of_a_job_the_list_leaves_out() -> None:

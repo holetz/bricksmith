@@ -134,7 +134,7 @@ def test_the_screen_shows_kpis_tables_charts_and_the_over_budget_alert_in_text(p
     expect(page.page.locator("[data-test=daily-chart] canvas")).to_be_visible()
     expect(page.page.locator("[data-test=burn-cost] canvas")).to_be_visible()
     expect(page.page.locator("[data-test=daily-table] tbody tr")).to_have_count(4)
-    jobs = page.page.locator("[data-test=top-jobs] tbody tr")
+    jobs = page.page.locator("[data-test=top-jobs] tbody tr[data-job]")
     expect(jobs).to_have_count(2)
     expect(jobs.first).to_contain_text("load_orders", use_inner_text=True)
     expect(jobs.first).to_contain_text("23.80 USD", use_inner_text=True)
@@ -380,7 +380,7 @@ def test_a_window_with_no_usage_draws_no_chart(page: Page, costs_served: Portal)
     page.sign_in("#/costs")
     expect(page.page.locator("[data-test=no-daily]")).to_contain_text("No usage in this window")
     expect(page.page.locator(CHART)).to_have_count(0)
-    expect(page.page.locator("[data-test=unlisted]")).to_have_count(0)
+    expect(page.page.locator("[data-test=top-jobs]")).to_have_count(0)
     assert page.console == []
 
 
@@ -394,29 +394,40 @@ def test_a_day_with_no_price_is_told_from_a_day_with_no_usage(page: Page, costs_
 
 
 @pytest.mark.parametrize(
-    ("priced", "unpriced", "note", "order"),
+    ("priced", "unpriced", "headings", "order"),
     [
-        (20, 3, None, "costliest first, then those with no price"),
-        (4, 23, "Not shown: 3 more jobs with usage and no price in USD and 4 priced jobs.", "most DBU first"),
-        (0, 21, "Not shown: 1 more job with usage and no list price.", "most DBU first"),
+        (
+            4,
+            23,
+            ["Priced in USD, costliest first", "No price in USD, most DBU first · 13 more jobs not shown"],
+            "14 of 27 jobs with usage, costliest first, then those with no price",
+        ),
+        (
+            24,
+            21,
+            [
+                "Priced in USD, costliest first · 4 more jobs not shown",
+                "No price in USD, most DBU first · 11 more jobs not shown",
+            ],
+            "30 of 45 jobs with usage, costliest first, then those with no price",
+        ),
+        (0, 11, ["No list price, most DBU first · 1 more job not shown"], "10 of 11 jobs with usage, most DBU first"),
+        (24, 0, [], "20 of 24 jobs with usage, costliest first"),
     ],
 )
-def test_the_top_table_never_cuts_an_unpriced_job_in_silence(  # noqa: PLR0913, PLR0917 - one case per argument
-    page: Page, costs_served: Portal, priced: int, unpriced: int, note: str | None, order: str
+def test_the_top_table_keeps_the_priced_jobs_and_says_what_each_part_leaves_out(  # noqa: PLR0913, PLR0917
+    page: Page, costs_served: Portal, priced: int, unpriced: int, headings: list[str], order: str
 ) -> None:
     costs_served.sql.daily = [_day("2026-12-09", str(100 + n)) for n in range(priced)] + [
         _day("2026-12-09", str(500 + n), None) for n in range(unpriced)
     ]
     page.sign_in("#/costs")
     page.page.wait_for_selector("[data-test=top-jobs]")
-    rows = page.page.locator("[data-test=top-jobs] tbody tr")
-    expect(rows).to_have_count(20)
-    expect(rows.last).to_contain_text("no list price")
+    rows = page.page.locator("[data-test=top-jobs] tbody tr[data-job]")
+    expect(rows).to_have_count(min(priced, 20) + min(unpriced, 10))
+    expect(rows.filter(has_text="no list price")).to_have_count(min(unpriced, 10))
+    expect(page.page.locator("[data-test=top-jobs] tr.group th")).to_have_text(headings)
     expect(page.page.locator(".card-head", has_text="Top consumers")).to_contain_text(order)
-    if note:
-        expect(page.page.locator("[data-test=unlisted]")).to_have_text(note)
-    else:
-        expect(page.page.locator("[data-test=unlisted]")).to_have_count(0)
     assert page.console == []
 
 
@@ -477,7 +488,7 @@ def test_every_money_cell_says_what_it_leaves_out(page: Page, costs_served: Port
     expect(page.page.locator("[data-test=daily-table] tbody td:last-child")).to_have_text(
         ["at least 7.00 USD", "at least 14.00 USD", "no list price"]
     )
-    jobs = page.page.locator("[data-test=top-jobs] tbody tr")
+    jobs = page.page.locator("[data-test=top-jobs] tbody tr[data-job]")
     expect(jobs.first.locator("td").nth(2)).to_have_text("at least 21.00 USD", use_inner_text=True)
     expect(jobs.first.locator("td").last).to_have_text("at least 4.20 USD", use_inner_text=True)
     expect(jobs.last.locator("td").nth(2)).to_have_text("no list price")

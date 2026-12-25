@@ -40,6 +40,7 @@ FAILED_RESULTS = ("FAILED", "ERROR", "TIMED_OUT")
 SOURCE = "Databricks billing system tables"
 UNIT = "DBU"
 _TOP = 20
+_TOP_UNPRICED = 10
 _WASTED = 50
 
 _PRICE = priced_usage(since_param="since")
@@ -381,9 +382,9 @@ def _by_job(
 
 
 def _listed(ordered: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return the jobs of the list, at most ``_TOP``: the unpriced take their places first and come after the priced."""
-    unpriced = [e for e in ordered if e["price"] == "none"][:_TOP]
-    return [e for e in ordered if e["price"] != "none"][: _TOP - len(unpriced)] + unpriced
+    """Return the jobs of the list: the ``_TOP`` costliest priced, then ``_TOP_UNPRICED`` unpriced by DBU at most."""
+    priced = [e for e in ordered if e["price"] != "none"][:_TOP]
+    return priced + [e for e in ordered if e["price"] == "none"][:_TOP_UNPRICED]
 
 
 def _runs(rows: Sequence[Mapping[str, Any]]) -> list[list[Mapping[str, Any]]]:
