@@ -184,3 +184,32 @@ def test_the_second_sweep_stays_linear_on_1_mb(unit: str) -> None:
     start = time.perf_counter()
     redact_text(text, limit=len(text))
     assert time.perf_counter() - start < 30.0
+
+
+_EXCEPTED = [
+    "STRATEGY", "STRATEGIES", "STRATEGIC", "STREAM", "STREAMS", "STREAMING", "STRUCTURE", "STRUCTURES", "STRUCTURED",
+    "STRENGTH", "STRENGTHENED", "STRESS", "STRESSES", "STRICT", "STRICTNESS",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "CONNSTRPROD", "CONNSTRDB", "connSTRDB", "CONN_STRPROD", "CONNECTION_STRPRIMARY", "CONNSTRSPROD",
+        "CONNSTRSTAGE", "CONNSTREAST_PROD", "CONNSTRUAT", "CONNSTRSTR", "CONNSTRATEGYDB", "CONNECTION_STREAMPRD",
+        "CONNSTRESSDB", "CONNSTRICTPROD", "CONNSTRATEGYValue", "PGCONNSTREU", "CONNSTRATE", "CONNSTRUCT",
+    ],
+)  # fmt: skip
+def test_capitals_glued_to_str_that_spell_no_ordinary_word_stay_secret(name: str) -> None:
+    assert sensitive_key(name)
+    assert redact_value({name: "frost-1234"}) == {name: "<redacted>"}
+    assert redact_text(f"{name}=frost-1234") == f"{name}=<redacted>"
+    assert redact_text(f"{name}: a;frost-1234") == f"{name}: <redacted>"
+
+
+@pytest.mark.parametrize("word", _EXCEPTED)
+@pytest.mark.parametrize("shape", ["CONN_{}", "CONN{}", "DB_CONNECTION_{}", "connection{}_2", "my_CONN_{}_PROD"])
+def test_an_ordinary_word_after_capitals_keeps_its_value(word: str, shape: str) -> None:
+    name = shape.format(word)
+    assert not sensitive_key(name)
+    assert redact_text(f"{name}=north") == f"{name}=north"

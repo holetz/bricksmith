@@ -12,13 +12,17 @@ if TYPE_CHECKING:
 REDACTED = "<redacted>"
 MAX_TEXT = 500
 _MAX_SCAN = 32_768  # patterns scan at most this many characters, whatever the limit
-# After a short ``str``: no lowercase letter, and after a capital no further capital unless it opens a new word, so
-# that ``CONN_STR`` and ``connSTRValue`` hold the word ``str`` and ``CONNECTION_STRATEGY`` does not.
-_STR_END = r"(?-i:(?![a-z])(?!(?<=[A-Z])[A-Z](?![a-z])))"
+# A capital ``STR`` also opens a few ordinary words, and only those are let go: any other continuation, such as
+# ``CONNSTRPROD``, stays a connection string, because in doubt the value is hidden.
+_ORDINARY_STR = (
+    r"(?-i:(?!(?<=STR)(?:ATEG(?:Y|IES|IC|ICAL|ICALLY|IST|ISTS|IZE|IZES|IZED|IZING)|EAM(?:S|ED|ING|ER|ERS)?"
+    r"|UCTUR(?:E|ES|ED|ING|AL|ALLY)|ENGTH(?:S|EN|ENS|ENED|ENING|ENER)?|ESS(?:ES|ED|ING|FUL)?"
+    r"|ICT(?:LY|NESS|ER|EST)?)(?![A-Za-z])))"
+)
 _SENSITIVE_KEY = re.compile(
     r"pass|pwd|secret|token|api[ _-]?key|credential|authorization|auth|private[ _-]?key|cookie|dsn"
     r"|(?:access|account|encryption|signing)[._ -]?key"
-    rf"|conn(?:ection)?[._ -]?(?:string|strs?{_STR_END})"
+    rf"|conn(?:ection)?[._ -]?(?:string|str{_ORDINARY_STR}(?-i:(?![a-z]))|strs(?-i:(?![a-z])))"
     # "sas" only as a word of its own (snake, kebab or camel), never inside one such as "disaster"
     r"|(?-i:(?<![A-Za-z])[Ss][Aa][Ss](?![a-z])|(?<=[a-z])S(?:as|AS)(?![a-z]))",
     re.IGNORECASE,
@@ -45,7 +49,7 @@ _NON_SECRET_PASS_PREFIXES = (
     "im",
 )
 _OPEN_PASS = "(?<=[a-z])" + "".join(f"(?<!^{w})(?<![^a-z]{w})" for w in _NON_SECRET_PASS_PREFIXES) + "pass"
-_STR_WORD = rf"str(?:ings?(?-i:(?![a-z]))|s?{_STR_END})"
+_STR_WORD = rf"str{_ORDINARY_STR}(?:ing)?s?(?-i:(?![a-z]))"
 _CONNECTION_WORD = rf"conn(?:ection)?[._-]?{_STR_WORD}"
 _SAS_WORD = r"(?-i:(?<![A-Za-z])[Ss][Aa][Ss]|(?<=[a-z])S(?:as|AS))(?-i:(?![a-z]))"  # never "disaster"
 _CONNECTION = re.compile(_CONNECTION_WORD, re.IGNORECASE)
