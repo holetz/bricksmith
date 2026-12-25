@@ -6,6 +6,10 @@
     }
   },
   "shared": {
+    "regenerablePaths": [
+      "desktop/src-tauri/target/",
+      "desktop/src-tauri/gen/"
+    ],
     "autonomy": {
       "livenessMinutes": 20,
       "maxLaunches": 40,
