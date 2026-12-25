@@ -75,15 +75,13 @@ def _waves(epic: Epic, members: list[EpicMember]) -> list[dict[str, Any]]:
 def _bar_state(bar: Mapping[str, Any], stage: str | None, kinds: Mapping[str, str]) -> str:
     """Return the state of a bar.
 
-    An epic that says its member was dropped or is not known wins; then archived is done, then what the epic says,
-    then the spec's own stage.
+    The epic's verdict on its member wins, so the bar agrees with the count; for a spec no epic judges, archived is
+    done, then the spec's own stage.
     """
-    if kinds.get(bar["id"]) in ("dropped", "unread"):
+    if bar["id"] in kinds:
         return kinds[bar["id"]]
     if "archive" in (bar["phase"], stage):
         return "done"
-    if bar["id"] in kinds:
-        return kinds[bar["id"]]
     if stage == "blocked":
         return "blocked"
     return "building" if stage in BUILDING else "open"
@@ -379,7 +377,7 @@ class Portfolio(Panel):
             text
             for text, holds in (
                 ("the activity read was cut", found.cut),
-                (f"{specs_word(found.untold)} archived without a readable outcome", found.untold),
+                (f"{specs_word(found.untold)} archived without a readable outcome or day", found.untold),
                 (f"{found.skipped} stored lines could not be read as events", found.skipped),
             )
             if holds

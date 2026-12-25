@@ -157,6 +157,7 @@ def health(counts: Mapping[str, int], slipping: Sequence[int], dates: Dates, tod
     """Return an epic's state in one word, its tone and the reason; ``slipping`` holds each spec's days."""
     total, stuck, unread = counts["total"], counts["blocked"], counts.get("unread", 0)
     late = _lateness(dates, today.isoformat())
+    floor = "at least " if unread or counts.get("unchecked") else ""  # a member not read may be blocked too
     if not total:
         none = "every spec it lists was dropped" if counts.get("dropped") else "it lists no specs"
         key, tone, label, reasons = "empty", "neutral", "No specs", [none, late]
@@ -167,11 +168,12 @@ def health(counts: Mapping[str, int], slipping: Sequence[int], dates: Dates, tod
         key, tone, label = "slipping", "critical", "Slipping"
         reasons = [
             f"{specs_word(len(slipping))} slipping, up to {max(slipping)} days",
-            f"{stuck} blocked" if stuck else "",
+            f"{floor}{stuck} blocked" if stuck else "",
             late,
         ]
     elif stuck:
-        key, tone, label, reasons = "blocked", "attention", "Blocked", [f"{stuck} of {specs_word(total)} blocked", late]
+        said = f"{floor}{stuck} of {specs_word(total)} blocked"
+        key, tone, label, reasons = "blocked", "attention", "Blocked", [said, late]
     elif late:
         label = "Past target" if past_target(counts, dates, today) else "Late"
         key, tone, reasons = "late", "attention", [late]

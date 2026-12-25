@@ -33,6 +33,18 @@ def no_provider(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
 
 
+@pytest.fixture
+def open_pr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fake only the network: ``gh`` says that the pull request is still open."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    said = '{"state": "OPEN", "headRefName": "plan/2-graft", "headRefOid": "0"}'
+    gh.write_text(f"#!{sys.executable}\nprint('{said}')\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+
 def _epic(run: Callable[..., None], *titles: str) -> None:
     """Create epic 1 over one member per title, numbered from 2 and listed in that order."""
     run("new", "grove", "--title", "Plant the grove", "--level", "epic")
@@ -115,3 +127,20 @@ def test_the_epic_screen_reads_count_an_abandoned_member_apart(
         assert (found["progress"]["total"], found["progress"]["dropped"], found["progress"]["done"]) == (1, 1, 0)
         assert "S1" not in found["critical_path"]
         assert found["health"]["key"] != "done"
+
+
+def test_the_launcher_sends_an_unmerged_member_that_the_count_leaves_out_of_done(
+    store: tuple[Path, Callable[..., None]],  # noqa: F811
+    open_pr: None,  # noqa: ARG001
+) -> None:
+    repo, run = store
+    _epic(run, "Graft the pears", "Mulch the paths")
+    _close(run, "2")
+    _close(run, "3")
+    run("record", "2", "pr", "--set", "number=7", "--set", "url=https://example.invalid/pr/7")
+    source = _source(repo)
+    assert [m.status for m in source.epic("1").members] == ["unmerged", "done"]
+    panel = Portfolio(cast("Any", source), today=lambda: date(2026, 1, 15))
+    ctx = PortalContext(repo, None)  # type: ignore[arg-type]
+    counts = panel.portfolio(ctx, {})["rows"][0]["counts"]
+    assert (counts["done"], counts["total"]) == (1, 2)

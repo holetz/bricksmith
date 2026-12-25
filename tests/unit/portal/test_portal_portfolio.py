@@ -487,7 +487,7 @@ def test_a_cut_or_untold_read_of_the_deliveries_is_partial(portal_portfolio_ctx:
     assert isinstance(cut, Partial)
     assert cut["partial"] == [
         "the activity read was cut",
-        "2 specs archived without a readable outcome",
+        "2 specs archived without a readable outcome or day",
         "1 stored lines could not be read as events",
     ]
 
@@ -532,3 +532,38 @@ def test_an_epic_whose_open_specs_all_wait_has_no_next_step(portal_portfolio_ctx
     assert (row["next"], row["all_waiting"]) == (None, True)
     done = panel_over(Calm(NODES, done=4)).portfolio(portal_portfolio_ctx, {})["rows"][0]
     assert (done["next"], done["all_waiting"]) == (None, False)
+
+
+@pytest.mark.parametrize(
+    ("unread", "unchecked", "floor"), [(0, 0, ""), (1, 0, "at least "), (0, 1, "at least "), (1, 1, "at least ")]
+)
+def test_a_blocked_count_in_the_reason_is_a_floor_when_a_member_was_not_read(
+    unread: int, unchecked: int, floor: str
+) -> None:
+    counts = {"done": 0, "building": 1, "open": 1, "blocked": 1, "unread": unread, "total": 4, "dropped": 0}
+    counts |= {"unchecked": unchecked} if unchecked else {}
+    dates = Dates("2026-01-05", "2026-03-01")
+    assert health(counts, [], dates, TODAY)["reason"] == f"{floor}1 of 4 specs blocked"
+    assert health(counts, [3], dates, TODAY)["reason"] == f"1 spec slipping, up to 3 days; {floor}1 blocked"
+
+
+def test_the_epic_verdict_decides_a_bar_before_the_archive_does(portal_portfolio_ctx: PortalContext) -> None:
+    nodes = tuple(
+        ScheduleNode(str(n), start="2026-01-05", end="2026-01-20", phase="archive", title=f"Bed {n}")
+        for n in (11, 12, 13, 14)
+    )
+
+    class Archived(FakeWork):
+        def epic(self, spec_id: str) -> Epic:
+            found = super().epic(spec_id)
+            members = (
+                EpicMember("S1", "Unmerged", spec="11", status="unmerged", stage="archive"),
+                EpicMember("S2", "Given up", spec="12", status="dropped", stage="archive"),
+                EpicMember("S3", "Shipped", spec="13", status="done", stage="archive"),
+            )  # spec 14 is judged by no epic
+            return replace(found, members=members)
+
+    data = panel_over(Archived(nodes=nodes)).gantt(portal_portfolio_ctx, {})
+    assert {b["id"]: b["state"] for b in data["bars"]} == {"11": "open", "12": "dropped", "13": "done", "14": "done"}
+    (group,) = data["groups"]
+    assert (group["counts"]["done"], group["counts"]["open"], group["counts"]["dropped"]) == (1, 1, 1)

@@ -44,6 +44,9 @@ const partsOf = (members) => [["ok", "done", "done"], ["accent", "building", "bu
   ["neutral", "unread", "not read"]]
   .map(([tone, kind, word]) => [tone, members.filter((m) => kindOf(m) === kind).length, word]);
 
+// A member whose blocked tasks were not read, though its state was.
+const uncheckedOf = (members) => members.filter((m) => m.tasks_unread && (m.kind === "open" || m.kind === "building")).length;
+
 function MemberTag({ m }) {
   if (m.kind === "dropped" || m.kind === "unread") return html`<${Tag}>${wordOf(m)}<//>`;
   if (m.done) return html`<${Tag} tone="ok">Done<//>`;
@@ -68,12 +71,16 @@ function Wave({ wave, open, toggle, focus, setFocus }) {
   const done = wave.members.filter((m) => m.done).length;
   const parts = partsOf(wave.members);
   const listed = partOf(wave.members).length, dropped = wave.members.length - listed;
-  const rest = [...parts.filter(([, n, word]) => n && word !== "done").map(([, n, word]) => `${n} ${word}`),
+  // done and blocked are floors while a member that could change them was not read
+  const unread = wave.members.filter((m) => m.kind === "unread").length, unchecked = uncheckedOf(wave.members);
+  const rest = [...parts.filter(([, n, word]) => n && word !== "done")
+    .map(([, n, word]) => `${word === "blocked" ? atLeast(n, unread + unchecked) : n} ${word}`),
+    ...(unchecked ? [`tasks of ${unchecked} not read`] : []),
     ...(dropped ? [`${dropped} dropped`] : [])].join(" · ");
   return html`<tbody data-wave=${wave.n}><tr class="wave"><th colspan="7" scope="rowgroup"><button type="button" aria-expanded=${open} onClick=${toggle}>
       <span class="caret" aria-hidden="true">${open ? "▾" : "▸"}</span>
       <span class="wave-name"><span>${wave.n ? `WAVE ${two(wave.n)}` : "NO WAVE"}</span><strong>${wave.title}</strong></span>
-      <span class="wave-bar"><${SegBar} parts=${parts} height=${6} /><span>${done} of ${plural(listed, "spec")}</span></span>
+      <span class="wave-bar"><${SegBar} parts=${parts} height=${6} /><span>${atLeast(done, unread) ?? "—"} of ${plural(listed, "spec")}</span></span>
       <span class="wave-rest">${rest || "all done"}</span></button></th></tr>
     ${open ? wave.members.map((m) => html`<tr class=${"member" + (m.label === focus ? " selected" : "")} data-member=${m.label} key=${m.label}>
       <td>${m.spec ? html`<a href=${viewHref("spec:" + m.spec)} aria-label=${`Open #${m.spec}`}><code>${m.spec}</code></a>` : html`<code>${m.label}</code>`}</td>
@@ -278,21 +285,26 @@ function Goal({ resource }) {
 
 // What the table marks as blocked, a wait on another spec included; the store's own count leaves those waits out.
 const blockedIn = (epic) => epic.members.filter((m) => kindOf(m) === "blocked").length;
+// members that may wait or be blocked, unread
+const hiddenIn = (epic) => (epic.progress.unchecked || 0) + (epic.progress.unread || 0);
 
 function Figures({ epic: e, waves, stale }) {
   const closed = waves.filter((w) => partOf(w.members).length && partOf(w.members).every((m) => m.done)).length;
   const waiting = e.members.filter((m) => m.waits);
-  const { done, total, ready, unchecked } = e.progress;
+  const { done, total, ready } = e.progress;
   const blocked = blockedIn(e);
-  const hidden = (unchecked || 0) + (e.progress.unread || 0); // members that may wait or be blocked, unread
+  const hidden = hiddenIn(e);
   const floor = atLeast(blocked, hidden);
+  const unread = e.progress.unread || 0;  // an unchecked member is known not to be done
+  const specsDone = atLeast(done, unread), wavesDone = atLeast(closed, unread);
   // one already blocked by a wait may still need a decision: every unfinished member not read counts here
   const unsure = e.members.filter((m) => !m.waits && !m.done && m.kind !== "dropped" && (m.kind === "unread" || m.tasks_unread)).length;
   const known = atLeast(waiting.length, unsure);
   const unseen = unsure ? `${plural(unsure, "spec")} not read` : "";
   return html`<${KpiRow} data-test="progress">
-    <${Kpi} label="Specs done" value=${`${done} of ${total}`}><${SegBar} parts=${partsOf(e.members)} /><//>
-    <${Kpi} label="Waves done" value=${`${closed} of ${waves.length}`} text=${`${floor === null ? "blocked: not known" : `${floor} blocked`} · ${ready} ready to start`} />
+    <${Kpi} label="Specs done" value=${specsDone === null ? "—" : `${specsDone} of ${total}`}
+      text=${unread ? `${plural(unread, "spec")} not read` : undefined}><${SegBar} parts=${partsOf(e.members)} /><//>
+    <${Kpi} label="Waves done" value=${wavesDone === null ? "—" : `${wavesDone} of ${waves.length}`} text=${`${floor === null ? "blocked: not known" : `${floor} blocked`} · ${ready} ready to start`} />
     ${e.critical_path.length ? html`<${Kpi} label="Critical path" value=${plural(e.critical_path.length, "spec")} text=${e.critical_path.join(" → ")} />` : null}
     <div class=${"kpi" + (waiting.length ? " kpi-waits" : "")} data-test="epic-waits"><span class="kpi-label">Waiting for you</span>
       <span class="kpi-value">${known === null ? "Not known" : `${known} ${waiting.length === 1 ? "decision" : "decisions"}`}</span>
@@ -316,7 +328,7 @@ export function EpicView({ panel, id, tick }) {
     <${PageHead} panel=${panel} title=${e.title} crumbs=${crumbs} lead=${`${plural(waves.length, "wave")} · ${plural(e.progress.total, "spec")}${e.progress.dropped ? ` · ${e.progress.dropped} dropped` : ""} · ${e.health.reason}`}
       badges=${html`<span class="tag tag-kind tag-dark">EPIC · ${e.id}</span><${StageTag} stage=${e.stage} />
         <${Tag} tone=${e.health.tone} data-test="epic-health" data-health=${e.health.key}>${e.health.label}<//>
-        ${blockedIn(e) && e.health.key !== "blocked" ? html`<${Tag} tone="attention">${blockedIn(e)} blocked<//>` : null}`}
+        ${blockedIn(e) && e.health.key !== "blocked" ? html`<${Tag} tone="attention">${atLeast(blockedIn(e), hiddenIn(e))} blocked<//>` : null}`}
       actions=${html`${gantt ? html`<a class="btn" href=${route("portfolio", "gantt")}>Open the Gantt</a>` : null}
         <a class="btn" href=${viewHref("spec:" + e.id)}>Open the epic's spec</a>`} />
     <${Behind} resources=${[epic, spec]} />
