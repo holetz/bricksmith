@@ -96,7 +96,7 @@ def test_a_table_without_a_pipeline_yet_is_reported() -> None:
 def test_a_refused_update_is_reported_not_raised() -> None:
     ws = _workspace(provisioned={"a.b.c": "p-1"})
     ws.pipelines = _Pipelines(refuse="p-1")
-    assert sync_tables(ws, ["a.b.c"]) == ["a.b.c: an update is already running"]
+    assert sync_tables(ws, ["a.b.c"]) == ["a.b.c: RuntimeError"]
 
 
 def test_nothing_declared_builds_no_client() -> None:

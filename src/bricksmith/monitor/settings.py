@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.limits import BOTH, GREEN, HIGHER, LOWER, RED, YELLOW, Limits
+from bricksmith.monitor.operations import failure_of
 from bricksmith.monitor.persistence import OPEN, PersistencePolicy, alert_spans
 
 if TYPE_CHECKING:
@@ -517,7 +518,7 @@ def load_settings(io: Any, table: str) -> list[dict[str, Any]]:  # noqa: ANN401 
     except Exception as error:  # noqa: BLE001 - any other read failure is one refusal naming the table
         if table_missing(error):
             return []
-        msg = f"table {table} cannot be read: {error}"
+        msg = f"table {table} cannot be read: {failure_of(error)}"
         raise _refuse(msg) from None
     rows = data.collect() if hasattr(data, "collect") else data
     return [dict(r.asDict()) if hasattr(r, "asDict") else dict(r) for r in rows]
