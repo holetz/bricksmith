@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.guards import Refused
 from bricksmith.errors import BricksmithError, ConfigError
+from bricksmith.portal.reasons import provider_reason
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -419,7 +420,7 @@ class Turn:
                 result = self.a.run_tool(tool, self.ctx)
                 extra += [Message("assistant", text.strip()), Message("user", f"Tool result for {label}:\n{result}")]
         except AIError as error:
-            failed = {"code": error.code, "message": error.message}
+            failed = {"code": error.code, "message": provider_reason(error)}
         except Refused as refused:
             failed = {"code": "refused", "message": refused.message}
         except Exception as error:  # noqa: BLE001 - the stream ends with an error event, never a broken connection

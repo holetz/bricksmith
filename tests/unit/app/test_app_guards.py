@@ -54,6 +54,30 @@ def test_an_allowed_request_passes_with_its_body_and_the_security_headers(guarde
     assert echo.calls == [("GET", b""), ("POST", b'{"a": "b"}')]
 
 
+SECRET = "https://ana:s3cr3t@host"  # noqa: S105 - an invented one, looked for in what is shown and logged
+
+
+def test_an_exception_no_route_answered_is_a_plain_500_and_its_text_reaches_no_log(
+    caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    async def broken(scope: Any, receive: Any, send: Any) -> None:  # noqa: ANN401, ARG001
+        if scope["path"] == "/late":  # the answer began: nothing more can be said to the browser
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+        try:
+            raise OSError(SECRET)  # noqa: TRY301 - an invented secret
+        except OSError as error:
+            raise RuntimeError(SECRET) from error
+
+    client = TestClient(Guards(broken, allowed_hosts=(HOST,)), base_url=f"http://{HOST}")
+    reply = client.get("/early")
+    assert (reply.status_code, reply.json()) == (500, {"error": "internal error"})
+    assert reply.headers["cache-control"] == "no-store"
+    assert client.get("/late").status_code == 200
+    written = capfd.readouterr()
+    assert "RuntimeError" in caplog.text and "caused by OSError" in caplog.text and "in broken" in caplog.text
+    assert SECRET not in caplog.text + written.out + written.err + reply.text
+
+
 def test_foreign_hosts_origins_methods_and_form_posts_never_reach_the_app(guarded: tuple[TestClient, _Echo]) -> None:
     client, echo = guarded
     assert client.get("/api/overview", headers={"host": "evil.example:8765"}).status_code == 403

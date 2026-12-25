@@ -107,7 +107,7 @@ def test_load_failures_bad_panels_and_duplicates_become_unknown_placeholders(
     )
     broken = {p.id: p for p in registry.panels if isinstance(p, Broken)}
     assert set(broken) == {"raises", "odd", "about-duplicate"}
-    assert "failed to load: ImportError: no module" in str(broken["raises"].available(portal_registry_ctx))
+    assert broken["raises"].available(portal_registry_ctx) == "failed to load: ImportError"
     assert registry.summary(broken["odd"], portal_registry_ctx).state == "unknown"
     assert "already registered" in str(registry.summary(broken["about-duplicate"], portal_registry_ctx).reason)
 
@@ -121,7 +121,7 @@ def test_unavailable_and_failing_panels_answer_unknown_with_the_reason(portal_re
         "unknown", reason="no warehouse configured", unset=True
     )
     assert registry.summary(failing, portal_registry_ctx) == Summary(
-        "unknown", reason="the summary failed: RuntimeError: boom", unread=True
+        "unknown", reason="the summary failed: RuntimeError", unread=True
     )
     with pytest.raises(Unavailable, match="no warehouse"):
         registry.read(missing, "rows", portal_registry_ctx, {})
@@ -142,9 +142,9 @@ def test_the_inbox_names_the_panels_nobody_could_read(portal_registry_ctx: Porta
     found = registry.inbox(portal_registry_ctx)
     assert [i["id"] for i in found["items"]] == ["a", "b"]  # what was read stays
     assert {u["panel"]: u["reason"] for u in found["unread"]} == {
-        "failing": "the inbox failed: RuntimeError: boom",
+        "failing": "the inbox failed: RuntimeError",
         "asleep": "the warehouse is asleep",
-        "raises": "failed to load: ImportError: no module",  # nobody knows what it holds
+        "raises": "failed to load: ImportError",  # nobody knows what it holds
     }  # and not the panel that is not set up in this project
     broken = registry.get("raises")
     assert broken is not None
@@ -171,7 +171,7 @@ def test_enabled_keeps_only_the_named_panels() -> None:
     assert [p.id for p in registry.panels] == ["queue"]
 
 
-def test_a_multi_line_statement_error_becomes_one_short_reason_and_the_detail_stays_in_the_log(
+def test_a_multi_line_statement_error_becomes_one_short_reason_and_the_log_keeps_its_frames(
     portal_registry_ctx: PortalContext, caplog: pytest.LogCaptureFixture
 ) -> None:
     class Raw(Failing):
@@ -184,9 +184,11 @@ def test_a_multi_line_statement_error_becomes_one_short_reason_and_the_detail_st
     assert failing is not None
     with caplog.at_level("WARNING"):
         reason = registry.summary(failing, portal_registry_ctx).reason
-    assert reason.startswith("the summary failed: table or view not found: a.b.c; ")
+    assert reason.startswith("the summary failed: table or view not found; ")
     assert "\n" not in reason
-    assert "== SQL ==" in caplog.text
+    assert "RuntimeError" in caplog.text
+    assert "in summary" in caplog.text
+    assert "SELECT 1" not in caplog.text
 
 
 @pytest.mark.parametrize(

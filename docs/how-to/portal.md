@@ -221,9 +221,18 @@ The periodic refresh uses the cache. A program asks for the same with the header
 `/api/panels`, on `/api/inbox` or on a panel's read; requests that carry the same id share one bypass per panel.
 
 A panel whose summary fails is `unknown` with one short line, never the raw statement error: a missing table reads
-*table or view not found: `<name>`* (the Stability panel adds `run bricksmith monitor stability check`), and a denied
-grant, a stopped SQL warehouse and a timeout each have their own reason. Any other failure shows its type and the first
-line of its message, cut to 160 characters. The full text, with the traceback, stays in the portal's log.
+*table or view not found* (the Stability panel adds `run bricksmith monitor stability check`), and a denied
+grant, a stopped SQL warehouse and a timeout each have their own reason. Any other failure shows its type alone, such as
+*the summary failed: RuntimeError*. No screen, answer or log line repeats the text of the error, because it can hold a
+password, a token or a statement. To find the cause:
+
+- **The portal's log** names each error of the chain with the file, the line and the function that raised it.
+- **A command** that reads the same source prints the text to you: `bricksmith stability status` for the monitoring
+  tables, `bricksmith ops diagnose --run-id <id>` for a job run, `bricksmith ai check` for an AI provider and
+  `cq specs list` for the specs.
+
+A read of the specs that fails says the code of the refusal: *the specs could not be read (sp-git-fetch)*. A write that is
+refused also says the launcher's message, with secrets masked, because it tells you what to change.
 
 ## Triage Genie answers
 

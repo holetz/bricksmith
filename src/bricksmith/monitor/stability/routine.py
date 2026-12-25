@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import BricksmithError, ValidationError
+from bricksmith.monitor.operations import failure_of
 from bricksmith.routines.model import ATTENTION, FAILED, OK, RoutineFinding, RoutineResult
 from bricksmith.routines.model import UNKNOWN as UNKNOWN_STATE
 
@@ -81,7 +82,7 @@ def stability(context: RoutineContext) -> RoutineResult:
     try:
         rows = _status_rows(context, warehouse, scope, prefix)
     except (BricksmithError, OSError, ValueError) as error:
-        return RoutineResult(UNKNOWN_STATE, (), (), f"the stability tables cannot be read: {error}")
+        return RoutineResult(UNKNOWN_STATE, (), (), f"the stability tables cannot be read: {failure_of(error)}")
     if not rows:
         return RoutineResult(UNKNOWN_STATE, (), (), "the stability tables hold no dataset")
     findings = _findings(rows)

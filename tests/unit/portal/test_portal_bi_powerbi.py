@@ -71,7 +71,7 @@ def test_history_normalizes_status_words() -> None:
     history = provider(http).history("m1", top=3)
     assert [h.status for h in history] == ["completed", "running", "failed"]
     assert history[0].kind == "Scheduled"
-    assert "errorCode" in history[2].error
+    assert history[2].error == "x"
     assert any(c[1].endswith("/datasets/m1/refreshes?$top=3") for c in http.calls)
 
 

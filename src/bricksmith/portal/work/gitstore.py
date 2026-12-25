@@ -158,10 +158,10 @@ class GitStoreSource:
             raise WorkError(msg_0, msg) from exc
         except OSError as exc:
             msg_0 = "work-git-failed"
-            raise WorkError(msg_0, str(exc)) from exc
+            raise WorkError(msg_0, type(exc).__name__) from exc
         if done.returncode != 0:
             msg_0 = "work-store-unreadable"
-            raise WorkError(msg_0, done.stderr.strip()[:200])
+            raise WorkError(msg_0, f"git failed with exit code {done.returncode}")
         return done.stdout
 
     def _ref(self) -> str:

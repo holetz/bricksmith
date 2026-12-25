@@ -14,7 +14,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.clients import import_extra
-from bricksmith.monitor.errors import MonitorError
+from bricksmith.monitor.errors import MonitorError, StatementError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -105,7 +105,7 @@ class SqlRunner:
         if state in _FAILED or state != "SUCCEEDED":
             error = getattr(response.status, "error", None)
             msg = f"stability sql: statement {state.lower()}: {getattr(error, 'message', '') or 'no message'}"
-            raise MonitorError(msg)
+            raise StatementError(msg)
         columns = _columns(response)
         return [dict(zip(columns, row, strict=False)) for row in self._data(response, started)]
 
