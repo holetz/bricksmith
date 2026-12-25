@@ -16,7 +16,7 @@ from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import PortalContext, check
 from bricksmith.portal.panels.sessions import PANEL
 from bricksmith.portal.registry import BUILTINS, Registry
-from tests.unit.portal.test_portal_sessions_adapters import make_db, write_claude
+from tests.unit.portal.test_portal_sessions_adapters import make_db, transcript, write_claude
 
 
 def context(project: Path, home: Path, db: Path, **extra: object) -> PortalContext:
@@ -177,3 +177,21 @@ def test_a_project_outside_git_has_no_worktree_to_miss(tmp_path: Path, monkeypat
     _git(monkeypatch, "not a git repository")
     assert PANEL.list(ctx, {})["unread"] == []
     assert PANEL.summary(ctx).state == "ok"
+
+
+def test_the_reply_and_the_summary_count_what_is_left_out_and_quote_no_neighbour(tmp_path: Path) -> None:
+    project, home = tmp_path.resolve() / "proj", tmp_path / "home"
+    (project / "sub").mkdir(parents=True)
+    transcript(home, project / "sub", "silent", None)
+    transcript(home, project.parent / "proj-secret", "theirs")
+    ctx = context(project, home, tmp_path / "none.db")
+    data = PANEL.list(ctx, {})
+    assert (data["sessions"], data["unplaced"], data["skipped"]) == ([], 1, 0)
+    summary = PANEL.summary(ctx)
+    assert summary.text == "no session read · 1 transcript with no working folder left out"
+    assert summary.state == "unknown"
+    assert not summary.unset  # one left out may be a session of this project
+    assert "secret" not in json.dumps(data) + summary.text
+    transcript(home, project / "sub", "placed")
+    transcript(home, project / "sub", "silent-too", None)
+    assert PANEL.summary(ctx).text == "0 active of 1 sessions · 2 transcripts with no working folder left out"

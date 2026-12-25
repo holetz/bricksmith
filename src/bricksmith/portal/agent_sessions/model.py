@@ -1,7 +1,8 @@
 """What every session source returns: a :class:`Session`, the :class:`Source` protocol and the :class:`Scan` result.
 
 A scan tells "none found" from "could not be read": a source that did not answer is named in :attr:`Scan.unread`, and a
-file or a row that could not be read is counted in :attr:`Scan.skipped`.
+file or a row that could not be read is counted in :attr:`Scan.skipped`, and a transcript that may be of this project
+but names no working folder in :attr:`Scan.unplaced`.
 """
 
 from __future__ import annotations
@@ -65,16 +66,17 @@ class Unread:
 
 @dataclass
 class Scan:
-    """The sessions found, the sources that could not be read and how many files, lines or rows were skipped."""
+    """The sessions found, the sources not read, the files, lines or rows skipped and the transcripts left unplaced."""
 
     sessions: list[Session] = field(default_factory=list)
     skipped: int = 0
+    unplaced: int = 0
     unread: list[Unread] = field(default_factory=list)
 
     @property
     def partial(self) -> bool:
         """Whether something was left out, so no count of this scan is whole."""
-        return bool(self.unread or self.skipped)
+        return bool(self.unread or self.skipped or self.unplaced)
 
     def failed(self, source: str, error: Exception) -> None:
         """Name ``source`` as unread, once, with the first reason."""
@@ -85,6 +87,7 @@ class Scan:
         """Add another scan's sessions, skipped count and unread sources."""
         self.sessions.extend(other.sessions)
         self.skipped += other.skipped
+        self.unplaced += other.unplaced
         self.unread.extend(other.unread)
 
 
