@@ -24,13 +24,16 @@ def age_of(created: object) -> int | None:
 
 
 def day_of(instant: str) -> str | None:
-    """Return the local day of an ISO ``instant``, or ``None`` when it is not one."""
+    """Return the local day of an ISO ``instant``, or ``None`` when it is not one or no calendar day here holds it."""
     try:
         return datetime.fromisoformat(instant).astimezone().date().isoformat()
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
 def start_of(local_day: str) -> str:
-    """Return the instant the local day ``local_day`` starts at, in UTC."""
-    return datetime.fromisoformat(local_day).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """Return the instant the local day ``local_day`` starts at, in UTC; a text without one is returned as it came."""
+    try:
+        return datetime.fromisoformat(local_day).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (ValueError, OverflowError):
+        return local_day
