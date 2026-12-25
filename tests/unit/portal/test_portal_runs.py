@@ -118,7 +118,7 @@ def test_history_merges_the_run_log_and_the_traces_and_lists_bad_files(portal_ru
     assert found["runs"][2]["progress"] == {"total": 3, "done": 3, "failed": 1, "blocked": 1, "running": 0,
                                             "pending": 0, "skipped": 0, "not-run": 0}  # fmt: skip
     assert found["problems"][0]["file"] == "broken.json"
-    assert "state must be one of" in found["problems"][0]["error"]
+    assert found["problems"][0]["error"] == "it could not be read as a trace"
 
 
 def test_a_run_has_its_trace_with_expected_durations_critical_path_and_blocks(portal_runs_project: Path) -> None:
@@ -248,7 +248,7 @@ def test_a_folder_of_traces_that_cannot_be_listed_is_never_no_run(
     assert summary.text == "no run could be read: 1 trace file could not be read"
     [problem] = Runs().read_runs(_ctx(tmp_path), {})["problems"]
     assert problem["file"] == TRACES.as_posix()
-    assert "Permission denied" in problem["error"]
+    assert problem["error"] == "the folder could not be listed (PermissionError)"
 
 
 def test_a_log_that_exists_and_is_no_file_is_never_no_run(tmp_path: Path) -> None:

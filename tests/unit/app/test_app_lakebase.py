@@ -340,7 +340,7 @@ def test_a_lakebase_failure_is_answered_by_the_warehouse_and_counted() -> None:
     assert ops.status()[0]["source"] == "lakebase"
     payload = ops.metrics.payload()
     assert payload["fallbacks"] == 1 and payload["reads"] == 1
-    assert payload["last_error"] == "lakebase alerts unavailable"
+    assert payload["last_error"] == "RuntimeError"
 
 
 def test_the_version_joins_lakebase_served_at_and_the_warehouse_probe() -> None:
@@ -400,7 +400,7 @@ def test_a_write_starts_the_sync_at_most_once_per_window() -> None:
     assert payload["syncs"] == 2 and payload["syncs_skipped"] == 1 and payload["sync_failures"] == 0
 
 
-def test_a_failed_sync_is_counted_with_its_message() -> None:
+def test_a_failed_sync_is_counted_with_the_type_of_its_error() -> None:
     def refuse() -> list[str]:
         msg = "pipeline busy"
         raise RuntimeError(msg)
@@ -409,7 +409,7 @@ def test_a_failed_sync_is_counted_with_its_message() -> None:
     accelerator.after_write()
     accelerator2 = Accelerator(STORE, sync=lambda: ["a.b.c: missing"], spawn=lambda job: job())
     accelerator2.after_write()
-    assert accelerator.snapshot()["sync_failures"] == 1 and accelerator.snapshot()["last_error"] == "pipeline busy"
+    assert accelerator.snapshot()["sync_failures"] == 1 and accelerator.snapshot()["last_error"] == "RuntimeError"
     assert accelerator2.snapshot()["last_error"] == "a.b.c: missing"
 
 

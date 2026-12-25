@@ -44,12 +44,17 @@ def _pipeline(workspace: Any, name: str) -> str:  # noqa: ANN401 - a WorkspaceCl
         try:
             pipeline = getattr(getattr(read(), field, None), "pipeline_id", None)
         except Exception as error:  # noqa: BLE001 - not this model's table: try the next, report both
-            errors.append(f"{model}: {error}")
+            errors.append(f"{model}: {type(error).__name__}")
             continue
         if pipeline:
             return str(pipeline)
         errors.append(f"{model}: no pipeline yet")
     raise MonitorError("; ".join(errors))
+
+
+def _why(error: Exception) -> str:
+    """Return the package's own words, or the type of a platform error: its text can quote an address or a token."""
+    return error.message if isinstance(error, MonitorError) else type(error).__name__
 
 
 def sync_tables(workspace: Any, names: Iterable[str]) -> list[str]:  # noqa: ANN401 - a WorkspaceClient or a fake
@@ -59,7 +64,7 @@ def sync_tables(workspace: Any, names: Iterable[str]) -> list[str]:  # noqa: ANN
         try:
             workspace.pipelines.start_update(_pipeline(workspace, name))
         except Exception as error:  # noqa: BLE001 - a sync is best effort, reported to the caller
-            failed.append(f"{name}: {error}")
+            failed.append(f"{name}: {_why(error)}")
     return failed
 
 

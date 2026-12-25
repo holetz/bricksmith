@@ -298,7 +298,7 @@ def test_the_spec_read_carries_sections_tasks_discoveries_decisions_records_and_
         portal_tasks_panel.spec(_ctx(tmp_path), {})
     with pytest.raises(Refused) as refused:
         portal_tasks_panel.spec(_ctx(tmp_path), {"id": "404"})
-    assert (refused.value.status, refused.value.message) == (422, "sp-not-found: no spec 404")
+    assert (refused.value.status, refused.value.message) == (422, "the specs could not be read (sp-not-found)")
 
 
 def test_the_epic_reads_carry_waves_members_edges_and_blocked_members(
@@ -495,7 +495,7 @@ def test_a_schedule_that_fails_takes_only_the_verdict_from_the_epic(tmp_path: Pa
     epic = Tasks(source).epic(_ctx(tmp_path), {"id": "10"})
     assert len(epic["members"]) == 3
     assert (epic["health"]["key"], epic["health"]["reason"]) == (
-        "unread", "dates could not be read: work-timeout: launcher exceeded 30s",
+        "unread", "dates could not be read (work-timeout)",
     )  # fmt: skip
 
 

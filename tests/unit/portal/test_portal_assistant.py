@@ -252,11 +252,15 @@ def test_a_slow_answer_stops_at_the_timeout(tmp_path: Path) -> None:
 
 
 def test_a_provider_error_becomes_an_event_without_secrets(tmp_path: Path) -> None:
-    env = Env(tmp_path, Fake(AIRateLimitError("slow down")))
+    env = Env(tmp_path, Fake(AIRateLimitError("slow down, key s3cr3t")))
     status, events = env.chat(message="hi")
     assert status == 200
     assert names(events)[-2:] == ["error", "done"]
-    assert next(d for e, d in events if e == "error") == {"code": "ai_rate_limit", "message": "slow down"}
+    assert next(d for e, d in events if e == "error") == {
+        "code": "ai_rate_limit",
+        "message": "the AI provider is limiting the calls; wait and try again (AIRateLimitError); "
+        "run `bricksmith ai check` to see why",
+    }
     saved = env.client.get("/api/assistant/conversations").json()["conversations"]
     assert saved[0]["messages"] == 1
 

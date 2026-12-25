@@ -422,7 +422,7 @@ def test_a_failed_read_of_the_deliveries_keeps_the_table_and_a_failed_refresh_ke
     page.sign_in("#/portfolio")
     delivered, lead = page.page.locator("[data-test=pf-delivered]"), page.page.locator("[data-test=pf-lead]")
     for card in (delivered, lead):
-        expect(card).to_contain_text("Not read: sp-git-fetch: the store did not answer")
+        expect(card).to_contain_text("Not read: the specs could not be read (sp-git-fetch)")
         expect(card.locator(".kpi-value")).to_have_text("—")
     expect(page.page.locator("[data-epic='10']")).to_be_visible()
     page.shot("portfolio-deliveries-failed")

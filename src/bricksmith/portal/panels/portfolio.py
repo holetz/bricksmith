@@ -11,7 +11,7 @@ import subprocess
 from datetime import date, timedelta
 from pathlib import Path
 from statistics import median
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.guards import Refused
 from bricksmith.portal.panel import Link, Panel, Partial, Summary
@@ -28,6 +28,8 @@ from bricksmith.portal.work.health import (
     span,
     specs_word,
 )
+from bricksmith.portal.work.refusals import refuse_read
+from bricksmith.portal.work.source import WorkError, code_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -58,15 +60,6 @@ def _store_sha(project: Path) -> str:
         if done.returncode == 0:
             return done.stdout.strip()
     return ""
-
-
-def _refuse(error: Exception) -> NoReturn:
-    """Turn a work-source error into the HTTP refusal the screen shows."""
-    from bricksmith.portal.work.source import WorkError  # noqa: PLC0415 - loaded where used
-
-    if isinstance(error, WorkError):
-        raise Refused(422, f"{error.code}: {error.message}" if error.message else error.code) from error
-    raise error
 
 
 def _waves(epic: Epic, members: list[EpicMember]) -> list[dict[str, Any]]:
@@ -248,7 +241,8 @@ class Portfolio(Panel):
             epic: Epic = self.work(ctx).epic(summary.id)
         except Exception as error:  # noqa: BLE001 - one unreadable epic is its own row, never the page's failure
             health = {"key": "unreadable", "tone": "critical", "label": "Unreadable", "reason": "it could not be read"}
-            return {**head, "error": str(error), "waves": [], "mix": {}, "at_risk": [], "dates": None,
+            why = code_of(error) if isinstance(error, WorkError) else type(error).__name__
+            return {**head, "error": why, "waves": [], "mix": {}, "at_risk": [], "dates": None,
                     "counts": counts_of([]), "health": health, "past_target": False, "next": None,
                     "all_waiting": False, "next_unread": True}  # fmt: skip
         members = [m for m in epic.members if tagged is None or (m.spec in tagged)]
@@ -352,7 +346,7 @@ class Portfolio(Panel):
             tagged = self._tagged(ctx, tag)
             tags = sorted({t for s in work.specs() for t in s.tags})
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
-            _refuse(error)
+            refuse_read(error)
         seen: dict[str, tuple[str, bool, bool]] = {}
         rows = [r for e in epics if (r := self._row(ctx, e, schedule, tagged, seen)) is not None]
         unreadable = sum(1 for r in rows if r["error"])
@@ -376,7 +370,7 @@ class Portfolio(Panel):
         try:
             found = self.work(ctx).deliveries(since)
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
-            _refuse(error)
+            refuse_read(error)
         items = [d for d in found.items if not tag or tag in d.tags]
         days = [
             max(0, (date.fromisoformat(d.delivered) - date.fromisoformat(d.created)).days) for d in items if d.created
@@ -415,7 +409,7 @@ class Portfolio(Panel):
             stages = {s.id: "blocked" if s.stuck else s.stage for s in rows}
             uncounted = any(s.tasks_unread for s in rows if s.phase == "plans")
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
-            _refuse(error)
+            refuse_read(error)
         nodes = [
             n for n in schedule.nodes
             if (members is None or n.id in members) and (tagged is None or n.id in tagged)

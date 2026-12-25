@@ -82,6 +82,7 @@ from bricksmith.monitor.stability.tables import (
     SCHEMAS,
 )
 from bricksmith.monitor.trend import keeps
+from bricksmith.ops.redact import redact_text
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
@@ -1353,7 +1354,7 @@ def check(  # noqa: PLR0913, PLR0915 - one keyword per documented input, one ste
 
 def error_outcome(dataset: str, error: BaseException, output: str = "") -> Outcome:
     """Return the outcome recorded when the check itself failed."""
-    return Outcome(dataset, ERROR, message=f"{type(error).__name__}: {error}", output=output)
+    return Outcome(dataset, ERROR, message=redact_text(f"{type(error).__name__}: {error}"), output=output)
 
 
 __all__ = [

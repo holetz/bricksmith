@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.actions import order_key
 from bricksmith.monitor.errors import MonitorError
+from bricksmith.monitor.operations import failure_of
 from bricksmith.monitor.stability.config import rules_of
 
 if TYPE_CHECKING:
@@ -60,7 +61,7 @@ def load_rules(io: Any, table: str) -> tuple[LimitRule, ...]:  # noqa: ANN401 - 
     try:
         data = io.read(table)
     except Exception as error:  # noqa: BLE001 - any read failure is one refusal naming the table
-        msg = f"stability: rules table {table} cannot be read: {error}"
+        msg = f"stability: rules table {table} cannot be read: {failure_of(error)}"
         raise MonitorError(msg) from None
     rows = data.collect() if hasattr(data, "collect") else data
     return rules_from_rows((r.asDict() if hasattr(r, "asDict") else r for r in rows), table)

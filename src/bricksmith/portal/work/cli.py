@@ -7,14 +7,12 @@ import os
 import re
 import subprocess
 import sys
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from bricksmith.portal.reasons import one_line
 from bricksmith.portal.work.days import age_of, day_of, start_of, today
 from bricksmith.portal.work.health import NOT_KNOWN, day
 from bricksmith.portal.work.models import (
@@ -44,7 +42,7 @@ if TYPE_CHECKING:
 
     from bricksmith.portal.work.models import WaitingItem
 
-from bricksmith.portal.work.source import WorkConflictError, WorkError
+from bricksmith.portal.work.source import WorkConflictError, WorkError, code_of
 
 CONTRACT = "management/v1"
 CONFLICT_MARKERS = ("stale", "conflict", "write-once", "changed")
@@ -62,8 +60,7 @@ NO_COMMITS = "the launcher does not send the commits of the tasks"
 
 def _why(error: WorkError) -> str:
     """Say why tasks were not counted by the refusal's code alone: its text may quote a configured value."""
-    code = error.code if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", error.code) else "work-refused"
-    return f"the launcher could not count them ({code})"
+    return f"the launcher could not count them ({code_of(error)})"
 
 
 def resolve_launcher(root: Path, env: Mapping[str, str] | None = None) -> list[str] | None:
@@ -118,7 +115,7 @@ class QuenchingCliSource:
         self.root = Path(root)
         resolved = list(launcher) if launcher is not None else resolve_launcher(self.root)
         if resolved is None:
-            _fail("work-no-launcher", f"no quenching launcher under {self.root}")
+            _fail("work-no-launcher", "no quenching launcher in this project")
         self.launcher = resolved
         self.timeout = timeout
         self.output_cap = output_cap
@@ -126,7 +123,6 @@ class QuenchingCliSource:
         self._clock = clock
         self._cache: dict[tuple[str, ...], tuple[float, str | None, Any]] = {}
         self._dropped = 0  # how many times the cache was dropped: an answer asked before a drop is not kept
-        self._last = threading.local()  # reads run side by side: each thread keeps its own stderr
 
     # -- plumbing -----------------------------------------------------------------------
 
@@ -161,14 +157,13 @@ class QuenchingCliSource:
         except subprocess.TimeoutExpired as exc:
             _fail("work-timeout", f"launcher exceeded {self.timeout}s", cause=exc)
         except OSError as exc:
-            _fail("work-launcher-failed", str(exc), cause=exc)
+            _fail("work-launcher-failed", type(exc).__name__, cause=exc)
         if len(done.stdout) > self.output_cap:
             _fail("work-output-too-large", f"more than {self.output_cap} bytes")
-        self._last.stderr = done.stderr.strip()[-300:]
         try:
             payload = json.loads(done.stdout) if done.stdout.strip() else None
         except ValueError as exc:
-            _fail("work-bad-json", done.stderr.strip()[:200], cause=exc)
+            _fail("work-bad-json", "the launcher did not answer with JSON", cause=exc)
         return done.returncode, payload
 
     def _check_envelope(self, payload: object) -> None:
@@ -179,7 +174,7 @@ class QuenchingCliSource:
             return  # verbs without --contract carry no envelope
         major = str(payload.get("version", "")).split(".")[0]
         if schema != CONTRACT or major != "1":
-            _fail("work-contract-version", f"unsupported {schema} {payload.get('version')}")
+            _fail("work-contract-version", f"this portal reads {CONTRACT}")
 
     def forget(self) -> None:
         """Drop every answer kept, and those still on their way: the next read asks the launcher."""
@@ -196,19 +191,19 @@ class QuenchingCliSource:
         dropped = self._dropped
         code, payload = self._run(full)
         if payload is None or (isinstance(payload, dict) and payload.get("ok") is False):
-            raise self._refusal(code, payload or {"message": getattr(self._last, "stderr", "")})
+            raise self._refusal(code, payload, message=False)  # its text can hold the address of the remote
         self._check_envelope(payload)
         if dropped == self._dropped:
             self._cache[key] = (self._clock(), ref, payload)
         return payload
 
     @staticmethod
-    def _refusal(code: int, payload: object) -> WorkError:
+    def _refusal(code: int, payload: object, *, message: bool = True) -> WorkError:
         data = payload if isinstance(payload, dict) else {}
         refusal = str(data.get("code") or f"work-exit-{code}")
-        message = str(data.get("message") or "")
+        text = str(data.get("message") or "") if message else ""
         cls = WorkConflictError if any(m in refusal for m in CONFLICT_MARKERS) else WorkError
-        return cls(refusal, message)
+        return cls(refusal, text)
 
     def _write(self, args: Sequence[str], stdin: str | None = None) -> dict[str, Any]:
         code, payload = self._run([*args, "--json"], stdin)
@@ -349,7 +344,7 @@ class QuenchingCliSource:
         try:
             data = self._read(["section", spec_id, ",".join(headings)], contract=False)
         except WorkError as error:
-            data, reason = {}, one_line(str(error))
+            data, reason = {}, code_of(error)
         bodies = {str(s["heading"]): str(s.get("body") or "").strip() for s in data.get("sections", [])}
         return bodies, {h: reason for h in headings if not bodies.get(h)}
 

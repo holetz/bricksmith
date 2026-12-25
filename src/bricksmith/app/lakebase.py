@@ -251,11 +251,11 @@ class Metrics:
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def count(self, name: str, error: BaseException | str | None = None) -> None:
-        """Add one to the counter ``name`` and keep the error's message, if any."""
+        """Add one to the counter ``name`` and keep the type of the error, or the text given for it, if any."""
         with self._lock:
             setattr(self, name, getattr(self, name) + 1)
             if error is not None:
-                self.last_error = str(error)[:500]
+                self.last_error = (error if isinstance(error, str) else type(error).__name__)[:500]
 
     def payload(self) -> dict[str, Any]:
         """Return the counters."""
@@ -382,7 +382,7 @@ class Accelerator:
         try:
             failed = self._sync()
         except Exception as error:  # noqa: BLE001 - a sync is best effort
-            failed = [str(error)]
+            failed = [type(error).__name__]
         if failed:
             self.metrics.count("sync_failures", "; ".join(failed))
         else:
