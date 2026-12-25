@@ -254,9 +254,10 @@ class Portal:
 
         if self.cache is None:
             return compute()
+        # the role is part of the key: an answer made for an approver never reaches the same person with a lower role
         version = getattr(panel, "version", None)
         probe = (lambda: version(ctx)) if callable(version) else (lambda: "")
-        key = Key(ctx.identity, panel_id, name, "", tuple(sorted(query.items())))
+        key = Key(ctx.identity, panel_id, name, ctx.role or "", tuple(sorted(query.items())))
         value, how = self.cache.get(key, probe, compute, keep=lambda value: not isinstance(value, Partial))
         request.state.cache = how
         return value

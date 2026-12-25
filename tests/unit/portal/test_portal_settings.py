@@ -124,7 +124,7 @@ def test_a_save_creates_the_file_when_there_is_none(tmp_path: Path) -> None:
         ({"refresh_seconds": "9"}, "refresh_seconds must be a int"),
         ({"refresh_seconds": True}, "refresh_seconds must be a int"),
         ({"notifications": "yes"}, "notifications must be a bool"),
-        ({"panels": ["ghost"]}, "unknown panel ids: ghost"),
+        ({"panels": ["ghost"]}, "entry #1 is not one"),
         ({"panels": [1]}, "list of panel ids"),
         ({"ai_default": "ghost"}, "must name a configured provider"),
         ({"ai_model": None}, "needs model"),

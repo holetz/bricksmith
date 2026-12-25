@@ -11,6 +11,7 @@ import pytest
 import uvicorn
 from playwright.sync_api import expect
 
+from bricksmith.app.access import Identity
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
@@ -115,6 +116,36 @@ def test_settings_previews_then_saves_a_validated_change(page: Page) -> None:
     page.page.click("[data-pick=screens]")
     page.shot("settings-screens")
     assert page.console == []
+
+
+PASTED = "hunter2-invented"
+
+
+def test_settings_hides_secrets_from_a_person_who_cannot_save_and_says_so(page: Page) -> None:
+    portal: Any = page.portal
+    portal.file.write_text(f'{TOML}warehouse = "https://someone:{PASTED}@wh.example"\n', encoding="utf-8")
+    page.sign_in("#/settings")
+    page.page.click("[data-pick=file]")
+    expect(page.page.locator("[data-test=file]")).to_contain_text(PASTED)
+    expect(page.page.locator("[data-test=file-hidden]")).to_have_count(0)
+    portal.app.state.portal.local = Identity("ana@example.com", "viewer")
+    page.page.reload()
+    page.page.click("[data-pick=file]")
+    expect(page.page.locator("[data-test=file-hidden]")).to_contain_text("what looks like a secret is hidden here")
+    expect(page.page.locator("[data-test=file]")).to_contain_text("@wh.example")
+    page.shot("settings-file-hidden")
+    assert PASTED not in page.page.content()
+    assert PASTED not in page.page.locator("[name=warehouse]").input_value()
+    portal.file.write_text(f'{TOML}warehouse = "https://someone:{PASTED}@wh.example\n', encoding="utf-8")
+    page.page.reload()
+    page.page.wait_for_selector("[data-test=settings]")
+    expect(page.page.locator("article.screen")).to_contain_text("not be valid TOML")
+    assert PASTED not in page.page.content()
+    portal.file.unlink()
+    page.page.reload()
+    page.page.click("[data-pick=file]")
+    expect(page.page.locator("[data-test=no-file]")).to_be_visible()
+    expect(page.page.locator("[data-test=file-hidden]")).to_have_count(0)
 
 
 def test_settings_opens_the_group_of_a_field_the_browser_refuses(page: Page) -> None:
