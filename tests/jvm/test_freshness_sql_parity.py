@@ -51,6 +51,8 @@ _HOUR_AGO = (_NOW - dt.timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
         (f"timestamp_ntz'{_HOUR_AGO}'", "timestamp_ntz"),
         (f"timestamp'{_HOUR_AGO}+00:00'", "timestamp"),
     ],
+    # pytest-xdist refuses the suite when workers collect different names, so the clock stays out of them.
+    ids=["date", "timestamp_ntz", "timestamp"],
 )
 def test_sql_condition_matches_run_check_under_a_non_utc_session(
     spark_sao_paulo_sql: Any, expr: str, kind: str
