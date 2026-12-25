@@ -22,7 +22,7 @@ import os
 import re
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -297,6 +297,8 @@ class Assistant:
         if panel is None or not isinstance(name, str) or name not in panel.reads() or not isinstance(query, dict):
             return f"no such read: {panel_id}/{name}. Available:\n{self._reads(ctx)}"
         from bricksmith.portal.registry import Unavailable  # noqa: PLC0415
+
+        ctx = replace(ctx, extras={**ctx.extras, "for_model": True})
 
         try:
             value = self.portal.registry.read(panel, name, ctx, {str(k): str(v) for k, v in query.items()})

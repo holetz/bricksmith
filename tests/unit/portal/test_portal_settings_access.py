@@ -141,3 +141,18 @@ def test_a_file_that_cannot_be_read_is_a_failure_and_never_an_empty_file(
     gone = client.get(CURRENT, headers=_as("viewer")).json()
     assert (gone["exists"], gone["text"], gone["hidden"]) == (False, "", True)
     assert HIDDEN not in caplog.text
+
+
+def test_the_assistant_never_reads_the_file_whoever_asks(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    for people in (People(), None):
+        client = _client(root, people)
+        app: Any = client.app
+        portal, chat = app.state.portal, app.state.assistant
+        who = portal.access.identity("ana@example.com", "tok-approver", on_behalf_of=True)
+        said = chat.run_tool({"panel": "settings", "read": "current"}, portal.context(who, "tok-approver"))
+        found = json.loads(said)
+        assert "text" not in found
+        assert "never given to the assistant" in found["left_out"]
+        assert HIDDEN not in said
+        assert "# mine" not in said

@@ -16,11 +16,27 @@ function writeSettings(settings) {
 
 const SCREEN_CHARS = 4000;
 
+// The visible text of the screen without its private parts (`data-private`: the project file and its diff), which never
+// go to a provider. They are out of the layout only while the text is read, so nothing moves on the screen.
+function visibleText(screen) {
+  const parts = [...screen.querySelectorAll("[data-private]")];
+  const was = parts.map((part) => [part.style.getPropertyValue("display"), part.style.getPropertyPriority("display")]);
+  parts.forEach((part) => part.style.setProperty("display", "none", "important"));
+  try {
+    return { text: screen.innerText.replace(/\s+\n/g, "\n"), left: parts.length };
+  } finally {
+    parts.forEach((part, i) => {
+      part.style.setProperty("display", ...was[i]);
+      if (!part.getAttribute("style")) part.removeAttribute("style");
+    });
+  }
+}
+
 // What the user is looking at, composed at send time: the panel, the view, its summary and the visible text. A text that
 // does not fit ends with the mark the server's own cuts carry, so the model knows it reads a part; `cut` tells the drawer.
 export function screenContext(panel, view) {
   const screen = document.querySelector("article.screen");
-  const text = screen ? screen.innerText.replace(/\s+\n/g, "\n") : "";
+  const { text, left } = screen ? visibleText(screen) : { text: "", left: 0 };
   const cut = text.length > SCREEN_CHARS;
   const context = {
     panel: panel ? panel.id : "",
@@ -28,6 +44,7 @@ export function screenContext(panel, view) {
     view: view || "",
     summary: panel ? panel.summary : null,
     screen_text: cut ? `${text.slice(0, SCREEN_CHARS)}\n… [${text.length - SCREEN_CHARS} more characters not shown]` : text,
+    left_out: left ? "the text of the project file and its diff are never sent" : undefined,
   };
   return { context, cut };
 }
