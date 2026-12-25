@@ -75,7 +75,7 @@ def _wrong(table: Mapping[str, Any]) -> WrongSetting | None:
 
     for key in ("scope", "stability_prefix", "model_prefix", "settings_table", "job"):
         if key in table and not (isinstance(table[key], str) and table[key].strip()):
-            return WrongSetting(f"[portal.monitoring] {key} must be a non-empty string, not {table[key]!r}")
+            return WrongSetting(f"[portal.monitoring] {key} must be a non-empty string")
     if "serving" in table and not isinstance(table["serving"], bool):
         return WrongSetting("[portal.monitoring] serving must be true or false")
     checks = {
@@ -89,7 +89,7 @@ def _wrong(table: Mapping[str, Any]) -> WrongSetting | None:
             if key in table:
                 check(table[key])
         except MonitorError:
-            return WrongSetting(f"[portal.monitoring] {key} must be {form}, not {table[key]!r}")
+            return WrongSetting(f"[portal.monitoring] {key} must be {form}")
     return None
 
 

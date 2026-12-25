@@ -149,7 +149,7 @@ def test_the_secret_comes_from_the_environment_and_never_enters_a_read(
     provider: Any = semantic_provider(ctx, settings_of(ctx))
     assert provider._secret() == "env-secret-value"  # noqa: SLF001 - the callable the provider calls for a token
     monkeypatch.delenv("BI_TEST_SECRET")
-    with pytest.raises(SemanticError, match="BI_TEST_SECRET is not set") as raised:
+    with pytest.raises(SemanticError, match="client_secret_env names is not set") as raised:
         provider._secret()  # noqa: SLF001
     assert "env-secret-value" not in str(raised.value)
 

@@ -103,7 +103,7 @@ def _semantic(table: dict[str, Any]) -> Semantic:
         raise ConfigError(msg)
     provider = _text(table, "provider", where) or ""
     if provider not in _PROVIDERS:
-        msg = f"{where} provider must be one of {', '.join(_PROVIDERS)}, not {provider!r}"
+        msg = f"{where} provider must be one of {', '.join(_PROVIDERS)}"
         raise ConfigError(msg)
     env = _text(table, "client_secret_env", where, required=False)
     scope = _text(table, "secret_scope", where, required=False)
@@ -181,7 +181,7 @@ def semantic_provider(ctx: PortalContext, settings: Settings) -> SemanticModelRe
         if declared.secret_env:
             value = os.environ.get(declared.secret_env, "")
             if not value:
-                msg = f"the environment variable {declared.secret_env} is not set"
+                msg = "the environment variable that [portal.bi.semantic] client_secret_env names is not set"
                 raise SemanticError(msg)
             return value
         client = workspace_client(ctx)

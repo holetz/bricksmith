@@ -64,15 +64,19 @@ def settings(ctx: PortalContext) -> dict[str, Any]:
         raise ConfigError(msg)
     for key in ("triage_path", "provider"):
         if key in table and not (isinstance(table[key], str) and table[key].strip()):
-            msg = f"[portal.genie] {key} must be a non-empty string, not {table[key]!r}"
+            msg = f"[portal.genie] {key} must be a non-empty string"
             raise ConfigError(msg)
     if "triage_path" in table and Path(table["triage_path"]).expanduser().is_dir():
-        msg = f"[portal.genie] triage_path must be a file, and {table['triage_path']!r} is a folder"
+        msg = "[portal.genie] triage_path must be a file, and it names a folder"
         raise ConfigError(msg)
     if "provider" in table:
         from bricksmith.ai.config import load_ai_config  # noqa: PLC0415 - kept off the root import
 
-        load_ai_config(ctx.project).select(table["provider"])
+        known = load_ai_config(ctx.project).providers
+        if table["provider"] not in known:
+            names = ", ".join(sorted(known)) or "none configured"
+            msg = f"[portal.genie] provider must name a configured AI provider (configured: {names})"
+            raise ConfigError(msg)
     return {**table, "limit": limit}
 
 

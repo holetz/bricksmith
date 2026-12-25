@@ -49,7 +49,7 @@ class PortalConfig:
             msg = "[portal] profile must name an explicit Databricks profile, never DEFAULT"
             raise ConfigError(msg)
         if self.refresh_seconds < MIN_REFRESH_SECONDS:
-            msg = f"[portal] refresh_seconds must be at least {MIN_REFRESH_SECONDS}, got {self.refresh_seconds}"
+            msg = f"[portal] refresh_seconds must be at least {MIN_REFRESH_SECONDS}"
             raise ConfigError(msg)
 
     def payload(self) -> dict[str, Any]:
@@ -153,14 +153,18 @@ def wrong_profile(config: PortalConfig) -> WrongSetting | None:
 
     For a panel that would answer without the profile, or name another setting as missing and hide the wrong one.
     """
-    from bricksmith.env import require_profile_defined  # noqa: PLC0415 - loaded where used
+    from bricksmith.env import UnreadableConfigError, require_profile_defined  # noqa: PLC0415 - loaded where used
 
     if not config.profile:
         return None
     try:
         require_profile_defined(config.profile, os.environ)
-    except ConfigError as error:
-        return WrongSetting(f"[portal] {error}")
+    except UnreadableConfigError:
+        return WrongSetting(
+            "[portal] profile could not be checked: the Databricks configuration file could not be read"
+        )
+    except ConfigError:
+        return WrongSetting("[portal] profile must name a profile of this machine's Databricks configuration file")
     return None
 
 

@@ -45,7 +45,7 @@ def _declaration(ctx: PortalContext) -> dimensions.Declaration | str:
         ):
             path = _inside(ctx.project, ref)
             if ref and (path is None or path.is_dir()):
-                return WrongSetting(f"[portal.quality]: {key} must be a file inside the project, not {ref!r}")
+                return WrongSetting(f"[portal.quality]: {key} must be a file inside the project")
     except ConfigError as error:
         return WrongSetting(error)
     return found
@@ -128,16 +128,16 @@ class Quality(Panel):
         milestones_path = _inside(ctx.project, decl.milestones)
         unmeasured = "" if decl.milestones else "no milestones file declared"
         if decl.milestones and (milestones_path is None or not milestones_path.is_file()):
-            unmeasured = f"milestones file {decl.milestones} not found"
+            unmeasured = "the milestones file was not found"
         entries: list[MilestoneEntry] = []
         if milestones_path and not unmeasured:
             try:
                 entries, bad = measures.milestone_entries(milestones_path)
             except ConfigError as error:
-                unmeasured = str(error).replace(str(milestones_path), decl.milestones)
+                unmeasured = str(error).replace(f"milestones file {milestones_path}", "the milestones file")
             else:
                 rows = "entry" if bad == 1 else "entries"
-                unmeasured = f"{bad} {rows} of milestones file {decl.milestones} could not be read" if bad else ""
+                unmeasured = f"{bad} {rows} of the milestones file could not be read" if bad else ""
         today = self._today() if self._today else None
         return decl, report, measures.deliveries(decl.deliveries, entries, today), unmeasured
 
@@ -156,7 +156,7 @@ class Quality(Panel):
         decl, rows = self._evaluate(ctx)
         measured, _report, delivered, unmeasured = self._measures(ctx)
         files = [("outcomes ledger", decl.ledger), ("revision ledger", measured.revisions)]
-        unread = [f"{what} {ref} {why}" for what, ref in files if (why := self._unreadable(ctx, ref))]
+        unread = [f"the {what} {why}" for what, ref in files if (why := self._unreadable(ctx, ref))]
         failing = sum(e.state == dimensions.FAILING for r in rows for e in r.evidence)
         gaps = sum(len(r.gaps) for r in rows)
         uncovered = sum(r.state == dimensions.UNCOVERED for r in rows)

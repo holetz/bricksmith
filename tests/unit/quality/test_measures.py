@@ -65,7 +65,7 @@ def test_parse_without_measure_keys_is_empty() -> None:
         ({"deliveries": [{"period": "p", "milestone": "m", "deadline": "2026-12-01", "cause": 3}]}, "cause must be"),
         (
             {"deliveries": [{"period": "p", "milestone": "m", "deadline": "2026-12-01"}] * 2},
-            "must not repeat a period and milestone: p/m",
+            "must not repeat a period and milestone: delivery #1, #2",
         ),
         ({"revisions": 3}, "revisions must be a file path"),
         ({"milestones": ["a"]}, "milestones must be a file path"),

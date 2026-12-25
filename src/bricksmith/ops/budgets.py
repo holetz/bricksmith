@@ -113,12 +113,23 @@ def parse_ops_config(data: Mapping[str, Any]) -> OpsConfig:
         run_cost.get("max_run_cost"), factor,
     )  # fmt: skip
     estimates = {str(task): _estimate(v, f"ops.estimates.{task}") for task, v in dict(ops.get("estimates", {})).items()}
-    try:
-        inputs = tuple(InputSpec.from_dict(item) for item in ops.get("inputs", []))
-    except (KeyError, TypeError, ValueError) as error:
-        msg = f"{PROJECT_FILE}: invalid [[ops.inputs]] entry ({type(error).__name__}: {error})"
-        raise OpsConfigError(msg) from None
-    return OpsConfig(budgets, estimates, inputs)
+    return OpsConfig(budgets, estimates, _inputs(ops.get("inputs", [])))
+
+
+def _inputs(rows: object) -> tuple[InputSpec, ...]:
+    """Build the ``[[ops.inputs]]`` specs; a wrong one is told by its place and never by its values."""
+    if not isinstance(rows, list):
+        msg = f"{PROJECT_FILE}: [[ops.inputs]] must be an array of tables"
+        raise OpsConfigError(msg)
+    found: list[InputSpec] = []
+    for number, row in enumerate(rows, 1):
+        try:
+            found.append(InputSpec.from_dict(row))
+        except (KeyError, TypeError, ValueError) as error:
+            why = "needs table" if isinstance(error, KeyError) else "has a value of the wrong type"
+            msg = f"{PROJECT_FILE}: invalid [[ops.inputs]] entry #{number}: it {why} ({type(error).__name__})"
+            raise OpsConfigError(msg) from None
+    return tuple(found)
 
 
 def load_ops_config(root: Path | str = ".") -> OpsConfig:
