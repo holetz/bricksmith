@@ -9,7 +9,17 @@ import pytest
 
 from bricksmith.errors import ValidationError
 from bricksmith.monitor.stability.sql import SqlRunner
-from bricksmith.runner.queue import FAILED, OUTSIDE, PENDING, QUEUE, SUCCEEDED, SUSPECT, SUSPECT_RECLAIMS, QueueRow
+from bricksmith.runner.queue import (
+    FAILED,
+    OUTSIDE,
+    PENDING,
+    QUEUE,
+    SUCCEEDED,
+    SUSPECT,
+    SUSPECT_RECLAIMS,
+    QueueConflictError,
+    QueueRow,
+)
 from bricksmith.runner.queue_delta import COLUMNS, DeltaQueueStore
 
 if TYPE_CHECKING:
@@ -226,3 +236,76 @@ def test_a_task_in_the_second_chunk_of_the_result_is_in_the_queue() -> None:
     found = DeltaQueueStore(TwoChunks(names, rows).runner(), TABLE).rows("run-1")
 
     assert [row.task_id for row in found] == ["main.flow.a", "main.flow.b"]
+
+
+#: The text of the error a local session raises for a log file whose checksum is wrong, shortened: Spark's thread pool
+#: is in the stack trace of every failed job.
+UNREADABLE = """An error occurred while calling o53.collectToPython.
+: org.apache.spark.SparkException: [FAILED_READ_FILE.NO_HINT] Encountered error while reading file /queue/0.json.
+\tat org.apache.spark.sql.errors.QueryExecutionErrors$.cannotReadFilesError(QueryExecutionErrors.scala:856)
+\tat org.apache.spark.sql.delta.ConflictChecker.checkConflicts(ConflictChecker.scala:150)
+\tat java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1144)
+Caused by: java.util.concurrent.ExecutionException: org.apache.hadoop.fs.ChecksumException: Checksum error
+\tat java.base/java.util.concurrent.FutureTask.run(FutureTask.java:317)
+"""
+
+
+class Failing:
+    """Raise ``error`` for the first ``times`` statements, then answer with no rows."""
+
+    def __init__(self, error: Exception, times: int) -> None:
+        self.error, self.left, self.calls = error, times, 0
+
+    def run(self, statement: str, params: Mapping[str, object] | None = None) -> Sequence[Mapping[str, Any]]:
+        del statement, params
+        self.calls += 1
+        if self.left:
+            self.left -= 1
+            raise self.error
+        return []
+
+
+def test_an_error_with_a_thread_pool_in_its_stack_trace_is_raised_at_once() -> None:
+    sql, waits = Failing(RuntimeError(UNREADABLE), times=100), list[float]()
+
+    with pytest.raises(RuntimeError, match="FAILED_READ_FILE"):
+        DeltaQueueStore(sql, TABLE, wait=waits.append).rows("run-1")
+
+    assert (sql.calls, waits) == (1, [])
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        (
+            "An error occurred while calling o9.sql.\n: io.delta.exceptions.ConcurrentAppendException: "
+            "[DELTA_CONCURRENT_APPEND] Files were added to the root of the table by a concurrent update.\n"
+            "\tat org.apache.spark.sql.delta.ConflictChecker.checkForAddedFiles(ConflictChecker.scala:305)\n"
+        ),
+        (
+            "stability sql: statement failed: [DELTA_CONCURRENT_DELETE_READ] ConcurrentDeleteReadException: "
+            "This transaction attempted to read one or more files that were deleted by a concurrent update."
+        ),
+        "Transaction conflict detected",
+    ],
+)
+def test_a_conflicting_update_is_retried(message: str) -> None:
+    sql, waits = Failing(RuntimeError(message), times=2), list[float]()
+
+    assert DeltaQueueStore(sql, TABLE, wait=waits.append).rows("run-1") == []
+
+    assert (sql.calls, len(waits)) == (3, 2)
+
+
+def test_an_update_that_never_stops_conflicting_waits_a_bounded_time_and_then_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("bricksmith.runner.queue_delta.random.uniform", lambda _low, high: high)
+    sql, waits = Failing(RuntimeError("a concurrent update won"), times=100), list[float]()
+
+    with pytest.raises(QueueConflictError, match="kept conflicting"):
+        DeltaQueueStore(sql, TABLE, wait=waits.append).rows("run-1")
+
+    assert len(waits) == 20
+    assert max(waits) == 10.0
+    assert sum(waits) < 180

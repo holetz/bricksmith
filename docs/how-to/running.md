@@ -435,7 +435,9 @@ without redoing finished tasks; freezing another plan under that `run_id` is ref
 `DeltaQueueStore` keeps the rows in a Delta table and works over any runner with `run(statement, params)` that
 returns rows, such as a Spark session with Delta through `SparkStatements` or a SQL warehouse runner; it uses named
 parameters only. Claims are conditional updates confirmed by reading the row back, so two workers never both own a
-task; a conflicting concurrent update is retried. `MemoryQueueStore` keeps the rows in process, for threads.
+task. A conflicting concurrent update is retried up to 20 times, with a random wait of at most 10 seconds before
+each try, and then raises `QueueConflictError`. Any other error of the table, such as a file that cannot be read,
+is raised at once. `MemoryQueueStore` keeps the rows in process, for threads.
 
 ### The preflight before a queue opens
 

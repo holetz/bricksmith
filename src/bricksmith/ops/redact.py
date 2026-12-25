@@ -12,10 +12,18 @@ if TYPE_CHECKING:
 REDACTED = "<redacted>"
 MAX_TEXT = 500
 _MAX_SCAN = 32_768  # patterns scan at most this many characters, whatever the limit
+# A capital ``STR`` also opens a few ordinary words, and only those are let go: any other continuation, such as
+# ``CONNSTRPROD``, stays a connection string, because in doubt the value is hidden. The exception is of the whole name:
+# one with another secret word (``CONN_STRICT_TOKEN``) is still masked as a connection string (``_ordinary``).
+_ORDINARY_STR = (
+    r"(?-i:(?!(?<=STR)(?:ATEG(?:Y|IES|IC|ICAL|ICALLY|IST|ISTS|IZE|IZES|IZED|IZING)|EAM(?:S|ED|ING|ER|ERS)?"
+    r"|UCTUR(?:E|ES|ED|ING|AL|ALLY)|ENGTH(?:S|EN|ENS|ENED|ENING|ENER)?|ESS(?:ES|ED|ING|FUL)?"
+    r"|ICT(?:LY|NESS|ER|EST)?)(?![A-Za-z])))"
+)
 _SENSITIVE_KEY = re.compile(
-    r"pass|pwd|secret|token|api[_-]?key|credential|authorization|auth|private[_-]?key|cookie|dsn"
+    r"pass|pwd|secret|token|api[ _-]?key|credential|authorization|auth|private[ _-]?key|cookie|dsn"
     r"|(?:access|account|encryption|signing)[._ -]?key"
-    r"|conn(?:ection)?[._ -]?(?:string|str(?-i:(?![a-z])))"
+    rf"|conn(?:ection)?[._ -]?(?:string|str{_ORDINARY_STR}(?-i:(?![a-z]))|strs(?-i:(?![a-z])))"
     # "sas" only as a word of its own (snake, kebab or camel), never inside one such as "disaster"
     r"|(?-i:(?<![A-Za-z])[Ss][Aa][Ss](?![a-z])|(?<=[a-z])S(?:as|AS)(?![a-z]))",
     re.IGNORECASE,
@@ -42,12 +50,14 @@ _NON_SECRET_PASS_PREFIXES = (
     "im",
 )
 _OPEN_PASS = "(?<=[a-z])" + "".join(f"(?<!^{w})(?<![^a-z]{w})" for w in _NON_SECRET_PASS_PREFIXES) + "pass"
+_STR_WORD = rf"str{_ORDINARY_STR}(?:ing)?s?(?-i:(?![a-z]))"
 _CONNECTION_WORD = r"conn(?:ection)?[._-]?str(?:ing)?s?(?-i:(?![a-z]))"
 _SAS_WORD = r"(?-i:(?<![A-Za-z])[Ss][Aa][Ss]|(?<=[a-z])S(?:as|AS))(?-i:(?![a-z]))"  # never "disaster"
 _CONNECTION = re.compile(_CONNECTION_WORD, re.IGNORECASE)
 _REST_OF_LINE = re.compile(r"[^\r\n]*")
+_WORD_START = r"(?-i:(?<![a-z])|(?<=[a-z])(?=[A-Z]))"
 _KEYWORD = (
-    r"(?:(?-i:(?<![a-z])|(?<=[a-z])(?=[A-Z]))"
+    rf"(?:{_WORD_START}"
     r"(?:pass(?:word|wd|phrase|code)?s?|pwd|secrets?|token|credentials?|authorization|(?:api[ _-]?|private[_-]?)key"
     r"|(?:access|account|encryption|signing)[._-]?key)"
     rf"|{_OPEN_PASS}|(?<=[a-z])pwd"
@@ -60,6 +70,24 @@ _HEADER = re.compile(
     rf"|(?<![\w.-])(?=[\w.-]*?{_KEYWORD})[\w.-]+[\"'`]?{_SEP}",
     re.IGNORECASE,
 )
+# The plural and the two-word spellings, masked in a second sweep over the already masked text: in one sweep a new
+# name could take the next name as its value (``access key: password: x``) and leave the real secret visible.
+_SPACED_WORD = (
+    rf"(?:{_WORD_START}(?:(?:api|private|access|account|encryption|signing) keys?|secrets? keys?)"
+    rf"|conn(?:ection)? {_STR_WORD})(?-i:(?![a-z]))"
+)
+_PLURAL_WORD = (
+    rf"{_WORD_START}(?:(?:api|private)[_-]?|(?:access|account|encryption|signing)[._-]?|(?:secrets?|token)[_-]?)"
+    r"keys(?-i:(?![a-z]))"
+)
+_MORE_WORD = rf"(?:{_PLURAL_WORD}|{_SPACED_WORD})"
+_MORE_HEADER = re.compile(
+    rf"(?P<qk>\\?[\"'`])(?=[\w .-]{{0,64}}?{_MORE_WORD})[\w .-]{{1,64}}(?P=qk){_SEP}"
+    rf"|(?<![\w.-])(?=[\w.-]*?{_PLURAL_WORD})[\w.-]+[\"'`]?{_SEP}"
+    rf"|(?<![\w.-])[\w.-]*?{_SPACED_WORD}[\w.-]*[\"'`]?{_SEP}",
+    re.IGNORECASE,
+)
+_MORE_CONNECTION = re.compile(rf"conn(?:ection)?[._ -]?{_STR_WORD}", re.IGNORECASE)
 _BLOCK = re.compile(r"[|>](?:[1-9][+-]?|[+-][1-9]?)?[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)")
 _PREFIX = re.compile(r"[bBrRuUfF]{1,2}(?=[\"'`])")
 _UNQUOTED = re.compile(r"[^\s,;'\"&)]+")
@@ -78,6 +106,12 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(r"(?i)\b(rows?|records?|values|sample|data)(\s*[=:]\s*)[\[({].*?[\])}](?=\s|$|[,;])"),
         rf"\1\2{REDACTED}",
     ),
+)
+# A URL userinfo with no colon is a token. Up to four lowercase letters it is a user name (``git``, ``user``), and in
+# the Azure storage schemes it names the container: both stay.
+_URL_TOKEN = re.compile(
+    r"(?<=://)(?<!(?i:abfs)://)(?<!(?i:abfss)://)(?<!(?i:wasb)://)(?<!(?i:wasbs)://)"
+    r"(?![a-z]{1,4}@)[^/\s:?#;,\"'`<>\\]+(?=@)"
 )
 _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}")
 
@@ -222,13 +256,18 @@ def _unclosed_end(text: str, start: int, key_start: int) -> int:
     return end
 
 
-def _mask_assignments(text: str) -> str:
+def _ordinary(header: str) -> bool:
+    """Whether only an ordinary word (``CONNECTION_STRATEGY``) makes the name in ``header`` look like a connection string."""
+    return bool(_CONNECTION.search(header)) and not _SENSITIVE_KEY.search(header)
+
+
+def _mask_assignments(text: str, header: re.Pattern[str] = _HEADER, connection: re.Pattern[str] = _CONNECTION) -> str:
     """Mask the value of every sensitive-looking ``key SEP value`` in one left-to-right sweep."""
     out: list[str] = []
     pos = 0
     ends = _bracket_ends(text)
-    for match in _HEADER.finditer(text):
-        if match.start() < pos:
+    for match in header.finditer(text):
+        if match.start() < pos or _ordinary(match.group()):
             continue
         i = match.end()
         replacement: tuple[str, int] | None
@@ -237,7 +276,7 @@ def _mask_assignments(text: str) -> str:
             replacement = (REDACTED, _block_scalar_end(text, block.end(), match.start()))
         elif quoted := _quoted_value(text, prefix.end() if (prefix := _PREFIX.match(text, i)) else i):
             replacement = quoted
-        elif _CONNECTION.search(match.group()):  # its parts are split by ";": the whole line is the value
+        elif connection.search(match.group()):  # its parts are split by ";": the whole line is the value
             end = _REST_OF_LINE.match(text, i).end()  # pyright: ignore[reportOptionalMemberAccess] - matches empty
             replacement = (REDACTED, end) if end > i else None
         elif _after_semicolon(text, match.start()):
@@ -315,6 +354,8 @@ def redact_text(text: str, secrets: Iterable[str] = (), limit: int = MAX_TEXT) -
     out = _mask_url_credentials(_mask_assignments(_BEARER.sub(rf"\1 {REDACTED}", out)))
     for pattern, replacement in _PATTERNS:
         out = pattern.sub(replacement, out)
+    out = _URL_TOKEN.sub(REDACTED, out)  # after ``Row(...)``, whose closing parenthesis a userinfo could hold
+    out = _mask_assignments(out, _MORE_HEADER, _MORE_CONNECTION)
     if cut or len(out) > limit:
         out = out[: max(limit - 1, 0)] + "…"
     return out

@@ -60,7 +60,12 @@ _CASTS = {"lease_until": "DOUBLE", "claims": "INT", "reclaims": "INT", "suspect"
 _IDENT = r"`?[A-Za-z_][A-Za-z0-9_]*`?"
 _TABLE = re.compile(rf"^{_IDENT}\.{_IDENT}\.{_IDENT}$")
 _PATH = re.compile(r"^delta\.`/[^`\s]+`$")
-_CONFLICT = re.compile(r"concurrent|conflict", re.IGNORECASE)
+#: Java packages have ``concurrent`` in their names: ``java.util.concurrent.ExecutionException`` is no conflict.
+_CONFLICT = re.compile(r"(?!(?<=\.)concurrent\.)concurrent|conflict", re.IGNORECASE)
+#: One line of a Java stack trace. Spark's thread pool is in the trace of every failed job, whatever its cause.
+_FRAME = re.compile(r"^\s*at\s.*$", re.MULTILINE)
+#: The longest random wait between two tries of a conflicting update, in seconds; without it the doubling reaches days.
+_LONGEST_BACKOFF = 10.0
 
 
 class Statements(Protocol):
@@ -84,7 +89,8 @@ class SparkStatements:
 
 
 def _conflict(error: BaseException) -> bool:
-    return bool(_CONFLICT.search(f"{type(error).__name__} {error}"))
+    """Tell whether Delta refused the update for a concurrent one, from the error's own words, not its stack trace."""
+    return bool(_CONFLICT.search(_FRAME.sub("", f"{type(error).__name__} {error}")))
 
 
 class DeltaQueueStore:
@@ -102,7 +108,8 @@ class DeltaQueueStore:
         """Bind the runner and the table; a name that is neither form is refused.
 
         A conflicting update is retried up to ``retries`` times after a random wait of up to ``backoff`` seconds
-        (doubling); then it raises :class:`~bricksmith.runner.queue.QueueConflictError`.
+        (doubling, never above 10 seconds); then it raises
+        :class:`~bricksmith.runner.queue.QueueConflictError`. Any other error is raised at once.
         """
         name = table.strip()
         if not (_TABLE.match(name) or _PATH.match(name)):
@@ -123,7 +130,7 @@ class DeltaQueueStore:
                     msg = f"queue table {self.table}: update kept conflicting with concurrent writers"
                     raise QueueConflictError(msg) from error
                 self._wait(random.uniform(0, delay))  # noqa: S311 - jitter, not security
-                delay *= 2
+                delay = min(delay * 2, max(self._backoff, _LONGEST_BACKOFF))
         return ()  # pragma: no cover - the loop returns or raises
 
     def ensure(self) -> None:
