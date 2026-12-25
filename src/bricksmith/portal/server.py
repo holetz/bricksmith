@@ -7,7 +7,9 @@ identity and the role. Both run under :class:`bricksmith.app.guards.Guards` and 
 app's audit logger; panel reads go through a :class:`bricksmith.app.cache.ReadCache` per identity when one is given.
 
 Routes: ``/`` (the shell), ``/api/health`` (no project data), ``/api/panels``, ``/api/summary`` (the tray's aggregate),
-``/api/inbox``, ``/brand.css`` (the accent of ``[portal.brand]``), ``/brand/logo`` (its declared logo),
+``/api/inbox``,
+``/api/find`` and ``/api/account`` (the palette's names and who is signed in, :mod:`bricksmith.portal.find`),
+``/brand.css`` (the accent of ``[portal.brand]``), ``/brand/logo`` (its declared logo),
 ``GET /api/panels/<id>/<read>``, ``POST /api/panels/<id>/<write>`` (a panel's
 :class:`bricksmith.portal.panel.Action` on a JSON object body, at the role it declares; every write is refused under
 ``read_only``, and a write that succeeds drops that panel's cached reads) and ``/screens/<id>.js`` (each panel's
@@ -37,7 +39,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.app.access import Access, Identity, audit, require, shown_name
 from bricksmith.app.cache import READ_AGAIN, Key, Presses, ReadCache
 from bricksmith.app.guards import Guards, Refused, reply
-from bricksmith.portal import brand
+from bricksmith.portal import brand, find
 from bricksmith.portal.answers import Answers
 from bricksmith.portal.panel import SECTIONS, Partial, PortalContext
 from bricksmith.portal.registry import Registry, Unavailable
@@ -217,6 +219,15 @@ class Portal:
         ctx = self.caller(request)
         self._asked_again(request, ctx, "")
         return self.registry.inbox(ctx)
+
+    def find(self, request: "Request") -> dict[str, Any]:
+        """Return what the palette searches, from what is kept for the caller: no source is read."""
+        return find.search(self.registry, self.caller(request))
+
+    def account(self, request: "Request") -> dict[str, Any]:
+        """Return who the caller is and how the portal reads, to the caller."""
+        self.caller(request)
+        return find.account(request.state.identity, self.config, on_behalf_of=self.on_behalf_of)
 
     def read(self, request: "Request", panel_id: str, name: str) -> Any:  # noqa: ANN401 - the panel's JSON
         """Run one panel read (through the cache when one is on, past it once when a person asks to read again)."""
@@ -422,6 +433,14 @@ def _api(app: "FastAPI", portal: Portal) -> None:
     @app.get("/api/inbox")
     def inbox(request: Request) -> Response:
         return _answer(request, lambda: portal.inbox(request))
+
+    @app.get("/api/find")
+    def names(request: Request) -> Response:
+        return _answer(request, lambda: portal.find(request))
+
+    @app.get("/api/account")
+    def account(request: Request) -> Response:
+        return _answer(request, lambda: portal.account(request))
 
     @app.get("/api/panels/{panel_id}/{name}")
     def read(request: Request, panel_id: str, name: str) -> Response:
