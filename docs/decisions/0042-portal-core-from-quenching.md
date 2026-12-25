@@ -37,8 +37,11 @@ extra panel. The board read the 37 open specs of this repository and the extra p
 - **The core is loaded in place**, from the project's `.agents/quenching`, never copied or pinned here. The portal checks
   the version of the core's contract and refuses one it does not know, saying how to update.
 - **The portal requires quenching; the library does not.** Tasks, jobs, bundles and `bricksmith app` never import it.
-- **No new way to share the portal.** Docker and a shared portal on Databricks Apps are out of scope: nobody is waiting
-  for them, and the author of a write, the push of the store and access control are not designed.
+- **The portal keeps running as a Databricks App.** The owner needs it. bricksmith stays the host there: it resolves the
+  caller and the role, as [0027](0027-monitoring-app-authorization-and-lakebase-route.md) says, and gives them to the core
+  on each request. The Databricks panels work as they do locally.
+- **The work screens are read-only in the App.** The author of a write, the push of the store and access control are not
+  designed for a remote person. Docker is out of scope.
 
 ## Alternatives considered
 
@@ -58,8 +61,11 @@ extra panel. The board read the 37 open specs of this repository and the extra p
 - The upgrade of quenching can break the portal, so the contract has a version of its own.
 - The Tasks and Portfolio screens, `portal/work/` and later the shell of this repository are deleted. Specs 677 to 682,
   which would improve them here, are paused.
-- Open until the migration is developed: what happens to the Databricks App mode of the portal (`--on-behalf-of`), and
-  where the assistant drawer, the desktop handshake and the operator and approver roles live.
+- The App needs what it does not have today: a bundle function that declares it, quenching in its source, and a source
+  for the specs, because a bundle uploads the files git tracks and not the store branch. The old shell is not deleted
+  before the App works on the new core.
+- Open until the migration is developed: where the App reads the specs from, and where the assistant drawer, the desktop
+  handshake and the operator and approver roles live.
 - Independently of all this, the Tasks panel becomes read-only in the Databricks App mode
   ([spec 696](https://github.com/holetz/bricksmith/blob/quenching/specs/696.md)): reading the code shows that a write
   there does not name the caller to the store and is not pushed.
