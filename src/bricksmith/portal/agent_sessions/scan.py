@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bricksmith.portal.agent_sessions.model import Scan, Unread
-from bricksmith.portal.reasons import one_line
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -34,11 +33,11 @@ def roots(project: Path) -> tuple[list[Path], Unread | None]:
         )  # fmt: skip
         out = done.stdout
         if done.returncode:
-            reason = f"git: {one_line(done.stderr) or f'exit code {done.returncode}'}"
+            reason = f"git failed with exit code {done.returncode}"
     except subprocess.TimeoutExpired:
         reason = f"git did not answer in {GIT_SECONDS} s"
     except (OSError, subprocess.SubprocessError) as error:
-        reason = f"git could not run: {getattr(error, 'strerror', None) or one_line(str(error))}"
+        reason = f"git could not run ({type(error).__name__})"
     if reason:
         in_git = any((folder / ".git").exists() for folder in (found[0], *found[0].parents))
         return found, Unread(WORKTREES, reason) if in_git else None

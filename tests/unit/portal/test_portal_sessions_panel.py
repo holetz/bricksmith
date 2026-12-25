@@ -88,7 +88,7 @@ def test_a_source_that_could_not_be_read_is_named_and_is_never_no_session(tmp_pa
     assert data["sessions"] == []
     [unread] = data["unread"]
     assert (unread["source"], unread["title"]) == ("opencode", "OpenCode")
-    assert unread["reason"] == "DatabaseError: file is not a database"
+    assert unread["reason"] == "DatabaseError"
     summary = PANEL.summary(ctx)
     assert (summary.state, summary.text) == ("unknown", "no session read · OpenCode could not be read")
     write_claude(home, project.resolve(), "c1")
@@ -146,8 +146,8 @@ def _git(monkeypatch: pytest.MonkeyPatch, outcome: object) -> None:
 @pytest.mark.parametrize(
     ("outcome", "reason"),
     [
-        ("unable to read tree", "git: fatal: unable to read tree"),
-        (FileNotFoundError(2, "No such file or directory", "git"), "git could not run: No such file or directory"),
+        ("unable to read tree", "git failed with exit code 128"),
+        (FileNotFoundError(2, "No such file or directory", "git"), "git could not run (FileNotFoundError)"),
         (subprocess.TimeoutExpired(["git"], 10), "git did not answer in 10 s"),
     ],
 )

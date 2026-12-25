@@ -23,6 +23,7 @@ from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
 from bricksmith.errors import PlanError, ValidationError
+from bricksmith.failures import trail
 from bricksmith.portal.reasons import short_reason
 
 if TYPE_CHECKING:
@@ -49,6 +50,10 @@ OTHER_VERSION = "the saved plan of this run is of another version"
 OTHER_PLAN = "the saved plan of this run is not the plan the run log names"
 _UNRECORDED = "the run log holds no plan fingerprint for this run"
 _MIXED = "the run log holds more than one plan fingerprint for this run"
+
+
+class _NoTasksError(PlanError):
+    """The project holds no task: the one failure whose text is this module's own."""
 
 
 @dataclass(frozen=True)
@@ -93,7 +98,7 @@ def _size(entry: PlanEntry) -> dict[str, int | str | None]:
         try:
             found[name] = read(entry)
         except ValidationError as error:
-            LOG.warning("%s", error)
+            LOG.warning("the %s of a planned task is not valid: %s", name, trail(error))
     return found
 
 
@@ -115,7 +120,7 @@ def _candidates(project: Path, record: RunRecord, problems: list[str]) -> Iterat
     discovery = discover(settings)
     if not discovery.definitions:
         msg = "no task was found in this project"
-        raise PlanError(msg)
+        raise _NoTasksError(msg)
     base = resolve_context(environment=record.environment or None)
     for target in dict.fromkeys((base.bundle_target, None, *settings.targets)):
         try:
@@ -123,11 +128,11 @@ def _candidates(project: Path, record: RunRecord, problems: list[str]) -> Iterat
             for today in _days(record.started):
                 plan = build_plan(graph, today=today)
                 if plan.errors:
-                    problems.append(plan.errors[0].message)
+                    problems.append(plan.errors[0].code)
                     break
                 yield plan
         except Exception as error:  # noqa: BLE001 - one target that cannot be planned hides no other
-            LOG.warning("the plan of target %s could not be built: %s", target or "(none)", error)
+            LOG.warning("the plan of target %s could not be built: %s", target or "(none)", trail(error))
             problems.append(short_reason(error, "runs"))
 
 
@@ -184,8 +189,8 @@ def _rebuilt(project: Path, record: RunRecord) -> RunPlan:
             if plan.fingerprint == record.plan_fingerprint:
                 return _from_plan(plan)
     except Exception as error:  # noqa: BLE001 - a project that cannot be read leaves the run without its plan
-        LOG.warning("the local plan could not be built: %s", error)
-        problems.append(str(error) if isinstance(error, PlanError) else short_reason(error, "runs"))
+        LOG.warning("the local plan could not be built: %s", trail(error))
+        problems.append(str(error) if isinstance(error, _NoTasksError) else short_reason(error, "runs"))
     if problems:
         said = "the local plan could not be built"
         if built:

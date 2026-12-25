@@ -28,7 +28,6 @@ FastAPI is imported inside :func:`create_portal`, so the module imports without 
 import getpass
 import json
 import logging
-import traceback
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,6 +36,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.app.access import Access, Identity, audit, require, shown_name
 from bricksmith.app.cache import READ_AGAIN, Key, Presses, ReadCache
 from bricksmith.app.guards import Guards, Refused, reply
+from bricksmith.failures import trail
 from bricksmith.portal import brand
 from bricksmith.portal.answers import Answers
 from bricksmith.portal.panel import SECTIONS, Partial, PortalContext
@@ -285,7 +285,7 @@ def _answer(request: "Request", work: "Callable[[], object]") -> "Response":
         reply = _json({"error": refused.message, **({"state": "unknown"} if refused.status == 503 else {})},  # noqa: PLR2004
                       refused.status)  # fmt: skip
     except Exception as error:  # noqa: BLE001 - one panel's failure is its own state, never the portal's
-        traceback.print_exc()
+        LOG.warning("%s failed: %s", request.url.path, trail(error))
         reply = _json({"error": f"the read failed: {type(error).__name__}", "state": "unknown"}, 503)
     if request.method == "POST" or reply.status_code >= 400:  # noqa: PLR2004 - the first error status
         audit(getattr(request.state, "identity", None), f"{request.method} {request.url.path}", str(reply.status_code))
@@ -360,7 +360,7 @@ def _mounts(app: "FastAPI", portal: Portal) -> None:
         try:
             found = panel.mount(portal)
         except Exception as error:  # noqa: BLE001 - one panel's failure never breaks the portal
-            LOG.warning("panel %s failed to mount: %s", panel.id, error)
+            LOG.warning("panel %s failed to mount: %s", panel.id, trail(error))
             continue
         if found is None or found[0] in taken:
             continue

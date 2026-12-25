@@ -1,20 +1,20 @@
 """Short, readable reasons for a panel that is ``unknown`` because a statement or a call failed.
 
-A workspace error is often several lines long (a SQL state, a position marker, a stack of causes). The panels show one
-line; the full text stays in the log and the audit trail.
+A workspace error can quote an address, a token, a statement or a path, so a panel says fixed words and the type of the
+error, never its text (docs/standards/design/read-outcomes.md). The log keeps the types and the frames.
 """
 
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 
-#: The longest reason, in characters, once a message is cut to its first line.
-MAX_REASON = 160
+if TYPE_CHECKING:
+    from bricksmith.errors import BricksmithError
 
 #: The command that writes the tables of a panel, by panel id (offered in the reason when its tables are missing).
 FIX = {"stability": "bricksmith monitor stability check"}
 
-_NAME = re.compile(r"`([^`]+(?:`\.`[^`]+)*)`|'([\w.]+)'")
 _FLAGS = re.IGNORECASE | re.DOTALL
 #: A statement the runner gave up on and cancelled (``SqlRunner`` with a timeout): the limit is in the text.
 _CANCELLED = re.compile(r"timed out after (\d+(?:\.\d+)?) s and was cancelled", re.IGNORECASE)
@@ -41,23 +41,35 @@ _RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"timed? ?out|timeout|DEADLINE_EXCEEDED", _FLAGS), "timeout"),
 )
 
+#: What the kinds with one text say.
+_SAID = {
+    "permission": "permission denied; ask the owner for access",
+    "warehouse": "the SQL warehouse is stopped or unavailable; start it or set another with `--warehouse`",
+    "timeout": "the workspace did not answer in time; try again",
+}
 
-def _object(text: str) -> str:
-    """Return the first quoted name in ``text`` as ``a.b.c``, or an empty string."""
-    found = _NAME.search(text)
-    if found is None:
-        return ""
-    return (found.group(1) or found.group(2)).replace("`.`", ".")
+#: What a call to an AI provider that failed says, by the error's code; its text can quote the provider's answer.
+_PROVIDER = {
+    "ai_auth": "the AI provider has no credentials or refused them",
+    "ai_rate_limit": "the AI provider is limiting the calls; wait and try again",
+    "ai_timeout": "the AI provider did not answer in time",
+    "ai_refused": "the AI provider refused the content",
+}
 
 
-def one_line(text: str, limit: int = MAX_REASON) -> str:
-    """Return the first non-empty line of ``text``, cut to ``limit`` characters with an ellipsis."""
-    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
-    return first if len(first) <= limit else first[: limit - 1].rstrip() + "…"
+def provider_reason(error: BricksmithError) -> str:
+    """Return why a call to an AI provider failed, in fixed words; `bricksmith ai check` prints the provider's own."""
+    said = _PROVIDER.get(error.code, "the AI provider failed")
+    return f"{said} ({type(error).__name__}); run `bricksmith ai check` to see why"
 
 
 def short_reason(error: BaseException, panel: str = "") -> str:
-    """Return one readable line for ``error``: a mapped reason for a common statement failure, else its first line."""
+    """Return one readable line for ``error``: a mapped reason for a common failure, else its type (and code)."""
+    from bricksmith.portal.work.source import WorkError, code_of  # noqa: PLC0415 - loaded where used
+
+    name = type(error).__name__
+    if isinstance(error, WorkError):
+        return f"{name} ({code_of(error)})"
     text = str(error)
     kind = next((name for rule, name in _RULES if rule.search(text)), "")
     if kind == "cancelled":
@@ -66,20 +78,10 @@ def short_reason(error: BaseException, panel: str = "") -> str:
         what = "billing query" if panel == "costs" else "query"
         return f"{what} timed out after {limit} s (cancelled); narrow the window or try again"
     if kind == "table":
-        name = _object(text)
         fix = FIX.get(panel)
-        base = f"table or view not found: {name}" if name else "table or view not found"
-        return base + (
+        return "table or view not found" + (
             f"; run `{fix}`"
             if fix
             else "; check that the monitor wrote it and that `[portal.monitoring]` scope is right"
         )
-    if kind == "permission":
-        name = _object(text)
-        return "permission denied" + (f" on {name}" if name else "") + "; ask the owner for access"
-    if kind == "warehouse":
-        return "the SQL warehouse is stopped or unavailable; start it or set another with `--warehouse`"
-    if kind == "timeout":
-        return "the workspace did not answer in time; try again"
-    summary = one_line(text)
-    return f"{type(error).__name__}: {summary}" if summary else type(error).__name__
+    return _SAID.get(kind, name)

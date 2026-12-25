@@ -1,10 +1,11 @@
-"""Short reasons: common statement errors map to one readable line; anything else is cut to its first line."""
+"""Short reasons: common statement errors map to one readable line; anything else says its type."""
 
 from __future__ import annotations
 
 import pytest
 
-from bricksmith.portal.reasons import MAX_REASON, one_line, short_reason
+from bricksmith.portal.reasons import short_reason
+from bricksmith.portal.work.source import WorkError
 
 NOT_FOUND = (
     "[TABLE_OR_VIEW_NOT_FOUND] The table or view `ws`.`mon`.`stability_status` cannot be found. Verify the spelling.\n"
@@ -12,15 +13,15 @@ NOT_FOUND = (
 )
 
 
-def test_a_missing_table_names_it_and_the_command_that_writes_it() -> None:
+def test_a_missing_table_names_the_command_that_writes_it() -> None:
     reason = short_reason(RuntimeError(NOT_FOUND), "stability")
-    assert reason == "table or view not found: ws.mon.stability_status; run `bricksmith monitor stability check`"
+    assert reason == "table or view not found; run `bricksmith monitor stability check`"
     assert "\n" not in reason
 
 
 def test_a_missing_table_of_another_panel_points_at_the_settings() -> None:
     reason = short_reason(RuntimeError(NOT_FOUND), "model-monitoring")
-    assert reason.startswith("table or view not found: ws.mon.stability_status; check that the monitor wrote it")
+    assert reason.startswith("table or view not found; check that the monitor wrote it")
 
 
 @pytest.mark.parametrize(
@@ -28,7 +29,7 @@ def test_a_missing_table_of_another_panel_points_at_the_settings() -> None:
     [
         (
             "PERMISSION_DENIED: User does not have SELECT on table `ws`.`mon`.`t`.\nmore",
-            "permission denied on ws.mon.t; ask the owner for access",
+            "permission denied; ask the owner for access",
         ),
         ("Insufficient privileges:\nforbidden", "permission denied; ask the owner for access"),
         (
@@ -47,14 +48,10 @@ def test_each_mapped_error_has_its_short_reason(message: str, expected: str) -> 
     assert short_reason(RuntimeError(message)) == expected
 
 
-def test_any_other_error_is_cut_to_its_first_line_and_length() -> None:
-    assert short_reason(ValueError("\n  first line  \nsecond line")) == "ValueError: first line"
-    long = short_reason(ValueError("x" * 500))
-    assert "\n" not in long
-    assert long.endswith("…")
-    assert len(long) <= len("ValueError: ") + MAX_REASON
-    assert short_reason(ValueError("")) == "ValueError"
-    assert one_line("") == ""
+def test_any_other_error_says_its_type_and_a_work_error_its_code() -> None:
+    assert short_reason(ValueError("\n  first line  \nsecond line")) == "ValueError"
+    assert short_reason(WorkError("work-timeout", "https://ana:s3cr3t@host")) == "WorkError (work-timeout)"
+    assert short_reason(WorkError("https://ana:s3cr3t@host")) == "WorkError (work-refused)"
 
 
 def test_a_cancelled_costs_statement_names_the_billing_query() -> None:

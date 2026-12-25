@@ -192,8 +192,8 @@ class Jobs(Panel):
         job_ids = {j["job_id"] for j in source.jobs()["jobs"]}
         try:
             return diagnose_run(source.workspace, run_id, job_ids=job_ids).to_dict()
-        except ValidationError as error:
-            raise Refused(404, str(error)) from None
+        except ValidationError:  # its text can quote the platform's answer
+            raise Refused(404, f"run {run_id} could not be read, or is not a run of this bundle's jobs") from None
 
     def read_runs(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
         """Return the recent runs of ``?job_id=``."""
