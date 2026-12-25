@@ -11,11 +11,11 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from bricksmith.portal.reasons import one_line
+from bricksmith.portal.work.days import age_of, day_of, start_of, today
 from bricksmith.portal.work.health import NOT_KNOWN, day
 from bricksmith.portal.work.models import (
     ActivityEvent,
@@ -87,6 +87,13 @@ def resolve_launcher(root: Path, env: Mapping[str, str] | None = None) -> list[s
 
 def _fail(code: str, message: str = "", cause: BaseException | None = None) -> NoReturn:
     raise WorkError(code, message) from cause
+
+
+def _age(row: Mapping[str, Any], service: object) -> int | None:
+    """Count the age from the row's ``date``: the launcher's own is of the UTC day, kept only for a row without one."""
+    sent = service.get("ageDays") if isinstance(service, dict) else None
+    counted = age_of(row.get("date"))
+    return counted if counted is not None else sent if isinstance(sent, int) else None
 
 
 def _slug(title: str) -> str:
@@ -220,15 +227,14 @@ class QuenchingCliSource:
         ranked = ranks.get(spec_id, {})
         found = counted.get(spec_id, NOT_COUNTED)
         counts: Mapping[str, int] = {} if isinstance(found, str) else found
-        age = (ranked.get("service") or {}).get("ageDays")
         return SpecSummary(
             id=spec_id,
-            title=str(row.get("title", "")),
+            title=str(row.get("title") or ranked.get("title") or ""),
             phase=str(row.get("phase", "plans")),
             stage=as_str(ranked.get("stage") or row.get("stage")),
             epic=as_str(row.get("epic")),
             is_epic="epic" in (row.get("workItemType"), row.get("level")),
-            records=tuple(str(r) for r in row.get("records") or ()),
+            records=tuple(f"spec:{name}" for name, value in (row.get("records") or {}).items() if value),
             rank=ranked.get("rank"),
             claim=claim_of(row),
             complexity=complexity_of(ranked) or complexity_of(row),
@@ -236,7 +242,7 @@ class QuenchingCliSource:
             tags=tags_of(row),
             owner=as_str(row.get("owner") or ranked.get("owner")),
             team=as_str(ranked.get("team") or row.get("team")),
-            age_days=age if isinstance(age, int) else None,
+            age_days=_age(row, ranked.get("service")),
             checked=counts.get("checked"),
             total=counts.get("total"),
             blocked=counts.get("blocked"),
@@ -275,9 +281,12 @@ class QuenchingCliSource:
         return {i: None if isinstance(found := counted.get(i, NOT_COUNTED), str) else found for i in spec_ids}
 
     def specs(self) -> list[SpecSummary]:
-        """List every open spec, with rank, stage and age from the ranking and the counts of its boxes."""
+        """List every open spec with its rank and stage from the ranking, its age and the counts of its boxes.
+
+        The full listing is read because the lean one and the ranking send no ``date``.
+        """
         with ThreadPoolExecutor(max_workers=1) as pool:
-            listing = pool.submit(self._read, ["list", "--lean"])
+            listing = pool.submit(self._read, ["list", "--full"])
             ranks = self._ranks()
             counted = self._counted(list(ranks))  # the ranking holds the open specs
             rows = listing.result().get("specs", [])
@@ -291,7 +300,6 @@ class QuenchingCliSource:
         counted = data.get("tasks")
         listed = counted.get("commits") if isinstance(counted, dict) else None
         commits = {str(t.get("id")): str(t.get("commit") or "") for t in listed or ()}
-        age = (data.get("service") or {}).get("ageDays")
         summary = SpecSummary(
             id=str(data["id"]),
             title=str(data.get("title", "")),
@@ -304,7 +312,7 @@ class QuenchingCliSource:
             tags=tags_of(data),
             owner=as_str(data.get("owner")),
             team=as_str(data.get("team")),
-            age_days=age if isinstance(age, int) else None,
+            age_days=_age(data, data.get("service")),
         )
         shown = self._read(["show", str(spec_id)], contract=False)
         ready = data.get("ready") or {}
@@ -478,11 +486,11 @@ class QuenchingCliSource:
         ]
 
     def deliveries(self, since: str) -> Deliveries:
-        """Read the archive events since ``since`` and keep the specs that were closed as done.
+        """Read the archive events since the start of the day ``since`` and keep the specs that were closed as done.
 
         The events do not say how a spec was closed or when it was created, so one listing of the store answers both.
         """
-        feed = self._read(["activity", "--since", since, "--kind", "archive", "--limit", str(ACTIVITY_LIMIT)])
+        feed = self._read(["activity", "--since", start_of(since), "--kind", "archive", "--limit", str(ACTIVITY_LIMIT)])
         last: dict[str, str] = {}
         for event in feed.get("events", []):
             spec, at = str(event.get("spec", "")), str(event.get("at", ""))
@@ -498,8 +506,8 @@ class QuenchingCliSource:
                 untold += 1
             elif str(row.get("phase")) != "archive":
                 continue  # restored since: not delivered
-            elif row.get("outcome") == "done" and day(at):
-                items.append(Delivery(spec, at[:10], day(row.get("date")), tags_of(row)))
+            elif row.get("outcome") == "done" and (delivered := day_of(at)):
+                items.append(Delivery(spec, delivered, day(row.get("date")), tags_of(row)))
             elif row.get("outcome") != "abandoned":
                 untold += 1
         return Deliveries(items=tuple(items), untold=untold, skipped=skipped, cut=cut)
@@ -518,9 +526,7 @@ class QuenchingCliSource:
         detail = self.spec(spec_id)
         if not detail.ready:
             _fail("work-not-ready", "missing sections: " + (", ".join(detail.missing) or "unknown"))
-        done = self._write(
-            ["record", str(spec_id), "approved", "--set", f"date={datetime.now(UTC).date()}", "--set", "by=human"]
-        )
+        done = self._write(["record", str(spec_id), "approved", "--set", f"date={today()}", "--set", "by=human"])
         return WriteResult(ok=True, spec_id=str(spec_id), detail=done)
 
     def rank(self, spec_id: str, *, before: str | None = None, after: str | None = None) -> WriteResult:

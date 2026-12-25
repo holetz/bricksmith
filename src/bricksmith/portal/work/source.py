@@ -70,7 +70,7 @@ class WorkSource(Protocol):
         ...
 
     def deliveries(self, since: str) -> Deliveries:
-        """Read the specs closed as done since the day ``since``."""
+        """Read the specs closed as done since the day ``since``, a local day as the dates of a spec are."""
         ...
 
     def capture(self, title: str, problem: str) -> WriteResult:
