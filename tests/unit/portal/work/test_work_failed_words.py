@@ -61,6 +61,13 @@ def test_a_refused_read_of_the_launcher_says_its_code_on_every_screen(
     assert SECRET not in shown + caplog.text
 
 
+def test_the_summaries_of_both_panels_say_the_code_when_the_launcher_cannot_start(tmp_path: Path) -> None:
+    work = QuenchingCliSource(tmp_path, launcher=[str(tmp_path / SECRET)])
+    registry, ctx = Registry([Tasks(work), Portfolio(work)]), PortalContext(tmp_path, PortalConfig())
+    said = [registry.summary(panel, ctx).reason for panel in registry.panels]
+    assert said == ["the summary failed: WorkError (work-launcher-failed)"] * 2
+
+
 def test_a_refused_write_keeps_the_message_of_the_launcher_without_the_secret(fake_cq: FakeCq, tmp_path: Path) -> None:
     message = f"section Problem is required; {QUOTED}"
     fake_cq.reply("discover", {"ok": False, "code": "sp-usage", "message": message}, code=2)

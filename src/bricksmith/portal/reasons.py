@@ -65,8 +65,11 @@ def provider_reason(error: BricksmithError) -> str:
 
 def short_reason(error: BaseException, panel: str = "") -> str:
     """Return one readable line for ``error``: a mapped reason for a common failure, else its type (and code)."""
-    from bricksmith.portal.work.source import WorkError, code_of  # noqa: PLC0415 - loaded where used
+    from bricksmith.app.guards import Refused  # noqa: PLC0415 - loaded where used
+    from bricksmith.portal.work.source import WorkError, code_of  # noqa: PLC0415
 
+    if isinstance(error, Refused) and isinstance(error.__cause__, WorkError):
+        error = error.__cause__  # a summary built from a read of its own panel: the refusal is only the wrapper
     name = type(error).__name__
     if isinstance(error, WorkError):
         return f"{name} ({code_of(error)})"

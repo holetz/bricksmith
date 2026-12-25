@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from bricksmith.app.guards import Refused
 from bricksmith.portal.reasons import short_reason
 from bricksmith.portal.work.source import WorkError
 
@@ -52,6 +53,13 @@ def test_any_other_error_says_its_type_and_a_work_error_its_code() -> None:
     assert short_reason(ValueError("\n  first line  \nsecond line")) == "ValueError"
     assert short_reason(WorkError("work-timeout", "https://ana:s3cr3t@host")) == "WorkError (work-timeout)"
     assert short_reason(WorkError("https://ana:s3cr3t@host")) == "WorkError (work-refused)"
+
+
+def test_a_refusal_never_says_its_text_and_one_of_the_work_source_says_its_code() -> None:
+    wrapped = Refused(422, "the specs could not be read (work-timeout)")
+    wrapped.__cause__ = WorkError("work-timeout", "https://ana:s3cr3t@host")
+    assert short_reason(wrapped) == "WorkError (work-timeout)"
+    assert short_reason(Refused(422, "https://ana:s3cr3t@host")) == "Refused"
 
 
 def test_a_cancelled_costs_statement_names_the_billing_query() -> None:
