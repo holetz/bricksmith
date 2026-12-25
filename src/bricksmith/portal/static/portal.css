@@ -174,7 +174,18 @@ code, kbd, pre { font-family: var(--mono); font-size: 12px; }
   background: var(--accent-chrome); color: var(--on-accent-chrome); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
 }
 .nav-toggle { display: none; }
-.notices { position: relative; flex: none; }
+.notices, .account { position: relative; flex: none; }
+/* neutral, not the accent: the account is neither the main action nor something waiting */
+.account-btn {
+  display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 1px solid var(--chrome-line);
+  border-radius: 50%; background: var(--chrome-active); color: var(--chrome-ink); font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.account-btn:hover { background: var(--chrome-field); }
+.top-menu.account-menu { width: min(240px, 92vw); }
+.account-menu dl { margin: 0; padding: 10px 14px 12px; }
+.account-menu dt { color: var(--muted); font-size: 11px; }
+.account-menu dd { margin: 0 0 8px; }
+.account-menu dd:last-child { margin-bottom: 0; }
 .top-menu {
   position: absolute; right: 0; top: 40px; width: min(360px, 92vw); background: var(--surface); color: var(--text);
   border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--lift); overflow: hidden;
@@ -445,10 +456,15 @@ a.kpi:hover { border-color: var(--control); color: var(--text); }
 .palette { width: min(560px, 92vw); border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--lift); overflow: hidden; }
 .palette input[type="search"] { width: 100%; height: 44px; padding: 0 14px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; }
 .palette input:focus-visible { outline-offset: -2px; }
-.palette ul { max-height: 60vh; margin: 0; padding: 6px; overflow-y: auto; list-style: none; }
+.palette-list { max-height: 60vh; padding: 6px; overflow-y: auto; }
+.palette ul { margin: 0; padding: 0; list-style: none; }
+.palette-head { padding: 8px 10px 4px; color: var(--muted); font-size: 11px; font-weight: 700; }
 .palette li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
 .palette li.active { background: var(--accent-soft); }
 .palette li.none { color: var(--muted); cursor: default; }
+.palette li .menu-age { max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.palette-notes { max-height: 22vh; overflow-y: auto; color: var(--muted); font-size: 12px; }
+.palette-notes p { padding: 6px 16px; border-top: 1px solid var(--line); }
 .dialog {
   display: flex; flex-direction: column; gap: 12px; width: min(520px, 92vw); max-height: 76vh; padding: 18px 20px; overflow-y: auto;
   border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--lift);

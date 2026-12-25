@@ -154,6 +154,20 @@ function Brand({ brand }) {
 
 const DOT = { critical: "dot-critical", attention: "dot-accent", running: "dot-accent", ok: "dot-ok" };
 
+// An open menu of the top bar closes on a press outside it and on Escape, which gives the focus back to its button.
+function useDismiss(open, setOpen) {
+  const box = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const away = (event) => { if (box.current && !box.current.contains(event.target)) setOpen(false); };
+    const keys = (event) => { if (event.key === "Escape") { setOpen(false); box.current.querySelector("button").focus(); } };
+    window.addEventListener("pointerdown", away);
+    window.addEventListener("keydown", keys);
+    return () => { window.removeEventListener("pointerdown", away); window.removeEventListener("keydown", keys); };
+  }, [open]);
+  return box;
+}
+
 function NoticesMenu({ inbox, waits, close }) {
   const { unread, cut, partial } = waits;
   const items = inbox.data ? inbox.data.items : [];
@@ -192,15 +206,7 @@ function useInbox(wanted, panels, tick) {
 // The items are read when the menu opens; until then the bell knows what the panels' summaries say.
 function Notices({ inbox, waits, open, setOpen }) {
   const { words, count } = waits;
-  const box = useRef(null);
-  useEffect(() => {
-    if (!open) return undefined;
-    const away = (event) => { if (box.current && !box.current.contains(event.target)) setOpen(false); };
-    const keys = (event) => { if (event.key === "Escape") { setOpen(false); box.current.querySelector("button").focus(); } };
-    window.addEventListener("pointerdown", away);
-    window.addEventListener("keydown", keys);
-    return () => { window.removeEventListener("pointerdown", away); window.removeEventListener("keydown", keys); };
-  }, [open]);
+  const box = useDismiss(open, setOpen);
   const press = () => {
     if (!open && inbox) inbox.reload(); // it is read already: show the newest
     setOpen(!open);
@@ -212,46 +218,164 @@ function Notices({ inbox, waits, open, setOpen }) {
     ${open && inbox ? html`<${NoticesMenu} inbox=${inbox} waits=${waits} close=${() => setOpen(false)} />` : null}</div>`;
 }
 
+// ---- account ---------------------------------------------------------------------------------------------------
+
+// The first letter of the first and of the last word of the name, or of the login before its "@"; "" when neither has a
+// letter or a digit.
+function initials(name, login) {
+  const words = (name || login.split("@")[0]).split(/[\s._-]+/).map((w) => w.match(/[\p{L}\p{N}]/u)).filter(Boolean)
+    .map((found) => found[0]);
+  return [words[0], words.length > 1 ? words[words.length - 1] : ""].join("").toUpperCase();
+}
+
+// Who is signed in, the CLI profile and how the portal reads. The login is shown here alone, to the person it names.
+function Account() {
+  const [open, setOpen] = useState(false);
+  const box = useDismiss(open, setOpen);
+  const found = useResource("/api/account", 0);
+  const data = found.data;
+  const name = data ? data.name.trim() : "";
+  const who = data ? name || data.login.trim() || "Name not known" : "";
+  const letters = data ? initials(name, data.login) : "";
+  const profile = data && data.profile;
+  const press = () => { if (!open && found.error) found.reload(); setOpen(!open); };
+  return html`<div class="account" ref=${box}>
+    <button type="button" class="account-btn" aria-expanded=${open} onClick=${press} data-test="account" title="Your account"
+      aria-label=${who ? "Account of " + who : "Account"}>${letters || html`<${Icon} name="user" size=${16} width=${2} />`}</button>
+    ${open ? html`<div class="top-menu account-menu" data-test="account-menu">
+      ${data ? html`<strong class="menu-title" data-test="account-name"><bdi>${who}</bdi></strong>
+        <dl><dt>CLI profile</dt><dd data-test="account-profile">${profile.state === "set" ? html`<bdi>${profile.name}</bdi>`
+          : profile.state === "wrong" ? "A wrong setting: check [portal] profile" : "Not set"}</dd>
+        <dt>Portal reads</dt><dd data-test="account-reads">${data.on_behalf_of
+          ? "On your behalf where a screen supports it; other screens use the portal's own identity" : "With its own identity"}</dd></dl>`
+        : html`<p role="status">${found.error ? "Your account could not be read." : "Reading your account…"}</p>`}
+    </div>` : null}</div>`;
+}
+
 // ---- palette ---------------------------------------------------------------------------------------------------
 
-function Palette({ panels, readOnly, close }) {
+// How many results one kind shows; the line under the list says how many more there are.
+const PER_KIND = 8;
+
+// The kinds /api/find answers, by the words for them and where one of their results opens.
+const KINDS = {
+  specs: {
+    title: "Open specs", noun: "open specs", href: (i) => link("tasks", "spec:" + i.id), side: (i) => "#" + i.id,
+    also: (i, q) => q === String(i.id) || q === "#" + i.id,
+  },
+  jobs: { title: "Jobs", noun: "jobs", href: () => link("jobs"), side: () => "" },
+  datasets: {
+    title: "Monitored datasets", noun: "datasets", side: (i) => i.note,
+    // a name with half a character in it has no address: its stand-in keeps the link from failing
+    href: (i) => (i.name ? link("stability", i.name.toWellFormed() + "~series") : link("stability")),
+  },
+};
+
+// Names are compared as they are read: without the spaces around them, one space where there are more, in either case.
+const words = (text) => String(text).normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+
+// What the line under the list says of one kind that was not read whole, or "".
+function notRead(kind) {
+  const { noun } = KINDS[kind.kind];
+  const Noun = noun[0].toUpperCase() + noun.slice(1);
+  if (kind.read === "no") return `${Noun} were not read yet.`;
+  if (kind.read === "failed") return `${Noun} could not be read.`;
+  if (kind.read === "unset") return `${Noun} are not set up in this project.`;
+  if (kind.read === "wrong") return `${Noun} were not read: a setting is wrong.`;
+  return [kind.behind ? `The last read of ${noun} failed, so they may be out of date.` : "",
+    kind.cap ? `Only the first ${kind.cap} ${noun} were read.` : ""].filter(Boolean).join(" ");
+}
+
+function Palette({ panels, readOnly, read, close }) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const input = useRef(null);
+  const box = useRef(null);
+  // What the server keeps of the specs, jobs and datasets: asked when the palette opens and when the panel list moved,
+  // never for a keystroke. Typing filters what arrived.
+  const kept = useResource("/api/find", 0);
+  const seen = useRef(read);
+  useEffect(() => { if (seen.current !== read) { seen.current = read; kept.reload(); } }, [read]);
   // before paint: no keystroke is lost; on close the focus goes back to where it was
   useLayoutEffect(() => {
     const before = document.activeElement;
     if (input.current) input.current.focus();
     return () => { if (before && before.isConnected && typeof before.focus === "function") before.focus(); };
   }, []);
-  const found = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return panels.flatMap((p) => p.links.filter((l) => !(l.create && (readOnly || p.summary.reason))).map((l) => ({
-      id: p.id + (l.view ? "-" + l.view : ""), panel: p.id, title: l.title, text: l.view ? "" : p.summary.reason || p.summary.text,
-      group: SECTION_TITLES[p.section] || p.section, href: link(p.id, l.view), words: `${p.title} ${p.id} ${p.section}`,
-    }))).filter((e) => !q || `${e.title} ${e.group} ${e.words}`.toLowerCase().includes(q));
-  }, [query, panels, readOnly]);
+  const q = words(query);
+  const kinds = kept.data ? kept.data.kinds.filter((k) => KINDS[k.kind]) : [];
+  const screens = useMemo(() => panels.flatMap((p) => p.links.filter((l) => !(l.create && (readOnly || p.summary.reason))).map((l) => ({
+    panel: p.id, title: l.title, text: l.view ? "" : p.summary.reason || p.summary.text, side: SECTION_TITLES[p.section] || p.section,
+    href: link(p.id, l.view), words: words(`${l.title} ${SECTION_TITLES[p.section] || p.section} ${p.title} ${p.id} ${p.section}`),
+  }))), [panels, readOnly]);
+  const groups = [{ kind: "screens", title: "Screens", matches: screens.filter((e) => !q || e.words.includes(q)), cap: 0 }];
+  if (q) {
+    for (const k of kinds.filter((k) => k.read === "yes")) {
+      const about = KINDS[k.kind];
+      groups.push({
+        kind: k.kind, title: about.title, noun: about.noun, cap: k.cap,
+        matches: k.items.filter((i) => words(i.name).includes(q) || Boolean(about.also && about.also(i, q))).map((i) => ({
+          panel: k.panel, title: i.name.trim() || "(no name)", text: "", side: about.side(i), href: about.href(i),
+        })),
+      });
+    }
+  }
+  // the screens with nothing typed are the whole of the navigation, never cut
+  const shown = groups.map((g) => ({ ...g, shown: q ? g.matches.slice(0, PER_KIND) : g.matches })).filter((g) => g.shown.length);
+  const found = shown.flatMap((g) => g.shown);
+  const at = Math.min(index, found.length - 1);
+  useEffect(() => {
+    const active = document.getElementById("palette-" + at);
+    if (active) active.scrollIntoView({ block: "nearest" });
+  }, [at]);
+  const more = shown.filter((g) => g.matches.length > g.shown.length);
+  const unread = kinds.map((k) => ({ ...k, note: notRead(k) })).filter((k) => k.note);
+  const whole = Boolean(kept.data) && !kept.error && !unread.length;
   const go = (entry) => { if (entry) { location.hash = entry.href; close(); } };
+  // Tab goes round the field and the links under the list: the dialog traps focus.
+  const tab = (event) => {
+    const stops = [input.current, ...box.current.querySelectorAll("a[href]")];
+    const next = stops[(stops.indexOf(document.activeElement) + (event.shiftKey ? -1 : 1) + stops.length) % stops.length];
+    event.preventDefault();
+    next.focus();
+  };
   const keys = (event) => {
     if (event.key === "Escape") { event.preventDefault(); close(); }
-    else if (event.key === "ArrowDown") { event.preventDefault(); setIndex((i) => Math.min(i + 1, found.length - 1)); }
-    else if (event.key === "ArrowUp") { event.preventDefault(); setIndex((i) => Math.max(i - 1, 0)); }
-    else if (event.key === "Enter") { event.preventDefault(); go(found[index]); }
-    else if (event.key === "Tab") { event.preventDefault(); } // the input is the only stop: the dialog traps focus
+    else if (event.key === "Tab") tab(event);
+    else if (event.target !== input.current) return;
+    else if (event.key === "ArrowDown") { event.preventDefault(); setIndex(Math.max(Math.min(at + 1, found.length - 1), 0)); }
+    else if (event.key === "ArrowUp") { event.preventDefault(); setIndex(Math.max(at - 1, 0)); }
+    else if (event.key === "Enter") { event.preventDefault(); go(found[at]); }
+  };
+  let n = -1;
+  const option = (e) => {
+    n += 1;
+    const i = n;
+    return html`<li role="option" id=${"palette-" + i} aria-selected=${i === at} data-panel=${e.panel} key=${e.href + i}
+        class=${i === at ? "active" : ""} onClick=${() => go(e)} onMouseEnter=${() => setIndex(i)}>
+      <span class="menu-text"><strong><bdi>${e.title}</bdi></strong>${e.text ? html`<span>${e.text}</span>` : null}</span>
+      <span class="menu-age"><bdi>${e.side}</bdi></span></li>`;
   };
   return html`<div class="palette-backdrop" onClick=${(e) => { if (e.target === e.currentTarget) close(); }}>
-    <div class="palette" role="dialog" aria-modal="true" aria-label="Go to a panel" data-test="palette">
-      <input ref=${input} type="search" placeholder="Search screens…" aria-label="Go to a panel" value=${query}
+    <div class="palette" role="dialog" aria-modal="true" aria-label="Search" data-test="palette" ref=${box} onKeyDown=${keys}>
+      <input ref=${input} type="search" placeholder="Search screens, specs, jobs and datasets…" aria-label="Search" value=${query}
         role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"
-        aria-activedescendant=${found[index] ? "palette-" + found[index].id : undefined}
-        onInput=${(e) => { setQuery(e.target.value); setIndex(0); }} onKeyDown=${keys} />
-      <ul role="listbox" id="palette-list" aria-label="Panels">
-        ${found.length ? found.map((e, i) => html`<li role="option" id=${"palette-" + e.id} aria-selected=${i === index} data-panel=${e.panel}
-            key=${e.id} class=${i === index ? "active" : ""} onClick=${() => go(e)} onMouseEnter=${() => setIndex(i)}>
-            <span class="menu-text"><strong>${e.title}</strong>${e.text ? html`<span>${e.text}</span>` : null}</span>
-            <span class="menu-age">${e.group}</span></li>`)
-          : html`<li class="none" role="option" aria-disabled="true">No panel matches.</li>`}
-      </ul>
+        aria-activedescendant=${found[at] ? "palette-" + at : undefined}
+        onInput=${(e) => { setQuery(e.target.value); setIndex(0); }} />
+      <div class="palette-list" role="listbox" id="palette-list" aria-label="Results">
+        ${shown.map((g) => html`<div role="group" aria-label=${g.title} data-kind=${g.kind} key=${g.kind}>
+          <div class="palette-head" aria-hidden="true">${g.title}</div><ul role="presentation">${g.shown.map(option)}</ul></div>`)}
+        ${found.length ? null : html`<ul role="presentation"><li class="none" role="option" aria-disabled="true">${
+          whole ? "Nothing matches." : "Nothing matches in what was searched."}</li></ul>`}
+      </div>
+      <div class="palette-notes" role="status">
+        ${more.map((g) => html`<p key=${"more-" + g.kind} data-test="palette-more">${g.cap ? "At least " : ""}${g.matches.length} ${g.noun || "screens"} match; the first ${g.shown.length} are shown.</p>`)}
+        ${unread.map((k) => html`<p key=${k.kind} data-test="palette-note" data-kind=${k.kind}>${k.note}${" "}
+          <a href=${link(k.panel)} onClick=${close}>Open ${k.title}</a></p>`)}
+        ${kept.data ? null : html`<p data-test="palette-pending">${kept.error
+          ? "Specs, jobs and datasets could not be searched." : "Looking up specs, jobs and datasets…"}</p>`}
+        ${kept.data && kept.error ? html`<p data-test="palette-behind">The last search read failed, so results may be out of date.</p>` : null}
+      </div>
     </div></div>`;
 }
 
@@ -375,11 +499,12 @@ function App() {
         onClick=${() => setMenu(!menu)}><${Icon} name="menu" size=${18} /></button>
       <${Brand} brand=${data ? data.brand : null} />
       <div class="top-search"><button type="button" class="top-field" onClick=${() => setPalette(true)} data-test="open-palette"
-        aria-keyshortcuts="Control+K Slash"><${Icon} name="search" size=${15} width=${2} /><span>Search screens…</span><kbd>CTRL + K</kbd></button></div>
+        aria-keyshortcuts="Control+K Slash"><${Icon} name="search" size=${15} width=${2} /><span>Search screens, specs, jobs and datasets…</span><kbd>CTRL + K</kbd></button></div>
       <${Notices} inbox=${inbox} waits=${waits} open=${notices} setOpen=${setNotices} />
       ${list.some((p) => p.id === "help") ? html`<a class="top-btn" href="#/help" aria-label="Help" title="Help and shortcuts"><${Icon} name="help" size=${18} /></a>` : null}
       <button type="button" class="top-btn" onClick=${toggle} data-test="theme" title=${theme === "dark" ? "Light theme" : "Dark theme"}
         aria-label=${theme === "dark" ? "Use the light theme" : "Use the dark theme"}><${Icon} name=${theme === "dark" ? "sun" : "moon"} size=${18} /></button>
+      <${Account} />
     </header>
     <div class="layout">
       ${data ? html`<${Nav} data=${data} current=${current} view=${route.view} open=${menu}
@@ -393,7 +518,7 @@ function App() {
       aria-controls="assistant-drawer" data-test="assistant-open" aria-label=${assistant ? "Close the assistant" : "Open the assistant"}
       title="Assistant: ask about this screen"><${Icon} name=${assistant ? "chevron" : "chat"} size=${24} width=${2} /></button>` : null}
     ${assistant && data ? html`<${Assistant} panel=${current} view=${route.view} close=${() => setAssistant(false)} />` : null}
-    ${palette && data ? html`<${Palette} panels=${list} readOnly=${data.read_only} close=${() => setPalette(false)} />` : null}`;
+    ${palette && data ? html`<${Palette} panels=${list} readOnly=${data.read_only} read=${panels.data} close=${() => setPalette(false)} />` : null}`;
 }
 
 const root = document.getElementById("root");

@@ -148,13 +148,19 @@ def framed(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
 def test_no_route_widens_the_page_or_scrolls_it(page: Page, width: int) -> None:
     page.page.set_viewport_size({"width": width, "height": 700})
     page.sign_in("#/kit")
-    for route in ("#/kit/states", "#/help", "#/warehouse", "#/kit"):
+    for route, title in (
+        ("#/kit/states", "States"),
+        ("#/help", "Help"),
+        ("#/warehouse", "Warehouse usage"),
+        ("#/kit", "Jobs"),
+    ):
         page.page.evaluate("document.querySelector('.content').scrollTop = 400")
         page.page.goto(f"{page.portal.url}/{route}")
         screen = page.page.locator("[data-test=screen]")
         expect(screen).to_have_attribute("data-panel", route.split("/")[1])
         page.ready()
-        expect(page.page.locator("[data-test=announce]")).not_to_be_empty()
+        # this route's own announcement: the effect that writes it has put the content back to its top
+        expect(page.page.locator("[data-test=announce]")).to_have_text(f"Opened {title}")
         assert page.page.evaluate("document.querySelector('.content').scrollTop") == 0
         assert page.page.evaluate("document.querySelector('.top').offsetHeight") == 48
         assert page.page.evaluate("document.querySelector('.side').offsetWidth") == 212
