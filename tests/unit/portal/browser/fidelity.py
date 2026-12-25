@@ -68,6 +68,7 @@ from tests.unit.portal.test_portal_genie import FakeApi
 from tests.unit.portal.test_portal_genie import FakeWork as Captures
 from tests.unit.portal.test_portal_jobsource import NOW as JOBS_NOW
 from tests.unit.portal.test_portal_jobsource import Jobs as FakeJobs
+from tests.unit.portal.test_portal_jobsource import run
 from tests.unit.portal.test_portal_models import CHURN, SCOPE, FakeClient, fake_client
 from tests.unit.portal.test_portal_portfolio import NODES
 from tests.unit.portal.test_portal_runplan import log_run, plan_of, two_workers, write_tasks
@@ -173,6 +174,7 @@ class LongStability(FakeStability):
         self._status.append(
             {**self._status[1], "dataset": LONG_DATASET, "status": "yellow", "yellow": 1, "open_alerts": 1}
         )
+        self.judge(1, domain=stretch("Living collections"))
         self.judge(0, open_alerts=3)  # the status rows count what the queue lists, as the real tables do
         self.add_alert("orders", "orders|country|psi|long", column="country", metric="psi", message=stretch("country"))
         self.add_alert(
@@ -225,6 +227,9 @@ class LongSessions(SeedSessions):
 
 def _jobs() -> Jobs:
     fake = FakeJobs()
+    today = datetime.now(UTC)  # Home shows the day of the browser, which has the real clock
+    fake.runs[1].insert(0, run(12, 1, "TERMINATED", "SUCCESS", (JOBS_NOW - today) / timedelta(hours=1)))
+    fake.runs[1][0].end_time = fake.runs[1][0].start_time
     for job in fake.jobs:
         job.settings.name = stretch(job.settings.name)
         job.creator_user_name = f"{stretch('germination', glue='.')[:60]}@example.com"

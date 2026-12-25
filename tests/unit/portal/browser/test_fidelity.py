@@ -75,6 +75,13 @@ def test_the_status_rows_of_the_fixture_count_the_alerts_of_its_queue() -> None:
     assert sum(r["open_alerts"] for r in fake.status()) == len(fake.alerts()) == 4
 
 
+def test_home_has_every_block_of_the_kept_answers(walker: Page) -> None:
+    open_route(walker, "home", "")
+    for block in ("next", "events", "health", "next-notes"):
+        expect(walker.page.locator(f"[data-test={block}]")).to_be_visible()
+    expect(walker.page.locator("[data-test=health] tbody tr")).to_have_count(3)
+
+
 CASES = [(panel, view) for panel, views in ROUTES.items() for view in views]
 
 

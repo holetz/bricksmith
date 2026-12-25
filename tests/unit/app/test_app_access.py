@@ -7,7 +7,16 @@ import logging
 
 import pytest
 
-from bricksmith.app.access import Access, Identity, audit, parse_role_groups, permission_denied, require
+from bricksmith.app.access import (
+    Access,
+    Groups,
+    Identity,
+    audit,
+    parse_role_groups,
+    permission_denied,
+    require,
+    shown_name,
+)
 from bricksmith.app.guards import Refused
 from bricksmith.errors import UsageError
 
@@ -45,6 +54,17 @@ def test_the_highest_mapped_role_wins_and_unmapped_users_are_refused() -> None:
     with pytest.raises(Refused) as refused:
         _roles(["other"]).identity("u", "t", on_behalf_of=True)
     assert refused.value.status == 403 and "no group" in refused.value.message
+
+
+def test_the_display_name_of_the_answer_with_the_groups_is_the_persons_name() -> None:
+    who = _roles(Groups(["v"], display_name="Ana Moss")).identity("ana.moss@x", "t", on_behalf_of=True)
+    assert (who.email, who.role, who.name) == ("ana.moss@x", "viewer", "Ana Moss")
+    assert _roles(["v"]).identity("ana.moss@x", "t", on_behalf_of=True).name == ""
+
+
+@pytest.mark.parametrize("name", [None, "", "  ", "ana.moss@x", "bo@y", "Ana.Moss", "ANA.MOSS@X"])
+def test_an_email_or_a_login_is_never_a_name(name: str | None) -> None:
+    assert shown_name(name, "ana.moss@x") == ""
 
 
 def test_roles_need_the_group_lookup_and_a_failed_lookup_is_a_refusal() -> None:

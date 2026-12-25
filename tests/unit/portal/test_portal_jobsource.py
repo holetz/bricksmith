@@ -333,3 +333,21 @@ def test_one_read_lists_once_and_run_as_asks_for_one_job_of_the_bundle(source: J
     assert source.run_as(1) == "loader@example.com"
     assert source.run_as(3) is None  # another bundle's job
     assert fake.calls == ["get", "get"]
+
+
+def test_every_run_read_of_the_window_is_kept_for_the_day(source: JobsSource) -> None:
+    recent = source.jobs()["recent"]
+    assert recent["since"] == "2026-03-03T10:00:00+00:00"
+    assert recent["floors"] == []
+    assert [(r["job"], r["run_id"], r["state"]) for r in recent["runs"]] == [
+        ("Daily load", 11, "failed"), ("Hourly refresh", 21, "running"),
+    ]  # fmt: skip
+    assert recent["runs"][0]["started"] == "2026-03-04T08:00:00+00:00"
+    assert recent["runs"][0]["ended"] == "2026-03-04T08:05:00+00:00"
+
+
+def test_a_job_with_more_runs_than_are_read_says_from_when_they_are_known() -> None:
+    found = _one([run(n, 1, "TERMINATED", "SUCCESS", n / 20) for n in range(1, 300)])["recent"]
+    assert len(found["runs"]) == RUNS_READ  # more than the five each job shows
+    oldest = (NOW - timedelta(hours=RUNS_READ / 20)).isoformat(timespec="seconds")
+    assert [f["since"] for f in found["floors"]] == [oldest]

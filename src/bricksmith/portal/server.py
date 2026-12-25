@@ -34,10 +34,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from bricksmith.app.access import Access, Identity, audit, require
+from bricksmith.app.access import Access, Identity, audit, require, shown_name
 from bricksmith.app.cache import READ_AGAIN, Key, Presses, ReadCache
 from bricksmith.app.guards import Guards, Refused, reply
 from bricksmith.portal import brand
+from bricksmith.portal.answers import Answers
 from bricksmith.portal.panel import SECTIONS, Partial, PortalContext
 from bricksmith.portal.registry import Registry, Unavailable
 from bricksmith.portal.session import LocalSession, Session
@@ -81,6 +82,16 @@ def _local_user() -> str:
         return "local"
 
 
+def _local_name(login: str) -> str:
+    """Return the full name the operating system holds for ``login`` (``""`` for none, as on Windows)."""
+    try:
+        import pwd  # noqa: PLC0415 - not on Windows
+
+        return shown_name(pwd.getpwnam(login).pw_gecos.partition(",")[0], login)
+    except (ImportError, KeyError):
+        return ""
+
+
 class Portal:
     """Resolve the caller of a request and answer the routes over the registry."""
 
@@ -98,12 +109,15 @@ class Portal:
         """Bind the panels, the project, the settings, the mode, the access rules and the cache."""
         self.registry, self.project, self.config = registry, project, config
         self.on_behalf_of, self.access, self.read_only, self.cache = on_behalf_of, access or Access(), read_only, cache
-        self.local = Identity(self.access.local_author or _local_user())
+        author, login = self.access.local_author, _local_user()
+        self.local = Identity(author) if author else Identity(login, name=_local_name(login))
         #: What panels that mount an application share between them (one cache, one factory), by key.
         self.shared: dict[str, Any] = {}
         #: Every panel's summary, computed concurrently under a deadline and cached per identity.
         self.summaries = Summaries(registry)
         self._presses = Presses()
+        #: The last answer of the panels that Home shows without a read of its own, per identity.
+        self.answers = Answers()
 
     def caller(self, request: "Request", role: str = "viewer") -> PortalContext:
         """Authorize the request for ``role`` and return the panels' context for this caller."""
@@ -127,6 +141,7 @@ class Portal:
             role=who.role,
             token=token,
             extras={"read_only": self.read_only},
+            answers=self.answers,
         )
 
     def _asked_again(self, request: "Request", ctx: PortalContext, panel_id: str) -> bool:
@@ -168,6 +183,7 @@ class Portal:
         found = self.summaries.collect(ctx, self.summaries.panels_wait)
         return {
             "project": self.project.name,
+            "person": request.state.identity.name,
             "brand": self.brand(),
             "sections": list(SECTIONS),
             "refresh_seconds": self.config.refresh_seconds,

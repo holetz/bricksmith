@@ -305,8 +305,15 @@ def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
     Else ``ok`` when some entity is green, and ``unknown`` when nothing was judged, the alerts or the
     proposals could not be read, or an errors count is no number. The entities no rule judged are counted in the text.
     """
-    rows = entities(kind, operations(ctx, kind).status())
-    items = waiting(ctx, kind, panel)
+    kept: list[Any] = []
+
+    def read() -> dict[str, Any]:
+        rows = operations(ctx, kind).status()
+        kept.extend((entities(kind, rows), waiting(ctx, kind, panel)))
+        return _health(rows, *kept) if kind == "stability" else {}
+
+    ctx.answers.run(panel, ctx.identity, read)
+    rows, items = kept
     red = sum(r["state"] == "critical" for r in rows)
     yellow = sum(r["state"] == "attention" for r in rows)
     proposals = sum(i.kind == "proposal" for i in items)
@@ -326,6 +333,24 @@ def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
     text += ", alerts not read" if "unread:alerts" in missing else ""
     text += ", limit proposals not read" if "unread:proposals" in missing else ""
     return Summary(state, len(items), text, source, partial=unread)
+
+
+def _health(rows: list[dict[str, Any]], shown: list[dict[str, Any]], items: list[InboxItem]) -> dict[str, Any]:
+    """Return what Home shows of the datasets: the domain, the state and the open alerts of each.
+
+    The state is the one the summary counts: a critical alert that is open makes its dataset critical whatever its light
+    says, and with the alerts not read no dataset is known to be well.
+    """
+    alerts = [i.id for i in items if i.kind == "alert"]
+    unread = any(i.id == "unread:alerts" for i in items)
+    datasets = []
+    for row, seen in zip(rows, shown, strict=True):
+        alerted = any(i.startswith(f"alert:{seen['name']}:") for i in alerts)
+        state = "critical" if alerted else seen["state"]
+        state = "unknown" if unread and state == "ok" else state
+        opened = _number(row.get("open_alerts"))
+        datasets.append({"domain": str(row.get("domain") or "").strip(), "state": state, "open_alerts": opened})
+    return {"datasets": datasets, "alerts_unread": unread}
 
 
 def read_status(ctx: PortalContext, kind: str) -> dict[str, Any]:

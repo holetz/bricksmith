@@ -444,3 +444,35 @@ def test_the_apps_stylesheet_is_scoped_to_one_element_and_linked_not_inlined(
     assert monitoring.scoped_css(":root { --a: 1; }\nbody { margin: 0; }\n.x { y: z; }") == (
         "\n.mon {\n& { --a: 1; }\n& { margin: 0; }\n.x { y: z; }\n}\n"
     )
+
+
+def test_the_summary_keeps_the_domain_the_state_and_the_open_alerts_of_each_dataset(
+    tmp_path: Path, portal_monitoring_sql: Sql, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = [
+        {"dataset": "orders", "status": "green", "open_alerts": "2", "domain": "Seeds"},  # a critical alert is open
+        {"dataset": "ledger", "status": "green", "open_alerts": 0, "domain": " Beds "},
+        {"dataset": "tools", "status": None, "open_alerts": None, "domain": None},
+    ]
+    monkeypatch.setattr(Operations, "status", lambda _self: rows)
+    ctx = _ctx(tmp_path)
+    STABILITY.summary(ctx)
+    kept = ctx.answers.peek("stability", ctx.identity)
+    assert kept is not None and kept.value == {
+        "datasets": [
+            {"domain": "Seeds", "state": "critical", "open_alerts": 2},
+            {"domain": "Beds", "state": "ok", "open_alerts": 0},
+            {"domain": "", "state": "unknown", "open_alerts": None},
+        ],
+        "alerts_unread": False,
+    }
+
+    def refused(_self: Operations) -> list[dict[str, Any]]:
+        message = "no"
+        raise MonitorError(message)
+
+    monkeypatch.setattr(Operations, "alerts", refused)
+    STABILITY.summary(ctx)
+    kept = ctx.answers.peek("stability", ctx.identity)
+    assert kept is not None and kept.value["alerts_unread"]
+    assert [d["state"] for d in kept.value["datasets"]] == ["unknown"] * 3  # no dataset is known to be well

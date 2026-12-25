@@ -21,15 +21,24 @@ PAGE = 100
 class JobsApi:
     """The paths of the Jobs API that the portal reads, over ``jobs`` (name, bundle and number of tasks of each)."""
 
-    def __init__(self, jobs: dict[int, tuple[str, str, int]], *, refused: tuple[int, ...] = ()) -> None:
-        """Keep the jobs and the ids whose ``jobs/get`` is refused."""
-        self.jobs, self.refused = jobs, refused
+    def __init__(
+        self,
+        jobs: dict[int, tuple[str, str, int]],
+        *,
+        refused: tuple[int, ...] = (),
+        schedules: dict[int, dict[str, str]] | None = None,
+        runs: dict[int, list[dict[str, Any]]] | None = None,
+    ) -> None:
+        """Keep the jobs, the ids whose ``jobs/get`` is refused and, by job, the schedule and runs the API sends."""
+        self.jobs, self.refused, self.schedules, self.runs = jobs, refused, schedules or {}, runs or {}
         self.requests: list[str] = []
 
     def _job(self, job_id: int, *, tasks: bool) -> dict[str, Any]:
         name, bundle, count = self.jobs[job_id]
         path = f"/Workspace/Users/u/.bundle/{bundle}/dev/state/metadata.json"
         settings: dict[str, Any] = {"name": name, "deployment": {"kind": "BUNDLE", "metadata_file_path": path}}
+        if job_id in self.schedules:
+            settings["schedule"] = self.schedules[job_id]
         if tasks:
             settings["tasks"] = [{"task_key": f"t{n}", "python_wheel_task": {}} for n in range(min(count, PAGE))]
         return {"job_id": job_id, "settings": settings, "has_more": tasks and count > PAGE}
@@ -46,7 +55,7 @@ class JobsApi:
             expand = str(query.get("expand_tasks", "")).lower() == "true"
             return 200, {"jobs": [self._job(job_id, tasks=expand) for job_id in self.jobs]}
         if path == "runs/list":
-            return 200, {"runs": []}
+            return 200, {"runs": self.runs.get(int(query["job_id"]), [])}
         job_id = int(query["job_id"])
         if job_id in self.refused:
             return 403, {"error_code": "PERMISSION_DENIED", "message": "no permission on this job"}
