@@ -170,8 +170,7 @@ class Costs(Panel):
         found = kept[1]
         return Partial(
             stored=True, days=found["days"], generated=found["generated"], job_ids=found["job_ids"],
-            jobs_with_usage=found["jobs_with_usage"],
-            by_job=[{"job_id": j["job_id"], "dbus": j["dbus"]} for j in found["by_job"]],
+            usage=found["usage"],
         )  # fmt: skip
 
     def summary(self, ctx: PortalContext) -> Summary:

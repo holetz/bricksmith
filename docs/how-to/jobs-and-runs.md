@@ -202,7 +202,7 @@ parameters with their defaults and its DBU of the last 30 days.
 - **Run as** takes a `jobs.get` of the opened job, asked when it is opened and on *Read again*. The list itself asks for
   no job one by one, so a job over 100 tasks or one you may not read in full does not add requests or break the list.
 - **DBU** is read from the answer the Costs panel keeps, with the time it was read. Opening Jobs starts no billing
-  statement. A job outside the 20 costliest says so.
+  statement. Every job that read covered shows its own DBU, also one that Costs does not list.
 - **A parameter** whose name looks like a secret shows its name only, on the screen and in the panel's answer, and a
   secret recognised inside another default is masked, by the [redaction rule](operations.md) events follow.
 

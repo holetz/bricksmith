@@ -353,7 +353,7 @@ export function Tabs({ label, tabs, current, onPick, ...rest }) {
 // A dense table. `columns` is [{key, label, num?, className?, render?(row)}]; `rowKey(row)` identifies a row. With
 // `onPick` the first cell is a button that chooses the row and `selected` marks it. `rowProps(row)` adds attributes
 // (data-test and the like), `foot` is a quiet last line and `wide` scrolls the table instead of squeezing it.
-export function Table({ columns, rows, rowKey, selected, onPick, rowProps, caption, foot, empty = "Nothing here yet.", wide, ...rest }) {
+export function Table({ columns, rows, rowKey, selected, onPick, rowProps, caption, foot, empty = "Nothing here yet.", wide, group, ...rest }) {
   const cell = (column, row, first) => {
     const value = column.render ? column.render(row) : row[column.key];
     return first && onPick ? html`<button type="button" class="row-pick" aria-pressed=${selected === rowKey(row)}
@@ -363,8 +363,12 @@ export function Table({ columns, rows, rowKey, selected, onPick, rowProps, capti
   return html`<div class="scroll-x"><table class=${"table" + (wide ? " table-wide" : "")} ...${rest}>
       ${caption ? html`<caption class="sr-only">${caption}</caption>` : null}
       <thead><tr>${columns.map((c) => html`<th scope="col" class=${face(c)}>${c.label}</th>`)}</tr></thead>
-      <tbody>${rows.map((row) => html`<tr key=${rowKey(row)} class=${selected !== undefined && selected === rowKey(row) ? "selected" : undefined}
-        ...${rowProps ? rowProps(row) : {}}>${columns.map((c, i) => html`<td class=${face(c)}>${cell(c, row, i === 0)}</td>`)}</tr>`)}
+      <tbody>${rows.flatMap((row, at) => [
+        // a heading row where `group(row)` changes from the row before: the parts of one table, told apart
+        group && group(row) && (!at || group(rows[at - 1]) !== group(row))
+          ? html`<tr key=${"group " + group(row)} class="group"><th scope="colgroup" colspan=${columns.length}>${group(row)}</th></tr>` : null,
+        html`<tr key=${rowKey(row)} class=${selected !== undefined && selected === rowKey(row) ? "selected" : undefined}
+        ...${rowProps ? rowProps(row) : {}}>${columns.map((c, i) => html`<td class=${face(c)}>${cell(c, row, i === 0)}</td>`)}</tr>`])}
         ${rows.length ? null : html`<tr><td class="none" colspan=${columns.length}>${empty}</td></tr>`}</tbody>
     </table></div>${foot ? html`<p class="table-foot">${foot}</p>` : null}`;
 }

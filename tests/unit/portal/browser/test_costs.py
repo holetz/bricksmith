@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import socket
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
@@ -134,7 +134,7 @@ def test_the_screen_shows_kpis_tables_charts_and_the_over_budget_alert_in_text(p
     expect(page.page.locator("[data-test=daily-chart] canvas")).to_be_visible()
     expect(page.page.locator("[data-test=burn-cost] canvas")).to_be_visible()
     expect(page.page.locator("[data-test=daily-table] tbody tr")).to_have_count(4)
-    jobs = page.page.locator("[data-test=top-jobs] tbody tr")
+    jobs = page.page.locator("[data-test=top-jobs] tbody tr[data-job]")
     expect(jobs).to_have_count(2)
     expect(jobs.first).to_contain_text("load_orders", use_inner_text=True)
     expect(jobs.first).to_contain_text("23.80 USD", use_inner_text=True)
@@ -322,6 +322,115 @@ def test_without_a_budget_the_screen_says_how_to_declare_one(page: Page) -> None
     assert page.console == []
 
 
+CHART = "[data-test=daily-chart]"
+AXIS = """() => {
+  const option = window.echarts.getInstanceByDom(document.querySelector("[data-test=daily-chart]")).getOption();
+  return option.xAxis[0].data.map((day, i) => [day, option.series[0].data[i]]);
+}"""
+
+
+def _day(day: str, job: str = "11", currency: str | None = "USD") -> dict[str, object]:
+    priced = currency is not None
+    return {
+        "day": day, "job_id": job, "currency": currency, "dbus": "2", "cost": "3" if priced else "0",
+        "unpriced_dbus": "0" if priced else "2",
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("used", "idle"),
+    [(["2026-11-11"], 29), (["2026-12-10"], 29), (["2026-11-11", "2026-11-30", "2026-12-01", "2026-12-10"], 26)],
+    ids=["first-day", "last-day", "across-a-month"],
+)
+def test_the_chart_holds_every_day_of_the_window_and_leaves_the_idle_ones_empty(
+    page: Page, costs_served: Portal, used: list[str], idle: int
+) -> None:
+    costs_served.sql.daily = [_day(day) for day in used]
+    page.sign_in("#/costs")
+    page.page.wait_for_selector(f"{CHART} canvas")
+    axis = page.page.evaluate(AXIS)
+    window = [(date(2026, 11, 11) + timedelta(days=n)).isoformat()[5:] for n in range(30)]
+    assert [day for day, _ in axis] == window
+    assert {day: value for day, value in axis if value is not None} == {day[5:]: 3 for day in used}
+    expect(page.page.locator(CHART)).to_have_attribute(
+        "aria-label", f"Spend per day, 2026-11-11 to 2026-12-10; {idle} days had no usage billed."
+    )
+    page.page.locator("[data-test=costs] details summary").first.click()
+    expect(page.page.locator("[data-test=daily-table] tbody tr")).to_have_count(len(used))
+    assert page.console == []
+
+
+@pytest.mark.parametrize("zone", ["America/New_York", "Pacific/Auckland"])
+def test_a_clock_change_neither_drops_nor_repeats_a_day(page: Page, zone: str) -> None:
+    session = page.page.context.new_cdp_session(page.page)
+    session.send("Emulation.setTimezoneOverride", {"timezoneId": zone})
+    page.sign_in("#/costs")
+    page.page.wait_for_selector(f"{CHART} canvas")
+    page.page.click("[data-test=window] >> text=92 days")  # reaches back over the September to November changes
+    expect(page.page.locator(CHART)).to_have_attribute("aria-label", re.compile("2026-09-10 to 2026-12-10"))
+    page.page.wait_for_selector(f"{CHART} canvas")  # the chart is built after its words are on the page
+    days = [day for day, _ in page.page.evaluate(AXIS)]
+    assert days == [(date(2026, 9, 10) + timedelta(days=n)).isoformat()[5:] for n in range(92)]
+    assert page.console == []
+
+
+def test_a_window_with_no_usage_draws_no_chart(page: Page, costs_served: Portal) -> None:
+    costs_served.sql.daily = []
+    costs_served.sql.failed = []
+    page.sign_in("#/costs")
+    expect(page.page.locator("[data-test=no-daily]")).to_contain_text("No usage in this window")
+    expect(page.page.locator(CHART)).to_have_count(0)
+    expect(page.page.locator("[data-test=top-jobs]")).to_have_count(0)
+    assert page.console == []
+
+
+def test_a_day_with_no_price_is_told_from_a_day_with_no_usage(page: Page, costs_served: Portal) -> None:
+    costs_served.sql.daily = [_day("2026-12-09"), _day("2026-12-10", "22", None)]
+    page.sign_in("#/costs")
+    words = "Days with usage and no price in USD, drawn without a bar: 1."
+    expect(page.page.locator(CHART)).to_have_attribute("aria-label", re.compile(re.escape(words)))
+    expect(page.page.locator("[data-test=chart-floor]")).to_contain_text(words)
+    assert page.console == []
+
+
+@pytest.mark.parametrize(
+    ("priced", "unpriced", "headings", "order"),
+    [
+        (
+            4,
+            23,
+            ["Priced in USD, costliest first", "No price in USD, most DBU first · 13 more jobs not shown"],
+            "14 of 27 jobs with usage, costliest first, then those with no price",
+        ),
+        (
+            24,
+            21,
+            [
+                "Priced in USD, costliest first · 4 more jobs not shown",
+                "No price in USD, most DBU first · 11 more jobs not shown",
+            ],
+            "30 of 45 jobs with usage, costliest first, then those with no price",
+        ),
+        (0, 11, ["No list price, most DBU first · 1 more job not shown"], "10 of 11 jobs with usage, most DBU first"),
+        (24, 0, [], "20 of 24 jobs with usage, costliest first"),
+    ],
+)
+def test_the_top_table_keeps_the_priced_jobs_and_says_what_each_part_leaves_out(  # noqa: PLR0913, PLR0917
+    page: Page, costs_served: Portal, priced: int, unpriced: int, headings: list[str], order: str
+) -> None:
+    costs_served.sql.daily = [_day("2026-12-09", str(100 + n)) for n in range(priced)] + [
+        _day("2026-12-09", str(500 + n), None) for n in range(unpriced)
+    ]
+    page.sign_in("#/costs")
+    page.page.wait_for_selector("[data-test=top-jobs]")
+    rows = page.page.locator("[data-test=top-jobs] tbody tr[data-job]")
+    expect(rows).to_have_count(min(priced, 20) + min(unpriced, 10))
+    expect(rows.filter(has_text="no list price")).to_have_count(min(unpriced, 10))
+    expect(page.page.locator("[data-test=top-jobs] tr.group th")).to_have_text(headings)
+    expect(page.page.locator(".card-head", has_text="Top consumers")).to_contain_text(order)
+    assert page.console == []
+
+
 #: What the shell does when its timer fires: the same event a tab that becomes visible sends.
 PERIODIC = "() => document.dispatchEvent(new Event('visibilitychange'))"
 
@@ -379,7 +488,7 @@ def test_every_money_cell_says_what_it_leaves_out(page: Page, costs_served: Port
     expect(page.page.locator("[data-test=daily-table] tbody td:last-child")).to_have_text(
         ["at least 7.00 USD", "at least 14.00 USD", "no list price"]
     )
-    jobs = page.page.locator("[data-test=top-jobs] tbody tr")
+    jobs = page.page.locator("[data-test=top-jobs] tbody tr[data-job]")
     expect(jobs.first.locator("td").nth(2)).to_have_text("at least 21.00 USD", use_inner_text=True)
     expect(jobs.first.locator("td").last).to_have_text("at least 4.20 USD", use_inner_text=True)
     expect(jobs.last.locator("td").nth(2)).to_have_text("no list price")
@@ -405,3 +514,33 @@ def test_a_refresh_that_fails_says_the_figures_are_old(page: Page) -> None:
     expect(page.page.locator("[data-test=behind]")).to_contain_text("may be out of date")
     expect(page.page.locator("[data-test=cache]")).to_have_count(0)
     expect(page.page.locator("[data-test=kpi-cost]")).to_have_text("37.80 USD", use_inner_text=True)
+
+
+#: A table with a button per row, its second row's button focused, then redrawn with a new row above.
+REDRAW = """async (grouped) => {
+  const { html, render, Table } = await import("/static/js/kit.js");
+  const host = document.body.appendChild(document.createElement("div"));
+  const draw = (ids) => render(html`<${Table} rows=${ids} rowKey=${(id) => id} onPick=${() => {}}
+    group=${grouped ? (id) => (id === "c" ? "Second part" : "First part") : undefined}
+    columns=${[{ key: "id", label: "Id", render: (id) => id }]} />`, host);
+  draw(["a", "b", "c"]);
+  const button = [...host.querySelectorAll("button")].find((b) => b.textContent === "b");
+  button.focus();
+  draw(["new", "a", "b", "c"]);
+  await new Promise((done) => requestAnimationFrame(done));
+  return {
+    focused: document.activeElement === button ? "the same node" : document.activeElement.tagName,
+    rows: [...host.querySelectorAll("tbody tr")].map((row) => row.textContent),
+  };
+}"""
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_a_row_put_on_top_keeps_the_focus_on_the_same_button(page: Page, *, grouped: bool) -> None:
+    page.sign_in("#/costs")
+    page.page.wait_for_selector("[data-test=top-jobs]")
+    found = page.page.evaluate(REDRAW, grouped)
+    assert found["focused"] == "the same node"
+    rows = ["First part", "new", "a", "b", "Second part", "c"] if grouped else ["new", "a", "b", "c"]
+    assert found["rows"] == rows
+    assert page.console == []

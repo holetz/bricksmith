@@ -40,6 +40,7 @@ FAILED_RESULTS = ("FAILED", "ERROR", "TIMED_OUT")
 SOURCE = "Databricks billing system tables"
 UNIT = "DBU"
 _TOP = 20
+_TOP_UNPRICED = 10
 _WASTED = 50
 
 _PRICE = priced_usage(since_param="since")
@@ -203,6 +204,7 @@ class CostSource:
         spent_cost, wasted_cost = spent["cost"], burned["cost"]
         wasted_dbus = sum(w["dbus"] for w in wasted)
         other = _other_currencies(in_window, currency)
+        listed = _listed(by_job)
         month = [r for r in rows if str(r["day"]) >= today.replace(day=1).isoformat()]
         # a month with usage and none of it priced in the currency has no money spent to compare with a budget
         month_price = price_of(month, currency)["price"]
@@ -235,7 +237,10 @@ class CostSource:
                 for d, v in sorted(daily.items())
                 if d >= window.isoformat()
             ],
-            "by_job": by_job[:_TOP],
+            "by_job": listed,
+            "unlisted_unpriced": sum(j["price"] == "none" for j in by_job) - sum(j["price"] == "none" for j in listed),
+            # every job read, not only the listed ones: the usage of a job never comes from the cut list
+            "usage": {j["job_id"]: j["dbus"] for j in by_job},
             "wasted": wasted,
             "budget": budget_state(daily, self.budgets, today, partial=_partial(month, currency, capped=capped)),
             "statements": [
@@ -291,6 +296,8 @@ def _empty() -> dict[str, Any]:
         "jobs_with_usage": 0,
         "daily": [],
         "by_job": [],
+        "unlisted_unpriced": 0,
+        "usage": {},
         "wasted": [],
         "budget": {"state": "none", "limits": {}, "alerts": [], "burn": {}},
     }
@@ -364,7 +371,7 @@ def _by_job(
         entry["price"], entry["currencies"] = money["price"], money["currencies"]
         burned = price_of([r for r in failed if str(r["job_id"]) == job and _num(r["dbus"])], currency)
         entry["wasted_price"], entry["wasted_currencies"] = burned["price"], burned["currencies"]
-    ordered = sorted(found.values(), key=lambda e: (-e["cost"], -e["dbus"], e["name"].lower()))
+    ordered = sorted(found.values(), key=lambda e: (e["price"] == "none", -e["cost"], -e["dbus"], e["name"].lower()))
     by_money = any(e["cost"] for e in ordered)  # the share is of money when any is priced, else of DBU
     total = sum(e["cost" if by_money else "dbus"] for e in ordered)
     for entry in ordered:
@@ -372,6 +379,12 @@ def _by_job(
         for key in ("dbus", "cost", "wasted_dbus", "wasted_cost"):
             entry[key] = _round(entry[key])
     return ordered
+
+
+def _listed(ordered: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the jobs of the list: the ``_TOP`` costliest priced, then ``_TOP_UNPRICED`` unpriced by DBU at most."""
+    priced = [e for e in ordered if e["price"] != "none"][:_TOP]
+    return priced + [e for e in ordered if e["price"] == "none"][:_TOP_UNPRICED]
 
 
 def _runs(rows: Sequence[Mapping[str, Any]]) -> list[list[Mapping[str, Any]]]:
@@ -428,7 +441,7 @@ class SystemTablesUsageProvider:
             listed = list(self.jobs())
             names = {str(job_id): name for job_id, name in listed}
             read = self.source.overview([job_id for job_id, _ in listed], self.days)
-            spend = {str(names.get(j["job_id"], j["name"])): float(j["dbus"]) for j in read["by_job"]}
+            spend = {str(names.get(job_id, job_id)): float(dbus) for job_id, dbus in read["usage"].items()}
             self._found = (now, spend)
             return spend
 

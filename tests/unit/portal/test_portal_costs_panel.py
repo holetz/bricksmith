@@ -532,6 +532,5 @@ def test_the_stored_read_answers_what_was_kept_and_starts_no_statement(
     assert isinstance(found, Partial)  # never held by the read cache
     assert (found["stored"], found["days"], found["job_ids"]) == (True, 30, ["11", "22"])
     assert found["generated"] == overview["generated"]
-    assert [j["job_id"] for j in found["by_job"]] == [j["job_id"] for j in overview["by_job"]]
-    assert found["jobs_with_usage"] == overview["jobs_with_usage"]
+    assert found["usage"] == overview["usage"] == {"11": 34.0, "22": 20.0}
     assert len(portal_costs_panel_sql.calls) == asked
