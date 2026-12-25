@@ -363,7 +363,7 @@ export function Table({ columns, rows, rowKey, selected, onPick, rowProps, capti
   return html`<div class="scroll-x"><table class=${"table" + (wide ? " table-wide" : "")} ...${rest}>
       ${caption ? html`<caption class="sr-only">${caption}</caption>` : null}
       <thead><tr>${columns.map((c) => html`<th scope="col" class=${face(c)}>${c.label}</th>`)}</tr></thead>
-      <tbody>${rows.map((row, at) => [
+      <tbody>${rows.flatMap((row, at) => [
         // a heading row where `group(row)` changes from the row before: the parts of one table, told apart
         group && group(row) && (!at || group(rows[at - 1]) !== group(row))
           ? html`<tr key=${"group " + group(row)} class="group"><th scope="colgroup" colspan=${columns.length}>${group(row)}</th></tr>` : null,

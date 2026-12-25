@@ -514,3 +514,33 @@ def test_a_refresh_that_fails_says_the_figures_are_old(page: Page) -> None:
     expect(page.page.locator("[data-test=behind]")).to_contain_text("may be out of date")
     expect(page.page.locator("[data-test=cache]")).to_have_count(0)
     expect(page.page.locator("[data-test=kpi-cost]")).to_have_text("37.80 USD", use_inner_text=True)
+
+
+#: A table with a button per row, its second row's button focused, then redrawn with a new row above.
+REDRAW = """async (grouped) => {
+  const { html, render, Table } = await import("/static/js/kit.js");
+  const host = document.body.appendChild(document.createElement("div"));
+  const draw = (ids) => render(html`<${Table} rows=${ids} rowKey=${(id) => id} onPick=${() => {}}
+    group=${grouped ? (id) => (id === "c" ? "Second part" : "First part") : undefined}
+    columns=${[{ key: "id", label: "Id", render: (id) => id }]} />`, host);
+  draw(["a", "b", "c"]);
+  const button = [...host.querySelectorAll("button")].find((b) => b.textContent === "b");
+  button.focus();
+  draw(["new", "a", "b", "c"]);
+  await new Promise((done) => requestAnimationFrame(done));
+  return {
+    focused: document.activeElement === button ? "the same node" : document.activeElement.tagName,
+    rows: [...host.querySelectorAll("tbody tr")].map((row) => row.textContent),
+  };
+}"""
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_a_row_put_on_top_keeps_the_focus_on_the_same_button(page: Page, *, grouped: bool) -> None:
+    page.sign_in("#/costs")
+    page.page.wait_for_selector("[data-test=top-jobs]")
+    found = page.page.evaluate(REDRAW, grouped)
+    assert found["focused"] == "the same node"
+    rows = ["First part", "new", "a", "b", "Second part", "c"] if grouped else ["new", "a", "b", "c"]
+    assert found["rows"] == rows
+    assert page.console == []
