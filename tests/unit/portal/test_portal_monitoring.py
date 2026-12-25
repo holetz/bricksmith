@@ -460,9 +460,9 @@ def test_the_summary_keeps_the_domain_the_state_and_the_open_alerts_of_each_data
     kept = ctx.answers.peek("stability", ctx.identity)
     assert kept is not None and kept.value == {
         "datasets": [
-            {"domain": "Seeds", "state": "critical", "open_alerts": 2},
-            {"domain": "Beds", "state": "ok", "open_alerts": 0},
-            {"domain": "", "state": "unknown", "open_alerts": None},
+            {"name": "orders", "domain": "Seeds", "state": "critical", "open_alerts": 2},
+            {"name": "ledger", "domain": "Beds", "state": "ok", "open_alerts": 0},
+            {"name": "tools", "domain": "", "state": "unknown", "open_alerts": None},
         ],
         "alerts_unread": False,
     }

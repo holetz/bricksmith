@@ -336,7 +336,7 @@ def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
 
 
 def _health(rows: list[dict[str, Any]], shown: list[dict[str, Any]], items: list[InboxItem]) -> dict[str, Any]:
-    """Return what Home shows of the datasets: the domain, the state and the open alerts of each.
+    """Return what is kept of the datasets for Home and the search: name, domain, state and open alerts of each.
 
     The state is the one the summary counts: a critical alert that is open makes its dataset critical whatever its light
     says, and with the alerts not read no dataset is known to be well.
@@ -349,7 +349,9 @@ def _health(rows: list[dict[str, Any]], shown: list[dict[str, Any]], items: list
         state = "critical" if alerted else seen["state"]
         state = "unknown" if unread and state == "ok" else state
         opened = _number(row.get("open_alerts"))
-        datasets.append({"domain": str(row.get("domain") or "").strip(), "state": state, "open_alerts": opened})
+        domain = str(row.get("domain") or "").strip()
+        name = str(seen["name"] or "")
+        datasets.append({"name": name, "domain": domain, "state": state, "open_alerts": opened})
     return {"datasets": datasets, "alerts_unread": unread}
 
 

@@ -152,3 +152,29 @@ def test_the_screens_show_names_of_the_promised_length(walker: Page, panel: str)
         ".filter((n) => n.nodeType === 3).map((n) => n.nodeValue.trim().length))"
     )
     assert longest >= TITLE - 1, panel
+
+
+@pytest.mark.parametrize("block", ["palette", "account-menu"])
+def test_a_block_of_the_top_bar_keeps_the_layout_and_reads(walker: Page, block: str) -> None:
+    found = {}
+    for width in WIDTHS:
+        walker.page.set_viewport_size({"width": width, "height": 860})
+        open_route(walker, "help", "")
+        opener = "open-palette" if block == "palette" else "account"
+        walker.page.locator(f"[data-test={opener}]").click()
+        opened = walker.page.locator(f"[data-test={block}]")
+        if block == "palette":
+            expect(walker.page.locator("[data-test=palette-pending]")).to_have_count(0)
+            opened.locator("input").fill("seed")  # the long names of every kind
+            expect(opened.locator("[role=group][data-kind=datasets] li").first).to_be_visible()
+        expect(opened).to_be_visible()
+        box = opened.bounding_box()
+        assert box is not None
+        assert box["x"] >= 0
+        assert box["x"] + box["width"] <= width
+        assert opened.evaluate("(e) => e.scrollWidth <= e.clientWidth")  # a long name takes no room sideways
+        found[width] = [*walker.page.evaluate(LAYOUT), *walker.page.evaluate(INK), *violations(walker.page)]
+        walker.page.keyboard.press("Escape")
+        expect(opened).to_have_count(0)
+    assert found == {width: [] for width in WIDTHS}
+    assert walker.console == []
