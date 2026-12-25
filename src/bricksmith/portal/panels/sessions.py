@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import ConfigError
 from bricksmith.portal.agent_sessions.claude import Claude
-from bricksmith.portal.agent_sessions.opencode import ACTIVE_SECONDS, OpenCode
+from bricksmith.portal.agent_sessions.opencode import ACTIVE_SECONDS, OpenCode, web_address
 from bricksmith.portal.agent_sessions.scan import WORKTREES, roots, scan
 from bricksmith.portal.panel import Panel, Summary, WrongSetting
 
@@ -45,21 +45,22 @@ def sources(ctx: PortalContext) -> list[Source]:
     for key in ("claude_home", "opencode_db", "opencode_url"):
         if key in table and not (isinstance(table[key], str) and table[key].strip()):
             msg = f"[portal.sessions] {key} must be a non-empty string"
-            # an address may carry a password and this reason reaches Home, the bell and the tray: never repeat it
-            msg += " that starts with http:// or https://" if key == "opencode_url" else f", not {table[key]!r}"
+            msg += " that starts with http:// or https://" if key == "opencode_url" else ""
             raise ConfigError(msg)
     claude_home = Path(table["claude_home"]).expanduser() if "claude_home" in table else None
     opencode_db = Path(table["opencode_db"]).expanduser() if "opencode_db" in table else None
     url = table.get("opencode_url", "")
     if claude_home and claude_home.exists() and not claude_home.is_dir():
-        msg = f"[portal.sessions] claude_home must be a folder, and {table['claude_home']!r} is not"
+        msg = "[portal.sessions] claude_home must be a folder, and it names a file"
         raise ConfigError(msg)
     if opencode_db and opencode_db.is_dir():
-        msg = f"[portal.sessions] opencode_db must be a file, and {table['opencode_db']!r} is a folder"
+        msg = "[portal.sessions] opencode_db must be a file, and it names a folder"
         raise ConfigError(msg)
-    if url and not url.lower().startswith(("http://", "https://")):
-        msg = "[portal.sessions] opencode_url must start with http:// or https://"
-        raise ConfigError(msg)
+    try:
+        web_address(url or "http://localhost")
+    except ValueError:
+        msg = "[portal.sessions] opencode_url must be a web address that starts with http:// or https://"
+        raise ConfigError(msg) from None
     return [Claude(claude_home), OpenCode(opencode_db, url, active)]
 
 
