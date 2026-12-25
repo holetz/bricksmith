@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import socket
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
@@ -319,6 +319,104 @@ def test_without_a_budget_the_screen_says_how_to_declare_one(page: Page) -> None
     expect(page.page.locator("[data-test=no-budget]")).to_contain_text("max_monthly_cost", use_inner_text=True)
     expect(page.page.locator("[data-test=budget-alert]")).to_have_count(0)
     page.expect_nav_states({"costs": "ok"})
+    assert page.console == []
+
+
+CHART = "[data-test=daily-chart]"
+AXIS = """() => {
+  const option = window.echarts.getInstanceByDom(document.querySelector("[data-test=daily-chart]")).getOption();
+  return option.xAxis[0].data.map((day, i) => [day, option.series[0].data[i]]);
+}"""
+
+
+def _day(day: str, job: str = "11", currency: str | None = "USD") -> dict[str, object]:
+    priced = currency is not None
+    return {
+        "day": day, "job_id": job, "currency": currency, "dbus": "2", "cost": "3" if priced else "0",
+        "unpriced_dbus": "0" if priced else "2",
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("used", "idle"),
+    [(["2026-11-11"], 29), (["2026-12-10"], 29), (["2026-11-11", "2026-11-30", "2026-12-01", "2026-12-10"], 26)],
+    ids=["first-day", "last-day", "across-a-month"],
+)
+def test_the_chart_holds_every_day_of_the_window_and_leaves_the_idle_ones_empty(
+    page: Page, costs_served: Portal, used: list[str], idle: int
+) -> None:
+    costs_served.sql.daily = [_day(day) for day in used]
+    page.sign_in("#/costs")
+    page.page.wait_for_selector(f"{CHART} canvas")
+    axis = page.page.evaluate(AXIS)
+    window = [(date(2026, 11, 11) + timedelta(days=n)).isoformat()[5:] for n in range(30)]
+    assert [day for day, _ in axis] == window
+    assert {day: value for day, value in axis if value is not None} == {day[5:]: 3 for day in used}
+    expect(page.page.locator(CHART)).to_have_attribute(
+        "aria-label", f"Spend per day, 2026-11-11 to 2026-12-10; {idle} days had no usage billed."
+    )
+    page.page.locator("[data-test=costs] details summary").first.click()
+    expect(page.page.locator("[data-test=daily-table] tbody tr")).to_have_count(len(used))
+    assert page.console == []
+
+
+@pytest.mark.parametrize("zone", ["America/New_York", "Pacific/Auckland"])
+def test_a_clock_change_neither_drops_nor_repeats_a_day(page: Page, zone: str) -> None:
+    session = page.page.context.new_cdp_session(page.page)
+    session.send("Emulation.setTimezoneOverride", {"timezoneId": zone})
+    page.sign_in("#/costs")
+    page.page.wait_for_selector(f"{CHART} canvas")
+    page.page.click("[data-test=window] >> text=92 days")  # reaches back over the September to November changes
+    expect(page.page.locator(CHART)).to_have_attribute("aria-label", re.compile("2026-09-10 to 2026-12-10"))
+    page.page.wait_for_selector(f"{CHART} canvas")  # the chart is built after its words are on the page
+    days = [day for day, _ in page.page.evaluate(AXIS)]
+    assert days == [(date(2026, 9, 10) + timedelta(days=n)).isoformat()[5:] for n in range(92)]
+    assert page.console == []
+
+
+def test_a_window_with_no_usage_draws_no_chart(page: Page, costs_served: Portal) -> None:
+    costs_served.sql.daily = []
+    costs_served.sql.failed = []
+    page.sign_in("#/costs")
+    expect(page.page.locator("[data-test=no-daily]")).to_contain_text("No usage in this window")
+    expect(page.page.locator(CHART)).to_have_count(0)
+    expect(page.page.locator("[data-test=unlisted]")).to_have_count(0)
+    assert page.console == []
+
+
+def test_a_day_with_no_price_is_told_from_a_day_with_no_usage(page: Page, costs_served: Portal) -> None:
+    costs_served.sql.daily = [_day("2026-12-09"), _day("2026-12-10", "22", None)]
+    page.sign_in("#/costs")
+    words = "Days with usage and no price in USD, drawn without a bar: 1."
+    expect(page.page.locator(CHART)).to_have_attribute("aria-label", re.compile(re.escape(words)))
+    expect(page.page.locator("[data-test=chart-floor]")).to_contain_text(words)
+    assert page.console == []
+
+
+@pytest.mark.parametrize(
+    ("priced", "unpriced", "note", "order"),
+    [
+        (20, 3, None, "costliest first, then those with no price"),
+        (4, 23, "Not shown: 3 more jobs with usage and no price in USD and 4 priced jobs.", "most DBU first"),
+        (0, 21, "Not shown: 1 more job with usage and no list price.", "most DBU first"),
+    ],
+)
+def test_the_top_table_never_cuts_an_unpriced_job_in_silence(  # noqa: PLR0913, PLR0917 - one case per argument
+    page: Page, costs_served: Portal, priced: int, unpriced: int, note: str | None, order: str
+) -> None:
+    costs_served.sql.daily = [_day("2026-12-09", str(100 + n)) for n in range(priced)] + [
+        _day("2026-12-09", str(500 + n), None) for n in range(unpriced)
+    ]
+    page.sign_in("#/costs")
+    page.page.wait_for_selector("[data-test=top-jobs]")
+    rows = page.page.locator("[data-test=top-jobs] tbody tr")
+    expect(rows).to_have_count(20)
+    expect(rows.last).to_contain_text("no list price")
+    expect(page.page.locator(".card-head", has_text="Top consumers")).to_contain_text(order)
+    if note:
+        expect(page.page.locator("[data-test=unlisted]")).to_have_text(note)
+    else:
+        expect(page.page.locator("[data-test=unlisted]")).to_have_count(0)
     assert page.console == []
 
 

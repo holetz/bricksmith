@@ -68,16 +68,29 @@ function Chart({ build, label, test }) {
 const axis = (extra) => ({ axisLabel: { color: css("--muted") }, nameTextStyle: { color: css("--muted") }, ...extra });
 const valueAxis = (name) => axis({ type: "value", name, splitLine: { lineStyle: { color: css("--line") } } });
 
+// Every day of the window, as the billing table dates them: counted in UTC, so no clock change moves or repeats one.
+function windowDays(data) {
+  const first = Date.parse(`${data.since}T00:00:00Z`);
+  return Array.from({ length: data.days }, (_, i) => new Date(first + i * 86400000).toISOString().slice(0, 10));
+}
+
+// what a job or a day with usage and no money in the shown currency lacks
+const noPrice = (data) => (data.currency ? `no price in ${data.currency}` : "no list price");
+
 function dailyOption(data) {
   const priced = Boolean(data.currency);
+  const days = windowDays(data);
+  const found = new Map(data.daily.map((d) => [d.day, d]));
+  // a day with no usage row is an empty place on the axis, never a zero bar
+  const value = (d) => (!d ? null : priced ? (d.price === "none" ? null : d.cost) : d.dbus);
   return {
     animation: false, textStyle: { fontFamily: css("--font") },
     grid: { left: 56, right: 16, top: 32, bottom: 28 },
     tooltip: { trigger: "axis" },
-    xAxis: axis({ type: "category", data: data.daily.map((d) => d.day.slice(5)) }),
+    xAxis: axis({ type: "category", data: days.map((d) => d.slice(5)) }),
     yAxis: valueAxis(priced ? data.currency : "DBU"),
     series: [{ name: priced ? "List-price cost" : "DBU", type: "bar", itemStyle: { color: css("--primary") },
-      data: data.daily.map((d) => (priced ? (d.price === "none" ? null : d.cost) : d.dbus)) }],
+      data: days.map((day) => value(found.get(day))) }],
   };
 }
 
@@ -136,8 +149,13 @@ function Notes({ data }) {
 
 function Daily({ data }) {
   if (!data.daily.length) return html`<p class="note" data-test="no-daily">No usage in this window${data.capped ? ` for the ${data.cap} jobs read` : ""}.</p>`;
-  return html`${data.capped || moneyCut(data) ? html`<p class="note" data-test="chart-floor">Each day is at least what is drawn: ${data.capped ? jobsRead(data) : "some usage is not in the money"}.</p>` : null}
-    <${Chart} build=${() => dailyOption(data)} test="daily-chart" label=${`Spend per day over ${plural(data.daily.length, "day")} with usage.`} />
+  const idle = data.days - data.daily.length;
+  const unpriced = data.currency ? data.daily.filter((d) => d.price === "none").length : 0;
+  const noBar = unpriced ? ` Days with usage and ${noPrice(data)}, drawn without a bar: ${unpriced}.` : "";
+  const read = data.capped ? ` for the ${data.cap} jobs read` : "";
+  const label = `Spend per day, ${data.since} to ${data.today}; ${plural(idle, "day")} had no usage billed${read}.${noBar}`;
+  return html`${data.capped || moneyCut(data) ? html`<p class="note" data-test="chart-floor">Each day is at least what is drawn: ${data.capped ? jobsRead(data) : "some usage is not in the money"}.${noBar}</p>` : null}
+    <${Chart} build=${() => dailyOption(data)} test="daily-chart" label=${label} />
     <details><summary>Daily figures as a table</summary>
       <${Table} data-test="daily-table" rows=${data.daily} rowKey=${(d) => d.day} columns=${[
         { key: "day", label: "Day" },
@@ -160,7 +178,11 @@ function failedCost(job, data) {
 
 function TopConsumers({ data }) {
   if (!data.by_job.length) return html`<p class="note pad" data-test="no-jobs">No usage found for ${data.capped ? `the ${data.cap} jobs read` : "the project's jobs"} in this window.</p>`;
-  return html`<${Table} data-test="top-jobs" rows=${data.by_job} rowKey=${(j) => j.job_id} rowProps=${(j) => ({ "data-job": j.job_id })} columns=${[
+  const left = data.unlisted_unpriced;
+  // unpriced jobs take the places first, so when some of them are out, every priced job is out too
+  const priced = data.jobs_with_usage - data.by_job.length - left;
+  return html`${left ? html`<p class="note pad" data-test="unlisted">Not shown: ${plural(left, "more job")} with usage and ${noPrice(data)}${priced ? ` and ${plural(priced, "priced job")}` : ""}${data.capped ? `, of the ${data.cap} jobs read` : ""}.</p>` : null}
+    <${Table} data-test="top-jobs" rows=${data.by_job} rowKey=${(j) => j.job_id} rowProps=${(j) => ({ "data-job": j.job_id })} columns=${[
     { key: "name", label: "Job", render: (j) => html`<strong>${j.name}</strong><span class="sub">${j.job_id}</span>` },
     { key: "dbus", label: "DBU", num: true, render: (j) => number(j.dbus) },
     { key: "cost", label: "Cost", num: true, render: (j) => cell(j.cost, j.price, j.currencies, data.currency) },
@@ -229,7 +251,10 @@ function Reads({ data }) {
 function consumers(data) {
   const shown = data.by_job.length;
   const count = data.jobs_with_usage > shown ? `${shown} of ${data.jobs_with_usage} jobs with usage` : `${plural(shown, "job")} with usage`;
-  return `${count}${data.capped ? ` among the ${data.cap} read` : ""}, costliest first${moneyCut(data) ? "; money is at least what it shows" : ""}`;
+  const unpriced = data.by_job.filter((j) => j.price === "none").length;
+  let order = "costliest first";
+  if (unpriced) order = unpriced === shown ? "most DBU first" : "costliest first, then those with no price";
+  return `${count}${data.capped ? ` among the ${data.cap} read` : ""}, ${order}${moneyCut(data) ? "; money is at least what it shows" : ""}`;
 }
 
 export function CostsView({ data }) {

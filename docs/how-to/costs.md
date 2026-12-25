@@ -27,6 +27,10 @@ source and the equivalent command, and every state is a word with a symbol.
 - **Key figures** of the chosen window (7, 30 or 92 days): DBU, money, failed runs and what they spent. A figure with
   no billed usage behind it is left out.
 - **Spend per day** (chart and table) and **top consumers** (up to 20 jobs: DBU, money, share and failed runs' cost).
+  The chart holds every day of the window, as the billing table dates them (UTC): a day with no usage billed is an empty
+  place, and its words for a screen reader say how many there are. The table holds the days with usage. A job with usage
+  and no price in the shown currency is listed after the priced ones; past 20 such jobs the screen says how many it does
+  not show.
 - **Failed runs**: runs whose result was `FAILED`, `ERROR` or `TIMED_OUT`, with the DBU and money they burned. The latest 50 are
   read, one line per run whatever the number of currencies it was billed in; past that the count reads `at least 50`, each job's failed runs' cost reads `at least`, and a job with none among
   those read shows `not known`.
