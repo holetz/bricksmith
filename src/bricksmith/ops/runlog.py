@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.errors import ConfigError
 from bricksmith.ops.events import (
+    LAUNCHER_CYCLE,
     RUN_FINISHED,
     RUN_STARTED,
     TASK_FINISHED,
@@ -57,6 +58,8 @@ FAILED = "failed"
 BLOCKED = "blocked"
 #: The state of a run whose process ended without finishing it, as :func:`reap_runs` closes it.
 ABANDONED = "abandoned"
+#: The state of a stint whose worker was lost: the queue gave the task up, and when the worker stopped is not recorded.
+GIVEN_UP = "given-up"
 _TASK_KINDS = (TASK_STARTED, TASK_RETRY, TASK_FINISHED)
 
 
@@ -191,8 +194,11 @@ class RunRecord:
     processes: list[str] = field(default_factory=list)
     #: The class each queue worker declared, by worker id (``worker_started`` events).
     workers: dict[str, str] = field(default_factory=dict)
-    #: Whether the run's first event is none a run can open with, so what came before it is missing.
+    #: Whether the run's start is missing: its first event is none a run can open with, or its first launcher cycle is
+    #: not the launcher's first.
     late: bool | None = None
+    #: Whether a launcher cycle was read: only the first one tells whether the start is missing.
+    cycled: bool = False
     #: Whether the log of the run may be missing lines (it starts late, or a line of the store could not be read).
     incomplete: bool = False
     #: Every plan fingerprint the run's events carry; more than one when workers ran it from different plans.
@@ -259,6 +265,21 @@ def _hold(task: TaskRecord, process: str, time: str, *, afresh: bool) -> None:
         task.stints.append(Stint(process, time))
 
 
+def _end(task: TaskRecord, state: str, time: str, *, settled: bool) -> None:
+    """Record how a task finished, and end its last stint.
+
+    A task the queue ``settled`` ran no attempt then: one whose last stint ended keeps that end, and an open stint is a
+    worker that was lost.
+    """
+    task.state = state
+    last = task.stints[-1] if task.stints else None
+    if settled and last is not None and last.finished:
+        return
+    task.finished = time
+    if last is not None:
+        last.finished, last.state = time, GIVEN_UP if settled else state
+
+
 def _start(task: TaskRecord, data: Mapping[str, Any], fields: Mapping[str, Any], time: str) -> None:
     """Record one attempt of a task: its first start and process, the stint and the attempt's number."""
     if isinstance(fields.get("process"), str):
@@ -283,10 +304,19 @@ def _note_opening(run: RunRecord, data: Mapping[str, Any]) -> None:
     """Tell from the first event of a task, a worker or the run whether the log starts late.
 
     A complete log opens with ``run_started``, ``worker_started``, the first attempt of a task, or the end of a task
-    that never started (an input guard, an import): a worker without a startup record logs nothing before those. Any
-    other kind (a ``launcher_cycle``) may come first and tells nothing, so the next event decides.
+    that never started (an input guard, an import): a worker without a startup record logs nothing before those.
+
+    A launcher numbers its cycles from 1, so a first ``launcher_cycle`` above 1 says that the start was lost, whatever
+    came before it. A first cycle, one with no number (an older launcher's) or any other kind tells nothing, and the
+    next event decides.
     """
     kind = data.get("kind")
+    if kind == LAUNCHER_CYCLE and not run.cycled:
+        run.cycled = True
+        fields = data.get("fields")
+        number = fields.get("cycle") if isinstance(fields, dict) else None
+        if isinstance(number, int) and number > 1:
+            run.late = True
     if run.late is not None or kind not in (RUN_STARTED, RUN_FINISHED, WORKER_STARTED, *_TASK_KINDS):
         return
     opens = kind in (RUN_STARTED, WORKER_STARTED)
@@ -321,9 +351,7 @@ def _apply(run: RunRecord, data: Mapping[str, Any]) -> None:
         _start(_task(run, data), data, fields, time)
     elif kind == TASK_FINISHED and data.get("task_id"):
         task = _task(run, data)
-        task.state, task.finished = str(data.get("state") or "finished"), time
-        if task.stints:
-            task.stints[-1].finished, task.stints[-1].state = time, task.state
+        _end(task, str(data.get("state") or "finished"), time, settled=bool(fields.get("settled_by")))
         task.count(int(data.get("attempt") or 0))
         task.seconds = data.get("seconds")
         task.error = dict(data["error"]) if data.get("error") else None
@@ -437,15 +465,18 @@ def reap_runs(  # noqa: PLR0913 - the store, the liveness inputs and the write s
 
 
 def read_runs(path: Path | str, limit: int | None = None) -> RunLog:
-    """Read the store at ``path`` (missing → no runs) and rebuild its runs."""
-    store = Path(path)
-    if not store.is_file():
+    """Read the store at ``path`` (missing → no runs) and rebuild its runs.
+
+    Any other :class:`OSError` is raised: a store that is there and cannot be opened is not one with no runs.
+    """
+    try:
+        with Path(path).open(encoding="utf-8") as stream:
+            return parse_runs(stream, limit)
+    except FileNotFoundError:
         return RunLog([])
-    with store.open(encoding="utf-8") as stream:
-        return parse_runs(stream, limit)
 
 
 __all__ = [
-    "ABANDONED", "DEFAULT_PATH", "DELTA_COLUMNS", "DeltaEvents", "ReapedRun", "RunLog", "RunLogSink", "RunRecord",
-    "StatementRunner", "Stint", "TaskRecord", "parse_runs", "process_identity", "read_runs", "reap_runs",
+    "ABANDONED", "DEFAULT_PATH", "DELTA_COLUMNS", "GIVEN_UP", "DeltaEvents", "ReapedRun", "RunLog", "RunLogSink",
+    "RunRecord", "StatementRunner", "Stint", "TaskRecord", "parse_runs", "process_identity", "read_runs", "reap_runs",
 ]  # fmt: skip

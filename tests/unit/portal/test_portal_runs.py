@@ -16,7 +16,7 @@ from bricksmith.ops.runlog import DEFAULT_PATH, RunLogSink
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import PortalContext, check
 from bricksmith.portal.panels.runs import HISTORY, PANEL, TRACES, Runs
-from bricksmith.portal.registry import Registry
+from bricksmith.portal.registry import Registry, Unavailable
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
 
@@ -450,7 +450,7 @@ def test_a_run_with_no_end_no_start_event_or_no_readable_time_is_told_apart(tmp_
 def test_a_log_that_cannot_be_read_is_kept_as_a_failure(tmp_path: Path) -> None:
     (tmp_path / DEFAULT_PATH).mkdir(parents=True)
     ctx = _ctx(tmp_path)
-    with pytest.raises(IsADirectoryError):
+    with pytest.raises(Unavailable, match=r"^the run log could not be read \(IsADirectoryError\)$"):
         _at(1).summary(ctx)
     kept = ctx.answers.peek("runs", ctx.identity)
     assert kept is not None

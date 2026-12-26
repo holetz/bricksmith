@@ -94,6 +94,7 @@ def test_the_loop_starts_for_ready_work_logs_each_cycle_and_ends_when_terminal(
     assert report.stopped == ("w1",)
     assert report.cycles == 4
     assert [e.kind for e in sink.events] == ["launcher_cycle"] * 4
+    assert [e.fields["cycle"] for e in sink.events] == [1, 2, 3, 4]
     assert {(e.run_id, e.plan_fingerprint) for e in sink.events} == {("run-1", plan.fingerprint)}
     assert sink.events[0].fields["starts"][0]["reason"].startswith("backlog")
     assert any("cycle 1: start 1" in r.getMessage() for r in caplog.records)

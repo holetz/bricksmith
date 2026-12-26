@@ -3,7 +3,7 @@ type: how-to
 title: "Jobs and runs in the portal"
 description: "How to keep a durable run log, write a neutral execution trace from any executor, and read the portal's Jobs and Runs screens: who runs a job and what it is made of, and the workers, the plan-versus-actual timeline and the critical path of a run."
 resource: "src/bricksmith/ops/runlog.py, src/bricksmith/ops/trace.py, src/bricksmith/portal/jobsource.py, src/bricksmith/portal/panels/jobs.py, src/bricksmith/portal/panels/runs.py, src/bricksmith/portal/runplan.py"
-timestamp: "2026-12-23T23:30:00-03:00"
+timestamp: "2026-12-26T02:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -40,7 +40,14 @@ for run in read_runs(sink.path, limit=10).runs:  # most recent first
 Each line is the event exactly as [operations](operations.md) emits it (already redacted), so the store is readable by
 hand and any `JsonLinesSink` output can be read with `parse_runs`. A run with no `run_finished` reads as `running`; a
 line that is not an event is skipped and counted (`RunLog.skipped`). `blocks` is the set of descendants a failure
-blocked, closed transitively from each task's `blocked_by`.
+blocked, closed transitively from each task's `blocked_by`. A store that is not there holds no run; one that is there
+and cannot be opened raises its `OSError`.
+
+A queue worker logs the end of every task: the tasks it ran, and the ones the queue ended without running them (see
+[queue events](running.md#what-a-queue-worker-logs)). A launcher numbers its `launcher_cycle` events from 1 in the
+`cycle` field, so a run whose first cycle is above 1 lost its start: `late` and `incomplete` are true. The event
+version is still 1: a reader that does not know the field ignores it, and a log with no numbers says nothing of its
+start.
 
 To keep a copy in a Delta table as well, give the sink a mirror. Any object with `run(statement, params)` works (the
 monitoring `SqlRunner` fits); values travel as named parameters only, and the table name must be three plain
@@ -95,7 +102,9 @@ validate is listed on the Runs screen with the reason; it never breaks the scree
   a time axis and its idle time, which is the gaps between its first and its last task. A lane reads *class not recorded*
   when no worker event names its process. A task that another worker took over is on both lanes: the first part is an
   outline that ends where the second one starts, because the log does not say when the first worker stopped. An attempt
-  with no end in the log, which the same worker then started again, is an outline up to the new start. A task
+  with no end in the log, which the same worker then started again, is an outline up to the new start. A task that the
+  queue gave up, because its worker was lost, is an outline up to that moment, and its actual duration is *at most* the
+  time until then. A task
   that an ended run left with no end in the log is an outline up to the end of the run. Idle time is then *at least*,
   and it is *at most* when some task has no worker in the log, or a time there that cannot be read; the card counts each
   of the two. The view is there when the log names the process of a task; without one, and for a trace file, the card
@@ -113,8 +122,10 @@ validate is listed on the Runs screen with the reason; it never breaks the scree
   started. What a failure stopped starts with *at least* when the log may be incomplete.
   Without the plan, *depends on* and *releases* say *at least* what the log shows a failure left behind, or *not known*.
 - **Attempts** are the starts the log holds for the task, over every claim of it. They are *at least* that many when the
-  log starts late, holds a line nobody could read, or has an attempt number with no start for it, and *not known* when
-  such a log holds none.
+  log starts late, holds a line nobody could read, or has an attempt number with no start for it. When
+  such a log holds none, the attempts and the actual start are a dash with *the log may be missing lines*. A dash alone
+  under the actual start is a task that never started.
+- **The time axis** has one decimal in a run shorter than six seconds, so that no two labels read the same.
 
 ### Where the critical path comes from
 
@@ -125,7 +136,7 @@ a usable record the screen builds the plan again from the project's files, for t
 for each target of `bricksmith.toml`, on the day the run started. It uses the dependencies of either only when the
 fingerprint is the same as the run's. Then the path is written above the timeline, and the detail shows planned starts,
 weights and classes. In any other case the path and the planned starts are *not known*, with the reason: what is wrong
-with the record (none saved, unreadable, of another version, of another plan) and why the rebuild did not serve (the
+with the record (none saved, unreadable with the type of the error, of another version, of another plan) and why the rebuild did not serve (the
 tasks or the settings changed since, the run was of a part of the project, or the project cannot be read), or that the
 log holds no fingerprint or more than one, or lost a task of the plan. A trace file carries its own dependencies, so its
 path is always known.
@@ -146,7 +157,8 @@ own, or one minute when it gives none.
 The summary is `attention` while a run ended in failure in the last 24 hours, however many runs came after it, or a task
 is **stuck** — running for more than twice its expected duration and at least an hour — and each of those is an inbox
 item; `running` while the latest run runs; `unknown` when a trace file or a line of the log could not be read, which is
-one inbox item; `ok` otherwise. A project with no logged run and no trace file has *no run yet*, and the panel does not
+one inbox item; `ok` otherwise. A run log that is there and cannot be opened makes the panel `unknown`, with *the run
+log could not be read* and the type of the error. A project with no logged run and no trace file has *no run yet*, and the panel does not
 count in the state of the tray, the bell or Home. Its text counts the latest run as the screen does: the tasks that
 ran (succeeded or failed) of the total, then the failed and the blocked ones when there are any. The equivalent command is
 `bricksmith portal panels --panel runs --project <dir>`.

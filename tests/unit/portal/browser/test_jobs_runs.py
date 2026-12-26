@@ -581,9 +581,7 @@ def test_the_class_a_task_ran_on_and_the_attempts_of_a_damaged_log(page: Page, j
 
 
 @pytest.mark.parametrize("ended", [False, True])
-def test_a_task_an_incomplete_log_never_names_reads_not_known(
-    page: Page, jobs_runs_served: Portal, *, ended: bool
-) -> None:
+def test_a_task_an_incomplete_log_never_names_says_why(page: Page, jobs_runs_served: Portal, *, ended: bool) -> None:
     project = jobs_runs_served.project
     write_tasks(project)
     steps = [began(0, SOAK)]
@@ -594,8 +592,9 @@ def test_a_task_an_incomplete_log_never_names_reads_not_known(
         stream.write("torn{\n")
     page.sign_in("#/runs/g1")
     page.page.locator(f"[data-task='{WEIGH}'] .row-pick").click()
-    expect(page.page.locator("[data-test=task-detail] [data-test=attempts]")).to_have_text("not known")
-    expect(page.page.locator(f"[data-task='{WEIGH}'] td.num").first).to_have_text("not known")
+    why = "— the log may be missing lines"
+    expect(page.page.locator("[data-test=task-detail] [data-test=attempts]")).to_have_text(why)
+    expect(page.page.locator(f"[data-task='{WEIGH}'] td.num").first).to_have_text("—")
     expect(page.page.locator(f"[data-task='{SOAK}'] td.num").first).to_have_text("at least 1")
 
 
