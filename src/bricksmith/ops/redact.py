@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections import Counter
+from itertools import chain
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
@@ -718,31 +720,62 @@ def _openings(seen: str) -> dict[tuple[int, str], list[str]]:
     return found
 
 
+class _Opening:
+    """What one value leaves open: its brackets, and whether it goes on on the next line.
+
+    Many names may share one opening, so each keeps a reference to it and never a copy.
+    """
+
+    def __init__(self, left: str, rank: int) -> None:
+        self.rank = rank  # its place among the openings of the text, in the order of ``left``
+        self.goes_on = left.endswith("\\")
+        self.size = len(left) - self.goes_on
+        self.at: dict[str, list[int]] = {closer: [] for closer in _CLOSERS.values()}
+        for i in range(self.size):
+            self.at[_CLOSERS[left[i]]].append(i)
+
+    def last(self, closer: str, size: int) -> int:
+        """Index of the last of the first ``size`` brackets that ``closer`` closes, or ``-1``."""
+        found = bisect_left(self.at[closer], size)
+        return self.at[closer][found - 1] if found else -1
+
+
+_SINGLE = {mark: _Opening(mark, 0) for mark in _CLOSERS}
+
+
 class _Brackets:
-    """The brackets open at a point of the text, and where the ones that belong to a secret value close."""
+    """The brackets open at a point of the text, and where the ones that belong to a secret value close.
+
+    A group is the first ``size`` brackets of an opening. It is kept as that number, not as the brackets: a long opening
+    that many names share would else be stored once per name.
+    """
 
     def __init__(self) -> None:
-        self.stack: list[tuple[str, int]] = []
-        self.waiting = dict.fromkeys(_CLOSERS.values(), 0)
+        self.stack: list[tuple[_Opening, int, int]] = []
+        self.waiting = dict.fromkeys(_CLOSERS.values(), 0)  # how many groups hold a bracket of each kind
         self.ends: dict[int, int] = {}
 
-    def open(self, marks: str, owner: int = -1) -> None:
-        """Open ``marks``; the first of them closes the value that starts at ``owner``."""
-        for depth, mark in enumerate(marks):
-            self.stack.append((_CLOSERS[mark], -1 if depth else owner))
-            self.waiting[_CLOSERS[mark]] += 1
+    def open(self, opening: _Opening, size: int, owner: int = -1) -> None:
+        """Open the first ``size`` brackets of ``opening``; the first of them closes the value that starts at ``owner``."""
+        if size:
+            self.stack.append((opening, size, owner))
+            for closer in self.waiting:
+                self.waiting[closer] += opening.last(closer, size) >= 0
 
-    def close(self, mark: str, past: int) -> None:
-        """Close the last bracket of the kind of ``mark``; the ones opened after it never close."""
-        closer = "" if self.waiting[mark] else mark
-        while closer != mark:
-            closer, owner = self.stack.pop()
-            self.waiting[closer] -= 1
-            if closer == mark and owner >= 0:
+    def close(self, closer: str, past: int) -> None:
+        """Close the last bracket that ``closer`` closes; the ones opened after it never close."""
+        last = -1
+        while last < 0 and self.waiting[closer]:
+            opening, size, owner = self.stack.pop()
+            for kind in self.waiting:
+                self.waiting[kind] -= opening.last(kind, size) >= 0
+            last = opening.last(closer, size)
+            if last == 0 and owner >= 0:
                 self.ends[owner] = past
+            self.open(opening, max(last, 0), owner)
 
 
-def _closings(text: str, opened: list[tuple[int, str]]) -> dict[int, int]:
+def _closings(text: str, opened: list[tuple[int, _Opening]]) -> dict[int, int]:
     """Map each index of ``opened`` to the index past the mark that closes the brackets open there, where one does.
 
     One forward pass. A quote hides the marks inside it; one that does not close on its line hides none.
@@ -756,7 +789,7 @@ def _closings(text: str, opened: list[tuple[int, str]]) -> dict[int, int]:
         if mark is None:
             if turn == len(opened):
                 break
-            brackets.open(opened[turn][1], until)
+            brackets.open(opened[turn][1], opened[turn][1].size, until)
             i, turn = max(i, until), turn + 1
             continue
         ch, i = mark.group(), mark.end()
@@ -768,7 +801,7 @@ def _closings(text: str, opened: list[tuple[int, str]]) -> dict[int, int]:
                 plain[ch] = 0 if rest else _first_line_end(text, i, until)
                 i = rest.end() if rest else i
         elif ch in _CLOSERS:
-            brackets.open(ch)
+            brackets.open(_SINGLE[ch], 1)
         else:
             brackets.close(ch, i)
     return brackets.ends
@@ -787,20 +820,21 @@ class _Head(NamedTuple):
     start: int
     end: int
     name: str
-    left: str
+    rank: int  # orders two names at one place, before ``left`` is asked
+    left: _Opening
 
 
 def _rest_end(text: str, head: _Head, closed: int, lines: _Lines) -> int:
     """Return where the value of ``head`` really ends; ``closed`` is past the mark that closes its bracket, or ``-1``."""
-    start, end, name, left = head
+    start, end, name, _, left = head
     stop = end
-    if left.rstrip("\\"):
+    if left.size:
         close = closed if closed >= 0 else _unclosed_end(text, end, lines.indent(start))
         if text[end:close].strip("()[]{} \t\r\n"):  # an empty bracket keeps its marks
             stop = close
             if text[stop : stop + 1].isalnum():
                 stop = _UNQUOTED.match(text, stop).end()  # pyright: ignore[reportOptionalMemberAccess] - one is there
-    if left.endswith("\\"):
+    if left.goes_on:
         while word := _NEXT_WORD.match(text, stop):
             stop = word.end()
             if text[stop - 1] != "\\":
@@ -824,23 +858,24 @@ def _rest_spans(seen: str, text: str) -> list[tuple[int, int, str]]:
     if not opens and not _GOES_ON.search(text):
         return []
     openings = _openings(seen) if opens else {}
+    kinds = {left: _Opening(left, i) for i, left in enumerate(sorted({"", *chain.from_iterable(openings.values())}))}
     heads: list[_Head] = []
     for kind, (header, _) in enumerate(_NAMES):
         matches = list(header.finditer(text))
         times = Counter(match.group() for match in matches)
         # A name that the masking took somewhere breaks the count: then the widest opening stands for all of them.
-        widest = {name: max(lefts, key=len) for (k, name), lefts in openings.items() if k == kind}
+        widest = {name: kinds[max(lefts, key=len)] for (k, name), lefts in openings.items() if k == kind}
         turn: Counter[str] = Counter()
         for match in matches:
             name = match.group()
             lefts = openings.get((kind, name), [])
-            left = lefts[turn[name]] if len(lefts) == times[name] else widest.get(name, "")
+            left = kinds[lefts[turn[name]]] if len(lefts) == times[name] else widest.get(name, kinds[""])
             turn[name] += 1
             if text.startswith(REDACTED, match.end()) and not _ordinary(name):
-                heads.append(_Head(match.start(), match.end() + len(REDACTED), name, left))
+                heads.append(_Head(match.start(), match.end() + len(REDACTED), name, left.rank, left))
     heads.sort()
-    opened = {head.end: marks for head in heads if (marks := head.left.rstrip("\\"))}
-    closed = _closings(text, sorted(opened.items()))
+    opened = {head.end: head.left for head in heads if head.left.size}
+    closed = _closings(text, [(end, opened[end]) for end in sorted(opened)])
     spans: list[tuple[int, int, str]] = []
     pos = 0
     lines = _Lines(text)
@@ -875,7 +910,7 @@ def _flag_spans(text: str) -> list[tuple[int, int, str]]:
 def _cookie_spans(text: str) -> list[tuple[int, int, str]]:
     """Find the value of a cookie; after ``Cookie:`` it is a list of pairs."""
     matches = [match for match in _COOKIE.finditer(text) if not _NO_COOKIE.match(text, match.end())]
-    opened = [(m.end() + 1, text[m.end()]) for m in matches if text[m.end() : m.end() + 1] in _CLOSERS]
+    opened = [(m.end() + 1, _SINGLE[text[m.end()]]) for m in matches if text[m.end() : m.end() + 1] in _CLOSERS]
     closed = _closings(text, opened)
     spans: list[tuple[int, int, str]] = []
     pos = 0

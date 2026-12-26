@@ -6,6 +6,7 @@ import logging
 import random
 import re
 import time
+import tracemalloc
 from typing import TYPE_CHECKING
 
 import pytest
@@ -63,6 +64,31 @@ def test_the_time_grows_with_the_length_and_not_with_its_square(
     assert _seconds(mask, long) < 24 * _seconds(mask, short)
 
 
+def _peak(text: str) -> int:
+    """Return the most memory that masking ``text`` holds at one time, in bytes."""
+    tracemalloc.start()
+    try:
+        _whole(text)
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+# A name inside a quoted value goes away with it, so the names count differently before and after: then each one is
+# given the widest opening of them all. That opening was stored again for each name.
+@pytest.mark.parametrize(
+    ("opening", "names"),
+    [("(", " token=a"), ("({[", " token=a"), ("(", " token=a)"), ("({", " token=a})"), ("(", " token=(a")],
+)
+def test_many_names_that_share_a_long_opening_take_time_and_memory_with_the_length(opening: str, names: str) -> None:
+    short, long = (
+        f"password='token=x' token={opening * (size // 2 // len(opening))}{names * (size // 2 // len(names))}"
+        for size in (2_000, 16_000)
+    )
+    assert _seconds(_whole, long) < 24 * _seconds(_whole, short)
+    assert _peak(long) < 24 * _peak(short)
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -79,6 +105,8 @@ def test_the_time_grows_with_the_length_and_not_with_its_square(
         ("token: | # note\r x", "token: <redacted> # note\r x"),
         (f"  password=[\r\n    {SECRET}\r\n  ok", "  password=<redacted>\r\n  ok"),
         (f"a\rpassword=[\r  {SECRET}\nok", "a\rpassword=<redacted>\nok"),
+        ("password='token=x' token=({[ token=a) b] c}) d", "password='<redacted>' token=<redacted> d"),
+        ("password='token=x' token=(( token=a) token=b) c) d", "password='<redacted>' token=<redacted>"),
         (f"  export MY_TOKEN=a {SECRET} ;b=1", "  export MY_TOKEN=<redacted>;b=1"),
     ],
 )
