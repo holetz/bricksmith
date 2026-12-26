@@ -382,6 +382,64 @@ def test_a_model_replays_its_alerts_and_reruns_the_job(session: Session, harness
     assert session.console == []
 
 
+def _preview(session: Session, harness: Harness) -> Page:
+    _detail(session, harness, "replay", "model/churn")
+    session.page.get_by_role("button", name="Preview").click()
+    expect(session.page.locator("[data-test=replay-table]")).to_be_visible()
+    return session.page
+
+
+@pytest.mark.parametrize(
+    ("cut", "none"),
+    [
+        (None, "The run would raise no alert."),
+        ({"since": "2025-03", "partial": False}, "No alert among the results read since 2025-03."),
+        ({"since": "2025-03", "partial": True}, "No alert among the results read of period 2025-03."),
+    ],
+    ids=["whole", "cut", "one period in part"],
+)
+def test_a_preview_says_there_is_no_alert_only_among_what_was_read(
+    session: Session, harness: Harness, cut: dict | None, none: str
+) -> None:
+    harness.model.replay_empty, harness.model.replay_cut = True, cut
+    page = _preview(session, harness)
+    expect(page.locator("[data-test=replay-table]")).to_have_text(none)
+    expect(page.locator("[data-test=replay-cut]")).to_have_count(1 if cut else 0)
+    assert session.console == []
+
+
+@pytest.mark.parametrize(
+    ("partial", "read"), [(False, "since 2025-03"), (True, "of period 2025-03")], ids=["periods", "one in part"]
+)
+def test_a_cut_preview_that_could_judge_nothing_says_so(
+    session: Session,
+    harness: Harness,
+    partial: bool,  # noqa: FBT001 - a case of the table
+    read: str,
+) -> None:
+    harness.model.replay_empty = True
+    harness.model.replay_cut = {"since": "2025-03", "partial": partial, "unjudged": True}
+    page = _preview(session, harness)
+    expect(page.locator("[data-test=replay-cut]")).to_have_text(
+        f"The results read {read} could not be judged: none comes from a finished run. Older periods were left out."
+    )
+    expect(page.locator("[data-test=replay-table]")).to_have_text(
+        "Nothing was judged, so whether there is an alert is not known."
+    )
+    assert session.console == []
+
+
+def test_a_cut_preview_says_what_its_alerts_could_not_see(session: Session, harness: Harness) -> None:
+    harness.model.replay_cut = {"since": "2025-03", "partial": False}
+    harness.model.replay_unseen = ["start", "recurrence"]
+    page = _preview(session, harness)
+    expect(page.locator("[data-test=replay-cut]")).to_contain_text("Only the results since 2025-03 were read")
+    unseen = page.locator("[data-test=replay-unseen]")
+    expect(unseen).to_contain_text("It may have been open before the periods read")
+    expect(unseen).to_contain_text("Whether it is a recurrence could not be told.")
+    assert session.console == []
+
+
 @pytest.mark.parametrize("older", [False, True], ids=["toWellFormed", "a browser without it"])
 def test_a_name_with_half_a_character_still_draws_the_overview_and_the_detail(
     session: Session,
