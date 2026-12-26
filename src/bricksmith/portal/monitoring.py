@@ -333,6 +333,18 @@ def _view(name: str, tab: str) -> str:
     return f"{quote(name, safe='')}~{tab}"
 
 
+def renew(ctx: PortalContext, kind: str) -> None:
+    """Drop the caller's cached reads of one monitor in the mounted API, and of the overview, which holds its status.
+
+    Another caller's entries stay. Before the API is mounted there is nothing to drop.
+    """
+    app = ctx.extras.get("shared", {}).get("monitoring")
+    if app is None:
+        return
+    mine = (kind, "*")  # "*" is the overview: the status rows of every monitor
+    app.state.workspace.cache.invalidate(lambda k: k.identity == ctx.identity and k.monitor in mine, monitors=mine)
+
+
 def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
     """Return the summary: critical on a red entity or a critical alert, attention on a yellow one or a proposal.
 

@@ -145,7 +145,7 @@ class Portal:
             identity=who.email,
             role=who.role,
             token=token,
-            extras={"read_only": self.read_only},
+            extras={"read_only": self.read_only, "shared": self.shared},
             answers=self.answers,
         )
 

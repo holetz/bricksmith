@@ -41,6 +41,10 @@ class Stability(Panel):
         """Critical when a dataset is red, attention when one is yellow or a proposal waits."""
         return monitoring.status(ctx, KIND, self.id, self.source)
 
+    def renew(self, ctx: PortalContext) -> None:
+        """Drop the caller's cached monitoring reads, so what is read next comes from the warehouse."""
+        monitoring.renew(ctx, KIND)
+
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         """Critical open alerts and limit proposals awaiting approval."""
         return monitoring.waiting(ctx, KIND, self.id)
