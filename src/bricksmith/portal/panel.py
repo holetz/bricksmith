@@ -243,6 +243,7 @@ class Panel:
             "reads": sorted(self.reads()),
             "writes": sorted(self.writes()),
             "screen": f"/screens/{self.id}.js" if self.screen else "",
+            "of_portal": self.of_portal,
         }
 
 
