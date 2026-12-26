@@ -3,7 +3,7 @@ type: tutorial
 title: "Python tooling"
 description: "How the project is installed and checked with uv, ruff, pyright and pytest, and how optional extras keep the library light."
 resource: "pyproject.toml, scripts/verify_repo.sh"
-timestamp: "2026-12-23T12:00:00-03:00"
+timestamp: "2026-12-25T20:45:00-03:00"
 audience: both
 authority: current
 ---
@@ -44,6 +44,11 @@ uv run pytest              # tests
 The settings live in `pyproject.toml` under `[tool.ruff]`, `[tool.pyright]` and `[tool.pytest.ini_options]`.
 This repository chains the four into one gate, `scripts/verify_repo.sh`; a project rendered from the
 [template](../how-to/template.md) gets the same commands.
+
+Before any of the four, the gate brings the environment to the lock with `uv sync --locked`, so a package left over from
+an earlier run cannot decide the result: what the lock does not list for the default groups is removed, the optional
+`remote` group included. `BRICKSMITH_VERIFY_REMOTE=1` syncs that group too; any value other than `1`, `0` or empty fails
+the gate. A lock that does not match `pyproject.toml` fails it before any test, with uv's message.
 
 The gate also requires Playwright's Chromium, because the offline browser tests would otherwise skip in silence.
 `scripts/setup.sh` installs it once with `uv run playwright install --only-shell chromium`, into Playwright's own cache
