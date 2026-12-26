@@ -12,8 +12,10 @@ const KINDS = { stability: "Stability", model: "Model monitoring" };
 // The route lives in the hash: "#/" is the first monitor's overview, "#/<monitor>" another's, "#/<monitor>/~alerts" its queue and
 // "#/<monitor>/<name>/<tab>" a detail.
 const QUEUE = "~alerts";
+// A part typed by hand may be no valid encoding ("%", half a character): it is kept as it stands.
+const decoded = (part) => { try { return decodeURIComponent(part); } catch { return part; } };
 function parse() {
-  const [kind, name, tab] = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  const [kind, name, tab] = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decoded);
   if (Object.hasOwn(KINDS, kind || "") && name === QUEUE) return { kind, name: "", tab: "alerts" };
   return Object.hasOwn(KINDS, kind || "") ? { kind, name: name || "", tab: name ? tab || "series" : "" } : { kind: "", name: "", tab: "" };
 }

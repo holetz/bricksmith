@@ -133,9 +133,9 @@ def test_home_the_navigation_and_the_inbox_follow_the_summaries(page: Page) -> N
         expect(card).to_contain_text(text, use_inner_text=True)
         expect(card.locator("[data-state]")).to_have_attribute("data-state", state)
         badge = page.page.locator(f".nav-group a[data-panel='{panel}'] .count")
-        # BI alone was read in part: its count is not known
-        expect(badge).to_have_count(1 if panel == "bi" else 0)
-        if panel == "bi":
+        # BI was read in part and the money budget of Costs is not measured: their counts are not known
+        expect(badge).to_have_count(1 if panel in ("bi", "costs") else 0)
+        if panel in ("bi", "costs"):
             expect(badge).to_have_text("?")
     items = page.page.locator("[data-test=queue] li")
     expect(items).to_have_count(1)
