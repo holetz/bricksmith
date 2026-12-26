@@ -18,9 +18,10 @@ from bricksmith.monitor.operations import Response, SeriesRead
 from bricksmith.monitor.settings_ops import SettingsOperations
 from bricksmith.monitor.stability.ops import Behind
 from tests.fixtures.local_server import Served
+from tests.fixtures.settings_table import SettingsTable
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable
 
 NOW = "2026-02-01T00:00:00+00:00"
 PERIODS = [f"2025-{month:02d}" for month in range(2, 13)] + ["2026-01"]
@@ -294,27 +295,24 @@ class FakeModel(Fake):
 
 
 class FakeSettings(SettingsOperations):
-    """The settings table in memory: rows in, rows out."""
+    """The settings operations over a table in memory: the statements are the real ones, run by SQLite."""
 
     def __init__(self) -> None:
         """Start empty."""
-        super().__init__(None, "main.mon.settings")  # pyright: ignore[reportArgumentType] - never queried
-        self.table: list[dict[str, Any]] = []
-        self.since = ""  # set by a test: the table is longer than one read and starts here
+        held = SettingsTable()
+        super().__init__(held, "main.mon.settings")
+        self.held = held.rows  # the rows a test seeds
+        self.since = ""  # set by a test: what is in effect and what waits passed the limit, and start here
 
-    def read(self, monitor: str | None = None, entity: str | None = None) -> SeriesRead:
-        """Return the rows of one monitor and entity, oldest first, cut where ``since`` says."""
-        rows = [
-            dict(r)
-            for r in self.table
-            if (not monitor or r["monitor"] == monitor) and (not entity or r["entity"] == entity)
-        ]
-        return SeriesRead(rows, self.since)
+    def in_force(self, monitor: str, entity: str, on: str) -> SeriesRead:
+        """Return the rows in effect, cut where ``since`` says."""
+        return SeriesRead(super().in_force(monitor, entity, on).points, self.since)
 
-    def append(self, row: Mapping[str, Any]) -> dict[str, Any]:
-        """Append one row."""
-        self.table.append(dict(row))
-        return dict(row)
+    def open_proposals(
+        self, monitor: str | None = None, entity: str | None = None, *, change_id: str | None = None
+    ) -> SeriesRead:
+        """Return the open proposals, cut where ``since`` says."""
+        return SeriesRead(super().open_proposals(monitor, entity, change_id=change_id).points, self.since)
 
 
 class Harness(Served):

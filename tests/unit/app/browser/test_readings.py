@@ -481,7 +481,7 @@ def test_a_change_made_late_in_the_evening_keeps_its_day_and_a_calendar_date_nev
     in_sao_paulo: Session, harness: Harness
 ) -> None:
     row = dict.fromkeys(SETTINGS_COLUMNS, "")
-    harness.settings.table.append({
+    harness.settings.held.append({
         **row, "change_id": "c1", "monitor": "stability", "entity": "orders", "kind": "notify", "body": "true",
         "state": "applied", "direction": "tighten", "reason": "on call", "author": "ana@example.com",
         "effective_from": "2026-01-20", "created_at": "2026-01-20T01:30:00+00:00",  # 22:30 of the 19th there

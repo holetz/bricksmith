@@ -4,10 +4,10 @@ import { html, useState } from "./lib.js";
 import { Block, SettingsCut, Stale, Table, ok, pending } from "./ui.js";
 import { api } from "./api.js";
 import { ago, label, show, words } from "./format.js";
-import { AMONG_READ, Body, Compare, Direction, EditorFields, valuesOf, bodyOf, fieldOf, KEYED } from "./settings-form.js";
+import { AMONG_READ, Body, Compare, Direction, EditorFields, valuesOf, bodyOf, fieldOf, goneKeys, KEYED } from "./settings-form.js";
 import { Preview } from "./settings-preview.js";
 
-const FRESH = { kind: "", key: "", edits: {}, advanced: false, raw: "", reason: "", effective_from: "" };
+const FRESH = { kind: "", key: "", edits: {}, advanced: false, raw: "", base: null, reason: "", effective_from: "" };
 
 function Card({ row, current, cut, mine, decide, error }) {
   const [reason, setReason] = useState("");
@@ -28,6 +28,15 @@ function Card({ row, current, cut, mine, decide, error }) {
   </article>`;
 }
 
+// The history lists the newest changes only; what is in effect and what waits are read apart from it.
+function HistoryCut({ cut }) {
+  if (!cut) return null;
+  const since = html`<time datetime=${cut.since} title=${cut.since}>${show("created_at", cut.since)}</time>`;
+  return html`<p class="hint" data-test="history-cut">${cut.partial
+    ? html`More changes were written on ${since} than are listed here: only a part of them is, and no older one.`
+    : html`Only the changes written since ${since} are listed: there are older ones.`}</p>`;
+}
+
 export function SettingsTab({ kind, name, resource, reload, onError, series, theme }) {
   const settings = resource.data;
   const [state, setState] = useState(FRESH);
@@ -42,14 +51,24 @@ export function SettingsTab({ kind, name, resource, reload, onError, series, the
   const keyed = Boolean(KEYED[form.kind]);
   const key = keyed ? form.key.trim() : "";
   const current = settings ? settings.effective.find((r) => r.kind === form.kind && (r.key || "") === key) || null : null;
-  const values = { ...valuesOf(form.kind, current && current.body), ...form.edits };
-  const built = () => bodyOf(form.kind, key, values, current && current.body);
+  const base = form.base || (current && current.body); // what was typed as JSON, else the value in effect
+  const values = { ...valuesOf(form.kind, base), ...form.edits };
+  const built = () => bodyOf(form.kind, key, values, base);
+  const proposed = () => (form.advanced ? JSON.parse(form.raw) : built());
+  const gone = () => {
+    try { return goneKeys(form.kind, proposed()); } catch { return []; } // half-typed JSON names no key yet
+  };
 
   const change = (patch) => {
     const next = { ...form, ...patch };
+    if ("kind" in patch || "key" in patch) next.base = null;
     if (patch.advanced === true) next.raw = JSON.stringify(built(), null, 2);
     if (patch.advanced === false) {
-      try { next.edits = valuesOf(form.kind, JSON.parse(form.raw)); } catch { /* the raw text is not JSON: keep the fields */ }
+      try {
+        const typed = JSON.parse(form.raw);
+        next.edits = valuesOf(form.kind, typed);
+        next.base = typed && typeof typed === "object" ? typed : null; // its keys without a field stay in the proposal
+      } catch { /* the raw text is not JSON: keep the fields */ }
     }
     setState(next);
     setErrors({});
@@ -72,7 +91,7 @@ export function SettingsTab({ kind, name, resource, reload, onError, series, the
     const go = event.submitter ? event.submitter.value : "preview";
     let parsed;
     try {
-      parsed = form.advanced ? JSON.parse(form.raw) : built();
+      parsed = proposed();
     } catch {
       setErrors({ body: "the value is not valid JSON" });
       return;
@@ -105,18 +124,19 @@ export function SettingsTab({ kind, name, resource, reload, onError, series, the
 
   if (!settings) return html`<section class="card" data-test="settings">${pending(resource)}</section>`;
   const inEffect = (row) => settings.effective.find((r) => r.kind === row.kind && (r.key || "") === (row.key || "")) || null;
-  const held = settings.cut ? AMONG_READ : "";
+  // Each list says "among the changes that were read" only when its own read was cut.
+  const cut = settings.effective_cut;
   return html`<div class="stack" data-test="settings"><${Stale} resource=${resource} /><${SettingsCut} cut=${settings.cut} />
     <p class="subtle">Limits, persistence, owners and notifications kept as data. Relaxing a value asks for an approver who is not its author;
       tightening one applies at once.</p>
     <div class="split"><div class="split-main">
       <${Block} title="Waiting for approval" flush=${true} actions=${settings.pending.length ? html`<span class="tag count">${settings.pending.length}</span>` : null}>
         ${settings.pending.length ? html`<div data-test="settings-pending">${settings.pending.map((row) => html`<${Card}
-          key=${row.change_id} row=${row} current=${inEffect(row)} cut=${settings.cut} mine=${mine.has(row.change_id)} decide=${decide} error=${cardErrors[row.change_id]} />`)}</div>`
-          : html`<div class="empty" data-test="settings-pending">${ok(resource) ? `No proposal waits${held}.` : "The proposals could not be read."}</div>`}</${Block}>
+          key=${row.change_id} row=${row} current=${inEffect(row)} cut=${cut} mine=${mine.has(row.change_id)} decide=${decide} error=${cardErrors[row.change_id]} />`)}</div>`
+          : html`<div class="empty" data-test="settings-pending">${ok(resource) ? `No proposal waits${settings.pending_cut ? AMONG_READ : ""}.` : "The proposals could not be read."}</div>`}</${Block}>
       <${Block} title="Change a parameter">
         <form class="form editor" onSubmit=${submit} data-test="settings-form">
-          <${EditorFields} kinds=${settings.kinds} state=${form} change=${change} current=${current} cut=${settings.cut} errors=${errors} values=${values}
+          <${EditorFields} kinds=${settings.kinds} state=${form} change=${change} current=${current} cut=${cut} gone=${gone()} errors=${errors} values=${values}
             keys=${settings.effective.filter((r) => r.kind === form.kind && r.key).map((r) => r.key)} />
           <label class="field"><span>${label("effective_from")}</span><input name="effective_from" type="date" value=${form.effective_from}
             onInput=${(e) => change({ effective_from: e.target.value })} /></label>
@@ -129,6 +149,7 @@ export function SettingsTab({ kind, name, resource, reload, onError, series, the
         ${assessed ? html`<${Preview} assessed=${assessed.reply} kind=${assessed.kind} setting=${assessed.key} body=${assessed.body}
           series=${series} theme=${theme} />` : null}</${Block}>
     </div><aside class="split-side" aria-label="History"><${Block} title="History of changes">
+      <${HistoryCut} cut=${settings.history_cut} />
       ${settings.history.length ? html`<ol class="entries" data-test="settings-history">${settings.history.map((row) => html`<li>
         <div class="tags"><strong>${row.kind}${row.key ? " · " + row.key : ""}</strong><time class="subtle end" datetime=${row.created_at} title=${row.created_at}>${show("created_at", row.created_at)}</time></div>
         <code><${Body} value=${row.body} against=${row.body} /></code>
@@ -136,6 +157,6 @@ export function SettingsTab({ kind, name, resource, reload, onError, series, the
         : html`<div class="empty" data-test="settings-history">${ok(resource) ? "No change yet." : "The history could not be read."}</div>`}</${Block}></aside></div>
     <${Block} title="In effect" flush=${true}><${Table} columns=${["kind", "key", "body", "effective_from", "state", "author"]} rows=${settings.effective}
       cells=${{ kind: (r) => html`<strong>${r.kind}</strong>`, body: (r) => html`<code>${JSON.stringify(r.body)}</code>` }}
-      testid="settings-effective" empty=${ok(resource) ? (settings.cut ? `Nothing set${held}.` : "Nothing set: the defaults apply.") : "The values could not be read."} /></${Block}>
+      testid="settings-effective" empty=${ok(resource) ? (cut ? `Nothing set${AMONG_READ}.` : "Nothing set: the defaults apply.") : "The values could not be read."} /></${Block}>
   </div>`;
 }

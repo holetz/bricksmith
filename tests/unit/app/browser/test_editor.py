@@ -9,7 +9,9 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from playwright.sync_api import expect
 
+from bricksmith.monitor import settings_ops
 from bricksmith.monitor.settings import Change, propose
+from tests.fixtures.settings_table import change
 
 if TYPE_CHECKING:
     from tests.fixtures.app_browser import Session
@@ -24,7 +26,7 @@ def _seed(harness: Harness, monitor: str, entity: str, setting: tuple[str, str, 
     kind, key, body = setting
     change = Change(monitor=monitor, entity=entity, kind=kind, key=key, body=body, reason="seed", effective_from="")
     row = propose(harness.settings.rows(), change, author="seed@example.org", created_at="2026-01-01T00:00:00+00:00")
-    harness.settings.table.append({**row, "state": "applied"})
+    harness.settings.held.append({**row, "state": "applied"})
 
 
 def _open(session: Session, harness: Harness, entity: str = "stability/orders") -> Any:  # noqa: ANN401 - the form locator
@@ -189,6 +191,30 @@ def test_a_settings_table_longer_than_one_read_says_so_and_claims_no_default(
     expect(session.page.locator("[data-test=settings-preview] [data-test=settings-cut]")).to_be_visible()
 
 
+@pytest.mark.parametrize("limit", [4, 3, 1], ids=["whole", "cut", "one"])
+def test_a_long_table_lists_a_part_of_its_history_and_all_that_applies_and_waits(
+    session: Session, harness: Harness, monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    orders = ("stability", "orders")
+    harness.settings.held.extend([
+        change(orders, "amount-psi", "applied", "2026-01-01"), change(orders, "old", "proposed", "2026-01-02"),
+        *(change(orders, "noise", "rejected", f"2026-01-0{day}") for day in (3, 4)),
+    ])  # fmt: skip
+    monkeypatch.setattr(settings_ops, "_LIMIT", limit)
+    form = _open(session, harness)
+    page = session.page
+    expect(page.locator("[data-test=settings-history] li")).to_have_count(limit)
+    expect(page.locator("[data-test=history-cut]")).to_have_count(0 if limit == 4 else 1)
+    if limit < 4:
+        expect(page.locator("[data-test=history-cut]")).to_contain_text("Only the changes written since")
+        expect(page.locator("[data-test=history-cut]")).to_contain_text("are listed: there are older ones.")
+    expect(page.locator("[data-test=settings-cut]")).to_have_count(0)
+    expect(page.locator("[data-test=settings-effective] tbody tr")).to_have_count(1)
+    expect(page.locator("[data-test=proposal-card]")).to_have_count(1)
+    form.locator("[name=key]").fill("amount-psi")
+    expect(form.locator("[data-field=red]")).to_have_value("0.5")
+
+
 _CUT = "2026-01-05T00:00:00+00:00"
 _READ = "among the changes that were read"
 
@@ -196,7 +222,7 @@ _READ = "among the changes that were read"
 def _open_a_first_value(session: Session, harness: Harness, since: str) -> Any:  # noqa: ANN401 - the form locator
     """Open the tab where a proposal waits for a value with nothing in effect, the form on that value."""
     _seed(harness, "model", "churn", ("limits", "psi", {"green": 0.2, "red": 0.35, "reference": None}))
-    harness.settings.table[-1]["state"] = "proposed"
+    harness.settings.held[-1]["state"] = "proposed"
     harness.settings.since = since
     form = _open(session, harness, "model/churn")
     form.locator("[name=kind]").select_option("limits")
