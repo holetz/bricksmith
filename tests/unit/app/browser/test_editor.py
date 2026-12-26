@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
+import pytest
 from playwright.sync_api import expect
 
 from bricksmith.monitor.settings import Change, propose
@@ -166,3 +167,204 @@ def test_a_relax_proposal_waits_its_author_cannot_approve_it_and_another_user_ca
     assert history.count() == 3
     assert [s["decision"] for s in session.sent("/api/settings/approve")] == ["approve", "approve"]
     session.shot("approved")
+
+
+def test_a_settings_table_longer_than_one_read_says_so_and_claims_no_default(
+    session: Session, harness: Harness
+) -> None:
+    form = _open(session, harness, "model/churn")
+    expect(session.page.locator("[data-test=settings-cut]")).to_have_count(0)
+    expect(session.page.locator("[data-test=settings-effective]")).to_contain_text("the defaults apply")
+    harness.settings.since = "2026-01-05T00:00:00+00:00"
+    session.page.reload()
+    expect(session.page.locator("[data-test=settings-cut]")).to_contain_text("Only the changes written since")
+    expect(session.page.locator("[data-test=settings-effective]")).to_contain_text(
+        "Nothing set among the changes that were read."
+    )
+    expect(session.page.locator("[data-test=settings-pending]")).to_contain_text("among the changes that were read")
+    form.locator("[name=kind]").select_option("limits")
+    form.locator("[name=key]").fill("psi")
+    _fill(form, green="0.05", red="0.08")
+    form.get_by_role("button", name="Preview").click()
+    expect(session.page.locator("[data-test=settings-preview] [data-test=settings-cut]")).to_be_visible()
+
+
+_CUT = "2026-01-05T00:00:00+00:00"
+_READ = "among the changes that were read"
+
+
+def _open_a_first_value(session: Session, harness: Harness, since: str) -> Any:  # noqa: ANN401 - the form locator
+    """Open the tab where a proposal waits for a value with nothing in effect, the form on that value."""
+    _seed(harness, "model", "churn", ("limits", "psi", {"green": 0.2, "red": 0.35, "reference": None}))
+    harness.settings.table[-1]["state"] = "proposed"
+    harness.settings.since = since
+    form = _open(session, harness, "model/churn")
+    form.locator("[name=kind]").select_option("limits")
+    form.locator("[name=key]").fill("psi")
+    return form
+
+
+@pytest.mark.parametrize(
+    ("since", "words"), [("", "the default"), (_CUT, f"nothing found {_READ}")], ids=["whole", "cut"]
+)
+def test_the_card_says_a_default_is_in_effect_only_after_a_whole_read(
+    session: Session, harness: Harness, since: str, words: str
+) -> None:
+    _open_a_first_value(session, harness, since)
+    sides = session.page.locator("[data-test=proposal-card] .compare > div")
+    expect(sides.first).to_have_text("In effect" + words)
+    expect(sides.last).to_contain_text("reference: the default")  # a proposed value left out keeps its words
+
+
+@pytest.mark.parametrize(
+    ("since", "words"), [("", "the default"), (_CUT, f"nothing found {_READ}")], ids=["whole", "cut"]
+)
+def test_the_preview_says_a_default_is_in_effect_only_after_a_whole_read(
+    session: Session, harness: Harness, since: str, words: str
+) -> None:
+    form = _open_a_first_value(session, harness, since)
+    _fill(form, green="0.05", red="0.08")
+    form.get_by_role("button", name="Preview").click()
+    sides = session.page.locator("[data-test=preview-compare] > div")
+    expect(sides.first).to_have_text("In effect" + words)
+    expect(sides.last).to_contain_text("green: 0.05")
+
+
+@pytest.mark.parametrize(
+    ("since", "words"),
+    [
+        ("", "Nothing in effect for this value: the defaults apply."),
+        (_CUT, f"Nothing in effect was found for this value {_READ}."),
+    ],
+    ids=["whole", "cut"],
+)
+def test_the_form_says_the_defaults_apply_only_after_a_whole_read(
+    session: Session, harness: Harness, since: str, words: str
+) -> None:
+    form = _open_a_first_value(session, harness, since)
+    expect(form.locator("[data-test=editor-current]")).to_have_text(words)
+
+
+def test_a_value_found_reads_the_same_in_a_cut_and_in_a_whole_read(session: Session, harness: Harness) -> None:
+    _seed(harness, "model", "churn", ("limits", "psi", {"green": 0.1, "red": 0.25}))
+    harness.settings.since = "2026-01-01T00:00:00+00:00"
+    form = _open(session, harness, "model/churn")
+    form.locator("[name=kind]").select_option("limits")
+    form.locator("[name=key]").fill("psi")
+    expect(form.locator("[data-test=editor-current]")).to_contain_text('In effect: {"')
+    _fill(form, green="0.05", red="0.08")
+    form.get_by_role("button", name="Preview").click()
+    expect(session.page.locator("[data-test=preview-compare] > div").first).to_contain_text("green: 0.1")
+
+
+def test_a_removal_found_in_a_cut_read_is_still_the_default(session: Session, harness: Harness) -> None:
+    _seed(harness, "stability", "orders", ("rule", "amount-psi", None))
+    harness.settings.since = "2026-01-01T00:00:00+00:00"
+    form = _open(session, harness)
+    form.locator("[name=key]").fill("amount-psi")
+    expect(form.locator("[data-test=editor-current]")).to_contain_text("In effect: null from")
+    _fill(form, metric="psi", column="amount", green="0.1", red="0.25")
+    form.get_by_role("button", name="Preview").click()
+    expect(session.page.locator("[data-test=preview-compare] > div").first).to_have_text("In effectthe default")
+
+
+def _preview_json(session: Session, harness: Harness, setting: tuple[str, str], text: str) -> Any:  # noqa: ANN401
+    """Preview ``text`` as the JSON value of a kind and key of the model, and return the preview."""
+    form = _open(session, harness, "model/churn")
+    form.locator("[name=kind]").select_option(setting[0])
+    if setting[1]:
+        form.locator("[name=key]").fill(setting[1])
+    form.locator("[data-test=editor-advanced]").click()
+    form.locator("[name=body]").fill(text)
+    form.locator("[name=reason]").fill("review")
+    form.get_by_role("button", name="Preview").click()
+    panel = session.page.locator("[data-test=settings-preview]")
+    expect(panel).to_be_visible()
+    return panel
+
+
+_SAME = "No difference from the value in effect."
+_UNKNOWN = f"Nothing in effect was found {_READ}, so the difference is not known."
+
+
+@pytest.mark.parametrize(("since", "said"), [("", _SAME), (_CUT, _UNKNOWN)], ids=["whole", "cut"])
+@pytest.mark.parametrize("setting", [("rule", "churn-psi"), ("limits", "psi")], ids=["rule", "limits"])
+def test_a_removal_with_nothing_found_is_no_difference_only_after_a_whole_read(
+    session: Session, harness: Harness, setting: tuple[str, str], since: str, said: str
+) -> None:
+    harness.settings.since = since
+    panel = _preview_json(session, harness, setting, "null")
+    expect(panel).to_contain_text(said)
+    expect(panel).not_to_contain_text(_SAME if since else _UNKNOWN)
+
+
+def test_a_removal_of_a_removal_found_in_a_cut_read_is_no_difference(session: Session, harness: Harness) -> None:
+    _seed(harness, "model", "churn", ("rule", "churn-psi", None))
+    harness.settings.since = _CUT
+    panel = _preview_json(session, harness, ("rule", "churn-psi"), "null")
+    expect(panel).to_contain_text(_SAME)
+    expect(panel).to_contain_text("No stored result changes colour.")
+
+
+@pytest.mark.parametrize("since", ["", _CUT], ids=["whole", "cut"])
+def test_removing_a_rule_not_found_changes_nothing_only_after_a_whole_read(
+    session: Session, harness: Harness, since: str
+) -> None:
+    harness.settings.since = since
+    panel = _preview_json(session, harness, ("rule", "churn-psi"), "null")
+    nothing = panel.get_by_text("No stored result changes colour.")
+    note = panel.locator("[data-test=preview-note]")
+    if since:
+        expect(note).to_contain_text(f"is not known: no rule in effect was found {_READ}.")
+        expect(nothing).to_have_count(0)
+        expect(panel.locator("[data-test=preview-opened]")).to_have_count(0)
+    else:
+        expect(nothing).to_be_visible()
+        expect(note).to_have_count(0)
+
+
+@pytest.mark.parametrize("since", ["", _CUT], ids=["whole", "cut"])
+def test_a_first_rule_says_after_a_cut_that_only_its_own_results_were_replayed(
+    session: Session, harness: Harness, since: str
+) -> None:
+    harness.settings.since = since
+    rule = {"id": "churn-psi", "metric": "psi", "limits": {"green": 0.1, "red": 0.25}}
+    panel = _preview_json(session, harness, ("rule", "churn-psi"), json.dumps(rule))
+    expect(panel.locator("[data-test=preview-opened]")).to_be_visible()
+    expect(panel.locator("[data-test=preview-only-covered]")).to_have_count(1 if since else 0)
+
+
+@pytest.mark.parametrize(
+    ("since", "seeded", "said"),
+    [("", False, False), (_CUT, False, True), (_CUT, True, False)],
+    ids=["whole", "cut", "cut, persistence found"],
+)
+@pytest.mark.parametrize(
+    ("setting", "text"),
+    [(("persistence", ""), '{"red": 2}'), (("limits", "psi"), '{"green": 0.1, "red": 0.25}')],
+    ids=["persistence", "limits"],
+)
+def test_the_alerts_name_the_default_persistence_when_a_cut_read_found_none(  # noqa: PLR0913 - the cases of a table
+    session: Session, harness: Harness, setting: tuple[str, str], text: str, since: str, *, seeded: bool, said: bool
+) -> None:
+    if seeded:
+        _seed(harness, "model", "churn", ("persistence", "", {"red": 3}))
+    harness.settings.since = since
+    panel = _preview_json(session, harness, setting, text)
+    expect(panel.locator("[data-test=preview-opened]")).to_be_visible()
+    note = panel.locator("[data-test=preview-persistence]")
+    expect(note).to_have_count(1 if said else 0)
+    if said:
+        expect(note).to_have_text(
+            f"The alerts were replayed with the default persistence: none in effect was found {_READ}."
+        )
+
+
+@pytest.mark.parametrize(("since", "words"), [("", "(unchanged)"), (_CUT, "(left out)")], ids=["whole", "cut"])
+def test_an_empty_choice_is_unchanged_only_after_a_whole_read(
+    session: Session, harness: Harness, since: str, words: str
+) -> None:
+    harness.settings.since = since
+    form = _open(session, harness)
+    form.locator("[name=key]").fill("amount-psi")
+    expect(form.locator("[data-field=direction] option").first).to_have_text(words)

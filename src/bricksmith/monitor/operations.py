@@ -41,15 +41,15 @@ class SeriesRead:
         return {"since": self.since, "partial": self.partial} if self.since else None
 
 
-def newest_periods(rows: list[dict[str, Any]], period: str) -> SeriesRead:
-    """Build the read from ``rows`` in descending period order, fetched with one row more than :data:`SERIES_LIMIT`.
+def newest_periods(rows: list[dict[str, Any]], period: str, limit: int = SERIES_LIMIT) -> SeriesRead:
+    """Build the read from ``rows`` in descending period order, fetched with one row more than ``limit``.
 
     The extra row tells a series of exactly the limit from a longer one. The oldest period of a cut read is dropped
     when the limit split it, so every period returned is whole; the only period of a read is kept and marked partial.
     """
-    if len(rows) <= SERIES_LIMIT:
+    if len(rows) <= limit:
         return SeriesRead(rows[::-1])
-    kept, first_out = rows[:SERIES_LIMIT], rows[SERIES_LIMIT][period]
+    kept, first_out = rows[:limit], rows[limit][period]
     whole = [r for r in kept if r[period] != first_out]
     points = (whole or kept)[::-1]
     return SeriesRead(points, str(points[0][period]), partial=not whole)

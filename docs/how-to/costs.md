@@ -66,7 +66,8 @@ summary says that nothing was read.
 Every statement the screen issues is bounded to 120 seconds: past that the portal cancels it on the warehouse and the
 panel is `unknown` with `billing query timed out after 120 s (cancelled); narrow the window or try again`. Pick a
 shorter window, or read again once the warehouse is warm. In your own code, `SqlRunner(client, warehouse_id,
-timeout_seconds=120)` gives any statement the same bound, the reading of its result included; without
+timeout_seconds=120)` gives any statement the same bound, the reading of its result included: a later chunk
+that arrives after the limit is refused, while a result of one chunk that arrives late is still returned. Without
 `timeout_seconds` it is unbounded, as before. `run` returns every row or raises, never a part: to read only some rows,
 write a `LIMIT` in your statement and say that the figure is a part.
 

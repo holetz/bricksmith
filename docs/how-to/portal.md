@@ -233,7 +233,8 @@ panel drops its summary. `bricksmith portal serve` starts computing every summar
 page and the first tray poll usually find them ready.
 
 **Read again**, at the foot of the navigation or in a notice, reads the sources past the portal's cache and past what a
-panel keeps itself (the answers of the spec launcher, the reads of the monitoring screens), once per press. The billing
+panel keeps itself (the answers of the spec launcher, your own reads of the monitoring screens, whichever screen you
+press it on), once per press. The billing
 figures are the one exception: billing statements start only from Costs, which keeps an answer for five minutes, and a
 press on any other screen does not renew it. Press **Read again** on the Costs screen for new figures.
 The periodic refresh uses the cache. A program asks for the same with the header `x-read-again: <any new id>` on
@@ -461,7 +462,10 @@ yellow (or a model reports errors) or a limit proposal waits for an approver, `o
 word the portal does not know is `unknown`, and the text counts those beside the red and yellow ones. A model whose errors count is no number is `unknown` too. The
 inbox lists the critical open alerts and the limit proposals awaiting approval, each linking to the tab that settles it.
 When the alerts or the proposals cannot be read, the other one stays, one `unknown` item gives the reason, and a panel with
-nothing worse is `unknown`. Lakebase acceleration stays with `bricksmith app`.
+nothing worse is `unknown`. When the settings table holds more than
+[one read takes](monitoring-app.md#changing-parameters-from-the-app), only the newest changes are read: each panel adds
+one `unknown` item saying from which date its limit proposals were read, and with nothing worse it is `unknown` too.
+Lakebase acceleration stays with `bricksmith app`.
 
 ## Models panel
 
