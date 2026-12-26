@@ -122,7 +122,8 @@ jobs:
 
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # A green run took 10 to 15 minutes on 2026-12-26, depending on the runner; the limit is for a run that hangs.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
