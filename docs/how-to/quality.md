@@ -3,7 +3,7 @@ type: how-to
 title: "Comparing data and checking quality"
 description: "How to compare data and check quality with offline plans and bounded samples."
 resource: "src/bricksmith/quality/**"
-timestamp: "2026-12-06T23:30:00-03:00"
+timestamp: "2026-12-26T04:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -264,9 +264,27 @@ states = deliveries([Delivery("2026-11", "published", deadline, cause="")], ledg
 
 Only a standing declaration delivers (an undone one does not). A delivery is `on_time` (declared on or before the
 deadline), `late` (after it, with `delay_days`), `pending` (not declared, deadline ahead) or `overdue` (not declared,
-deadline passed, with the days since). A `late` or `overdue` delivery with no cause is flagged `uncaused`. Dates are
-the UTC date of the milestone declaration. `read_milestones(path)` reads entries from a JSON list of entries or from the
+deadline passed, with the days since). A `late` or `overdue` delivery with no cause is flagged `uncaused`. The day of
+a delivery is the [local day](#days-and-rows-that-cannot-be-read) of its milestone declaration. `read_milestones(path)` reads entries from a JSON list of entries or from the
 output of `bricksmith milestone status --json`; a file that holds neither is an error naming its path, and
 `milestone_entries(path)` also returns how many entries could not be read. On the Quality screen every delivery then reads
 *not measured*, with the reason, because a missing entry would look like a missed deadline. An outcomes ledger that cannot
 be parsed makes its evidence *unread*, which is neither a pass nor a gap.
+
+## Days and rows that cannot be read
+
+**One day rule.** "Today" and every instant turned into a day are the local day of the process that reads: the deadline
+of a dataset or a delivery, the age of a pass, a delivery's date, a document's date, the day `record_revision` writes
+and the `at` of a ledger row. It is the same on the portal and in your own code. A deadline is a calendar day with no
+zone; an `at` with an offset (`2026-12-05T01:00:00Z`) falls on the local day of that instant, and one without an offset
+keeps the date it has. `evaluate` and `deliveries` still take another day as `today`.
+
+**The outcomes ledger.** Its rows are `{"ref": "...", "status": "pass"|"fail", "at": ...}`, `at` being a date, an
+instant or left out. Of two rows of one `ref` on the same day, the one further down the file counts. A row cannot be
+read when it is not such a table, has no `ref`, has another `status`, or has an `at` that is neither a date nor an
+instant. Such rows are counted: the Quality summary says how many and the grid says it beside the ledger file.
+
+The evidence whose `ref` such a row names reads `unread` (not known), whatever its other rows say, because that row may
+be its newest outcome; when the last outcome that was read is a failure, the reason says so. It is not counted as a gap
+and no spec is offered for it. A row with no `ref` belongs to no evidence: it is only counted, and keeps the summary
+from `ok`. In code, `ledger_probe(declaration, project).unreadable` is the count.
