@@ -312,7 +312,7 @@ class Operations:
         try:
             job = int(job_id)
         except (TypeError, ValueError):
-            msg = f"stability reprocess: job id must be a number, got {job_id!r}"
+            msg = "stability reprocess: job id must be a number; check the `job` it was given"
             raise MonitorError(msg) from None
         started = self.jobs.run_now(job_id=job, job_parameters={"reprocess": periods.strip()})
         return {"job_id": job, "periods": periods.strip(), "run_id": getattr(started, "run_id", None)}

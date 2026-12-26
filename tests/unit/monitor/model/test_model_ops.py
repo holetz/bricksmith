@@ -173,8 +173,9 @@ def test_rerun_starts_the_project_job_and_needs_a_jobs_client_and_a_numeric_id()
 
     ops = ModelOperations(FakeSql(), "main.mon", jobs=Jobs(), now=lambda: NOW)
     assert ops.rerun("42") == {"job_id": 42, "run_id": 3} and started == [{"job_id": 42}]
-    with pytest.raises(MonitorError, match="job id must be a number"):
-        ops.rerun("x")
+    with pytest.raises(MonitorError, match="job id must be a number") as refused:
+        ops.rerun("s3cr3t")
+    assert "s3cr3t" not in refused.value.message  # it may come from a setting, and the portal answers with this text
     with pytest.raises(MonitorError, match="needs a jobs client"):
         _ops(FakeSql()).rerun(42)
     assert started == [{"job_id": 42}]
