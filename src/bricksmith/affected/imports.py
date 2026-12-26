@@ -70,9 +70,9 @@ class ImportGraph:
         """Return ``paths``, ``named`` and every file that imports one of them, directly or through other files.
 
         A change follows one quoted-name edge (see ``by_name``), not a second one: a list of module names that loads
-        another list loads it on demand. ``named`` are files whose change is not an import already (a data file of
-        their package), so they start with that edge used. ``follow`` names the files whose quoted names are always
-        followed (tests and conftests).
+        another list loads it on demand. ``named`` are files whose change is not an import already (they serve or name
+        a changed web asset), so they start with that edge used. ``follow`` names the files whose quoted names are
+        always followed (tests and conftests).
         """
         reverse: dict[str, set[str]] = {}
         for source, targets in self.imports.items():

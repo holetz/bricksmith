@@ -11,6 +11,8 @@ from bricksmith.affected.select import AffectedSettings, select_from
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
+
 #: A panel a registry loads by name, a command line that the group list names, and the server of the static files.
 PROJECT = {
     "src/app/__init__.py": "",
@@ -19,6 +21,7 @@ PROJECT = {
     "src/app/cli.py": "def run():\n    from app import registry\n",
     "src/app/server.py": "from app import registry\nfrom fastapi.staticfiles import StaticFiles\nStaticFiles(d=1)\n",
     "src/app/static/screen.js": "",
+    "src/app/query.sql": "",
     "src/app/typed.py": "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from app import panel\n",
     "src/main/groups.py": "GROUPS = ('app.cli',)\n",
     "src/main/uses.py": "import app\n",
@@ -58,3 +61,14 @@ def test_a_type_only_import_is_not_an_edge(tmp_path: Path) -> None:
 
 def test_a_web_asset_selects_who_serves_it_and_who_walks_the_folder(tmp_path: Path) -> None:
     assert _selected(tmp_path, "src/app/static/screen.js") == {"server", "walks"}
+
+
+def test_a_data_file_that_is_not_a_web_asset_is_a_change_of_its_package(tmp_path: Path) -> None:
+    assert _selected(tmp_path, "src/app/query.sql") == {"cli", "server", "named", "main", "uses"}
+
+
+def test_a_static_file_nothing_mounts_is_a_change_of_its_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(PROJECT, "src/app/server.py", "from app import registry\n")
+    assert "main" in _selected(tmp_path, "src/app/static/screen.js")

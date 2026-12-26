@@ -235,7 +235,7 @@ class _Selection:
         self.doc_files = [path for path in files if path.endswith(".md") and _under(path, settings.docs)]
         self.reasons: list[str] = []
         self.modules: set[str] = set()
-        self.readers: set[str] = set()  # modules that read a changed data file: its package, or who serves it
+        self.readers: set[str] = set()  # modules that serve or name a changed web asset
         self.docs: set[str] = set()
         self.tests: set[str] = set()
         self.findings: list[str] = []
@@ -282,7 +282,7 @@ class _Selection:
         self.reasons.append(f"{path}: no rule maps this path")
 
     def _data_file(self, path: str, package: str) -> None:
-        """Count a file that is not Python as a change of the modules that can read it, and of the tests naming it.
+        """Count a file that is not Python as a change of modules, and select the tests that hold its name.
 
         A file under a ``static`` directory of a package is a web asset: the modules that mount static files serve it
         and the modules that hold its name read it, so the rest of the package (and everything that imports any module
@@ -297,7 +297,7 @@ class _Selection:
             if servers:
                 self.readers |= servers | {module for module, text in sources.items() if name in text}
                 return
-        self.readers.add(package)
+        self.modules.add(package)
 
     def run(self) -> frozenset[str]:
         for change in self.changes.changes:
