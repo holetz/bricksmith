@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bricksmith.errors import ValidationError
-from bricksmith.portal.jobsource import RUNS_READ, JobsSource, bundle_name, job_shape, next_fire, run_state
+from bricksmith.portal.jobsource import RUNS_READ, JobsSource, bundle_name, job_link, job_shape, next_fire, run_state
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -351,3 +351,12 @@ def test_a_job_with_more_runs_than_are_read_says_from_when_they_are_known() -> N
     assert len(found["runs"]) == RUNS_READ  # more than the five each job shows
     oldest = (NOW - timedelta(hours=RUNS_READ / 20)).isoformat(timespec="seconds")
     assert [f["since"] for f in found["floors"]] == [oldest]
+
+
+@pytest.mark.parametrize(
+    ("job_id", "link"),
+    [(7, "#/jobs/7"), (10**30, f"#/jobs/{10**30}"), (0, "#/jobs"), (-1, "#/jobs"), (None, "#/jobs"), (True, "#/jobs"),
+     ("7", "#/jobs")],
+)  # fmt: skip
+def test_only_an_id_has_an_address_of_its_own(job_id: object, link: str) -> None:
+    assert job_link(job_id) == link

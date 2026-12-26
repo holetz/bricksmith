@@ -450,6 +450,77 @@ def test_the_screen_says_when_a_timeout_would_settle_a_job_and_reads_it_whole_wi
     assert page.console == []
 
 
+def test_the_address_names_the_job_and_a_pick_writes_it(page: Page) -> None:
+    page.sign_in("#/jobs/2")  # not the job that failed, which the bare address chooses
+    detail = page.page.locator("[data-test=detail]")
+    expect(detail).to_have_attribute("data-detail", "2")
+    expect(page.page.locator("[data-test=no-such-job]")).to_have_count(0)
+    page.shot("jobs-addressed")
+    row = page.page.locator("[data-test=jobs-table] [data-job='1'] .row-pick")
+    row.click()
+    expect(detail).to_have_attribute("data-detail", "1")
+    expect(page.page).to_have_url(re.compile(r"#/jobs/1$"))
+    expect(row).to_be_focused()  # a pick does not take the person to the top of the screen
+    page.page.goto(f"{page.portal.url}/#/jobs/2")
+    expect(detail).to_have_attribute("data-detail", "2")
+    page.page.locator("[data-test=filter] [data-value=failed]").click()  # job 2 has not failed: its name is let go
+    expect(detail).to_have_attribute("data-detail", "1")
+    expect(page.page).to_have_url(re.compile(r"#/jobs$"))
+    page.page.goto(f"{page.portal.url}/#/jobs")
+    assert page.console == []
+
+
+@pytest.mark.parametrize(
+    ("part", "named"),
+    [
+        ("999", "Job 999"),
+        ("0001", "Job 0001"),
+        ("1" * 20, "Job " + "1" * 20),
+        ("1" * 400, "The job named in this address"),
+        ("-1", "The job named in this address"),
+        ("%3Cimg%20src%3Dx%3E", "The job named in this address"),
+        ("%E0%A4%A", "The job named in this address"),
+        ("%", "The job named in this address"),
+        ("%ED%A0%80", "The job named in this address"),
+    ],
+    ids=["unknown", "leading-zeros", "twenty-digits", "huge", "negative", "markup", "cut-escape", "percent", "half"],
+)
+def test_an_address_that_names_no_listed_job_says_so_and_chooses_none(page: Page, part: str, named: str) -> None:
+    page.sign_in(f"#/jobs/{part}")
+    said = page.page.locator("[data-test=no-such-job]")
+    expect(said).to_have_text(f"{named} is not in the list of jobs that was read. No job is selected.")
+    expect(page.page.locator("[data-test=detail]")).to_have_count(0)
+    expect(page.page.locator("[data-test=run-selected]")).to_have_count(0)
+    expect(page.page.locator("[data-test=jobs-table] [data-job]")).to_have_count(2)
+    if part in ("999", "%E0%A4%A"):
+        page.shot("jobs-no-such-job")
+    assert page.console == []
+
+
+def test_an_id_past_what_a_page_counts_exactly_is_the_job_it_names(page: Page, jobs_runs_served: Portal) -> None:
+    fake = jobs_runs_served.fake
+    near, far = 2**53, 2**53 + 1  # the same number to a page
+    fake.jobs = [job(near, "Bed near", "demo"), job(far, "Bed far", "demo")]
+    fake.runs = {near: [], far: []}
+    page.sign_in(f"#/jobs/{far}")
+    expect(page.page.locator("[data-test=detail] h2")).to_have_text("Bed far")
+    assert page.console == []
+
+
+def test_a_job_that_is_not_among_the_first_listed_is_not_said_to_be_gone(
+    page: Page, jobs_runs_served: Portal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("bricksmith.portal.panels.jobs.bundle_name", lambda _project: None)
+    fake = jobs_runs_served.fake
+    fake.jobs = [job(n, f"Bed {n:02}", None) for n in range(1, 60)]
+    fake.runs = {n: [] for n in range(1, 60)}
+    page.sign_in("#/jobs/55")
+    expect(page.page.locator("[data-test=no-such-job]")).to_have_text(
+        "Job 55 is not among the first 50 jobs listed. No job is selected."
+    )
+    assert page.console == []
+
+
 def test_a_job_with_no_run_kept_does_not_claim_it_never_ran(page: Page, jobs_runs_served: Portal) -> None:
     jobs_runs_served.fake.runs = {1: [], 2: []}
     page.sign_in("#/jobs")

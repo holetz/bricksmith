@@ -27,7 +27,7 @@ from bricksmith.app.guards import Refused
 from bricksmith.errors import ValidationError
 from bricksmith.ops.runs import diagnose_run
 from bricksmith.portal.config import shown_profile
-from bricksmith.portal.jobsource import JobsSource, bundle_name
+from bricksmith.portal.jobsource import JobsSource, bundle_name, job_link
 from bricksmith.portal.panel import NOT_READ, Action, InboxItem, Panel, Summary
 from bricksmith.portal.reasons import short_reason
 
@@ -131,7 +131,7 @@ class Jobs(Panel):
                 f"run-{f['run_id']}",
                 f"{f['job_name']} failed",
                 "attention",
-                "#/jobs",
+                job_link(f["job_id"]),
                 f["ended"] or f["started"],
                 "failed-run",
                 "operator",

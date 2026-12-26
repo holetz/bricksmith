@@ -129,7 +129,7 @@ def test_each_kind_is_found_and_opened_from_the_keyboard(palette_on: Opened) -> 
         expect(field).to_have_attribute("aria-activedescendant", f"palette-{n}")
     page.page.keyboard.press("ArrowUp")
     page.page.keyboard.press("Enter")
-    expect(page.page).to_have_url(re.compile(r"#/jobs$"))
+    expect(page.page).to_have_url(re.compile(r"#/jobs/1$"))
     expect(page.page.locator("[data-test=palette]")).to_have_count(0)
     _search(page, "#12")
     page.page.keyboard.press("Enter")

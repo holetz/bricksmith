@@ -108,7 +108,7 @@ def test_summary_and_inbox_report_the_failures_of_the_last_day(
     assert summary.source == "Databricks Jobs API"
     items = portal_jobs_panel.inbox(ctx)
     assert [(i.panel, i.id, i.title, i.kind, i.href) for i in items] == [
-        ("jobs", "run-11", "Daily load failed", "failed-run", "#/jobs")
+        ("jobs", "run-11", "Daily load failed", "failed-run", "#/jobs/1")
     ]
     assert (items[0].role, dict(items[0].action)) == (
         "operator",

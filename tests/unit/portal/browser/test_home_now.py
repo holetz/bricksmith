@@ -126,7 +126,9 @@ def test_the_blocks_show_the_persons_day_the_next_runs_the_domains_and_the_name(
         ["05:05", "Water the beds failed"], ["05:00", "Water the beds started"],
     ]  # fmt: skip
     expect(events.nth(0).locator("a")).to_have_attribute("href", "#/runs/spring")
-    expect(events.nth(2).locator("a")).to_have_attribute("href", "#/jobs")
+    expect(events.nth(2).locator("a")).to_have_attribute("href", "#/jobs/1")
+    expect(runs.nth(0).locator("a")).to_have_attribute("href", "#/jobs/2")
+    expect(runs.nth(1).locator("a")).to_have_attribute("href", "#/jobs/1")
     expect(_card(page, "today-notes")).to_have_count(0)
     rows = _card(page, "health").locator("tbody tr")
     assert [r.get_attribute("data-domain") for r in rows.all()] == ["Seeds", "Soil"]

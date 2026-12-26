@@ -295,6 +295,12 @@ def _timeout(settings: object) -> timedelta | None:
     return timedelta(seconds=min(seconds, _TIMEOUT_CAP))
 
 
+def job_link(job_id: object) -> str:
+    """Return the portal's address of one job, ``#/jobs/<job_id>``, or of the screen for what is not an id."""
+    ok = isinstance(job_id, int) and not isinstance(job_id, bool) and job_id > 0
+    return f"#/jobs/{job_id}" if ok else "#/jobs"
+
+
 def _listed(jobs_api: Any) -> Any:  # noqa: ANN401 - the SDK's jobs service or a fake
     """Return the list answer as the platform sends it: the first 100 tasks of each job, ``has_more`` kept.
 
@@ -431,7 +437,7 @@ class JobsSource:
                 uncovered.append(name)
                 floors.append({"job": name, "since": oldest})
             recent += [
-                {"job": name, **{key: run[key] for key in ("run_id", "state", "started", "ended")}}
+                {"job": name, "job_id": job_id, **{key: run[key] for key in ("run_id", "state", "started", "ended")}}
                 for run in read
                 if run["state"] == "running" or max(run["started"], run["ended"]) >= since
             ]
@@ -442,7 +448,8 @@ class JobsSource:
             ]
             runs = read[: self.runs_per_job]
             jobs.append({
-                "job_id": job_id, "name": name,
+                # ``key`` is the id as text: a page cannot hold every id as a number
+                "job_id": job_id, "key": str(job_id), "name": name,
                 "schedule": self._schedule(settings), "runs": runs,
                 "last_state": runs[0]["state"] if runs else "no-run",
                 **job_shape(job),
@@ -498,6 +505,7 @@ __all__ = [
     "JobsSource",
     "Quartz",
     "bundle_name",
+    "job_link",
     "job_shape",
     "next_fire",
     "run_state",
