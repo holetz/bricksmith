@@ -390,6 +390,7 @@ input[type="checkbox"], input[type="radio"] { flex: none; width: 16px; height: 1
 .table-wrap td button.name:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .table-wrap td.num { font-variant-numeric: tabular-nums; }
 .table-wrap td.long { min-width: 180px; max-width: 420px; }
+.table-wrap td .long-cell { min-width: 180px; max-width: 420px; } /* a long column drawn its own way */
 .table-wrap td.muted { color: var(--muted); }
 .table-wrap td a { font-weight: 700; text-decoration: none; }
 .table-wrap td .sub { display: block; margin-top: 2px; font-size: 11px; font-weight: 400; color: var(--muted); }

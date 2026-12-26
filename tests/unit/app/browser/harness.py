@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.server import create_app
 from bricksmith.monitor.actions import RESOLUTIONS, action_row
+from bricksmith.monitor.model.ops import ReplayRead
 from bricksmith.monitor.operations import Response, SeriesRead
 from bricksmith.monitor.settings_ops import SettingsOperations
 from bricksmith.monitor.stability.ops import Behind
@@ -275,6 +276,11 @@ class FakeModel(Fake):
              "message": "auc fell below 0.70", "valid_until": ""},
         ]  # fmt: skip
         super().__init__(probe, "model", status, alerts)
+        # set by a test: what the replay reads left out, and whether it rebuilds any alert
+        self.replay_cut: dict[str, Any] | None = None
+        self.decisions_cut: dict[str, Any] | None = None
+        self.replay_unseen: list[str] = []
+        self.replay_empty = False
 
     def series(self, name: str, **filters: str) -> list[dict[str, Any]]:
         """Return twelve periods of each metric and version."""
@@ -286,6 +292,13 @@ class FakeModel(Fake):
         self.probe.read("replay")
         return [{"alert_id": "churn|3|auc|2026-01", "severity": "red", "state": "open", "action": "", "valid_until": "",
                  "message": f"as of {as_of or 'today'}"}]  # fmt: skip
+
+    def read_replay(self, name: str, *, as_of: str = "", **_: Any) -> ReplayRead:  # noqa: ANN401
+        """Return the replay with what a test says was left out."""
+        alerts = [] if self.replay_empty else self.replay(name, as_of=as_of)
+        if self.replay_unseen:
+            alerts = [{**a, "unseen": self.replay_unseen} for a in alerts]
+        return ReplayRead(alerts, self.replay_cut, self.decisions_cut)
 
     def rerun(self, job_id: str | int) -> dict[str, Any]:
         """Pretend to start the project's job."""
