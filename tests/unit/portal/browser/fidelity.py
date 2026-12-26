@@ -225,9 +225,8 @@ class LongSessions(SeedSessions):
         return {"list": longer}
 
 
-def _jobs() -> Jobs:
+def _jobs(today: datetime) -> Jobs:
     fake = FakeJobs()
-    today = datetime.now(UTC)  # Home shows the day of the browser, which has the real clock
     fake.runs[1].insert(0, run(12, 1, "TERMINATED", "SUCCESS", (JOBS_NOW - today) / timedelta(hours=1)))
     fake.runs[1][0].end_time = fake.runs[1][0].start_time
     for job in fake.jobs:
@@ -317,12 +316,14 @@ class Everything(Harness):
             jobsource.JobsSource, "__init__", lambda source, *a, **k: real(source, *a, **{"now": lambda: JOBS_NOW, **k})
         )
         self.shots = root
+        #: Home shows only the runs of the browser's day: a signed-in page fixes its clock here, the moment of the job's run.
+        self.today = datetime.now(UTC)
         project = root / PROJECT
         quality = _write_project(project)
         self.work = LongWork()
         work = cast("Any", self.work)
         filled = {
-            "tasks": Tasks(work), "portfolio": Portfolio(work), "jobs": _jobs(),
+            "tasks": Tasks(work), "portfolio": Portfolio(work), "jobs": _jobs(self.today),
             "runs": Runs(now=lambda: START + timedelta(hours=3)), "costs": _costs(), "bi": _bi(),
             "genie": Genie(api=LongApi(), work=Captures()), "models": _models(work), "sessions": LongSessions(),
             "quality": Quality(lambda _ctx: work, lambda: dt.date(2026, 12, 5)),
