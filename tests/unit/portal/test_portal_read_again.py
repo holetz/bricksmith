@@ -15,7 +15,7 @@ from bricksmith.app.access import Access
 from bricksmith.app.cache import ReadCache
 from bricksmith.portal import monitoring
 from bricksmith.portal.config import PortalConfig
-from bricksmith.portal.panel import Panel, PortalContext, Summary
+from bricksmith.portal.panel import Action, Panel, PortalContext, Summary
 from bricksmith.portal.panels.costs import Costs
 from bricksmith.portal.panels.portfolio import Portfolio
 from bricksmith.portal.panels.tasks import Tasks
@@ -367,3 +367,112 @@ def test_a_press_on_another_screen_drops_only_the_callers_monitoring_reads(
     assert get("ana", paths[0], "press-2").headers["x-cache"] == "miss"
     get("ana", elsewhere, "press-2")
     assert get("ana", paths[0]).headers["x-cache"] == "hit"
+
+
+class Slow(Panel):
+    """A panel whose read and summary take the value and then wait, while ``hold`` says so, to answer it."""
+
+    id, title, section, source = "slow", "Slow", "engineering", "fake"
+
+    def __init__(self) -> None:
+        self.value, self.asked, self.hold = "old", 0, True
+        self.taken, self.release = threading.Event(), threading.Event()
+
+    def _answer(self) -> str:
+        self.asked += 1
+        value = self.value
+        if self.hold:
+            self.taken.set()
+            assert self.release.wait(HANG)
+        return value
+
+    def summary(self, ctx: PortalContext) -> Summary:
+        return Summary("ok", text=self._answer())
+
+    def reads(self) -> dict[str, Any]:
+        return {"rows": lambda _ctx, _query: {"value": self._answer()}}
+
+    def writes(self) -> dict[str, Action]:
+        def save(_ctx: PortalContext, body: Any) -> dict[str, Any]:  # noqa: ANN401 - the JSON body
+            self.value = body["value"]
+            return {"ok": True}
+
+        return {"save": Action(save)}
+
+
+def _save(client: TestClient, value: str) -> None:
+    headers = {"authorization": f"Bearer {TOKEN}", "content-type": "application/json"}
+    assert client.post("/api/panels/slow/save", headers=headers, json={"value": value}).status_code == 200
+
+
+@pytest.mark.parametrize("asks", ["press", "write"])
+def test_a_panel_read_in_flight_is_not_what_the_next_read_gets(tmp_path: Path, asks: str) -> None:
+    slow = Slow()
+    client, rows = _client(tmp_path, slow), "/api/panels/slow/rows"
+    before: list[Any] = []
+    reader = threading.Thread(target=lambda: before.append(_get(client, rows)), daemon=True)
+    reader.start()
+    assert slow.taken.wait(HANG)
+    slow.hold = False
+    if asks == "press":
+        slow.value = "new"
+    else:
+        _save(client, "new")
+    assert _get(client, rows, "press-1" if asks == "press" else "") == {"value": "new"}
+    slow.release.set()
+    reader.join(HANG)
+    assert before == [{"value": "old"}]
+    assert _get(client, rows) == {"value": "new"}
+    assert slow.asked == 2
+
+
+def test_a_summary_in_flight_at_a_write_is_not_kept() -> None:
+    slow = Slow()
+    jobs: list[threading.Thread] = []
+
+    def spawn(job: Callable[[], None]) -> None:
+        jobs.append(threading.Thread(target=job, daemon=True))
+        jobs[-1].start()
+
+    summaries = Summaries(Registry([slow]), clock=lambda: 0.0, spawn=spawn, wait_for=settle(1))
+    ctx = PortalContext(cast("Any", None), cast("Any", None), identity="ana")
+    assert summaries.collect(ctx, 0)["slow"]["pending"]
+    assert slow.taken.wait(HANG)
+    slow.hold, slow.value = False, "new"
+    summaries.forget("slow")
+    summaries.wait_for = settle(0)
+    assert summaries.collect(ctx, 0)["slow"]["text"] == "new"
+    slow.release.set()
+    for job in jobs:
+        job.join(HANG)
+    found = summaries.collect(ctx, 0)["slow"]
+    assert (found["text"], "pending" in found, slow.asked) == ("new", False, 2)
+
+
+def test_a_summary_in_flight_at_a_press_is_never_shown_as_new() -> None:
+    slow = Slow()
+    jobs: list[threading.Thread] = []
+
+    def spawn(job: Callable[[], None]) -> None:
+        jobs.append(threading.Thread(target=job, daemon=True))
+        jobs[-1].start()
+
+    def ended() -> None:
+        for job in jobs:
+            job.join(HANG)
+
+    summaries = Summaries(Registry([slow]), clock=lambda: 0.0, spawn=spawn, wait_for=settle(1))
+    summaries.cache._spawn = spawn  # noqa: SLF001 - its refreshes are waited for too
+    ctx = PortalContext(cast("Any", None), cast("Any", None), identity="ana")
+    summaries.collect(ctx, 0)
+    assert slow.taken.wait(HANG)
+    slow.hold, slow.value = False, "new"
+    summaries.renew("ana")
+    slow.release.set()
+    ended()
+    summaries.wait_for = settle(0)
+    found = summaries.collect(ctx, 0)["slow"]
+    assert (found["text"], found.get("pending", False)) in {("old", True), ("new", False)}
+    ended()
+    found = summaries.collect(ctx, 0)["slow"]
+    assert (found["text"], "pending" in found) == ("new", False)

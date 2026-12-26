@@ -298,7 +298,9 @@ old answer is served once for up to `--cache-stale-seconds` (default 60) while i
 entry also expires after five minutes. A decision or a mark drops exactly the cached reads it can change (the entity's
 alerts and actions, or marks and series, the monitor's status and the overview), for every user, so the page shows the
 write at once. Reads that arrive together are coalesced: parallel requests for one user, monitor and read share one
-version probe (one statement) and one computation, and a failure reaches all of them. The cache holds at most `--cache-size` reads (default 512, least recently used first), and `--no-cache`
+version probe (one statement) and one computation, and a failure reaches all of them. A read that was on its way when a
+write or a **Read again** dropped its key answers only those who already waited: it is not kept, and a later read asks
+the source again. The cache holds at most `--cache-size` reads (default 512, least recently used first), and `--no-cache`
 turns it off.
 
 A cached read carries an `ETag` (`304` for a matching `If-None-Match`) and `x-cache: hit|stale|miss`; `GET /api/cache`
