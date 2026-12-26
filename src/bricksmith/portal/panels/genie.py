@@ -148,7 +148,7 @@ class _UnloggedError(WorkUnknownError):
     def __init__(self, spec: str) -> None:
         """Say what was written and what was not; the log's path is not repeated."""
         text = (
-            f"Spec #{spec} was captured, but the triage log could not be written, so this message still waits. "
+            f"Spec #{spec} was captured, but the triage log could not be written, so this triage is not recorded. "
             "Sending this form again writes nothing; a changed one with the decision fix captures another spec."
         )
         WorkRefusedError.__init__(self, "work-triage-unlogged", text, 500)

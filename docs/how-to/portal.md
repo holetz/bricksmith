@@ -125,8 +125,10 @@ Writes go through the store's own CLI verbs, and the store accepts or refuses th
   they open the spec. In a portal that an agent started, the page shows the command to run in a terminal of your own in
   place of the button.
 
-A form sent twice, by a second click or after an answer that got lost, writes once and gets the first answer again; the
-portal remembers this until it stops. When the launcher is cut off during a write, the notice says that it is *not known*
+A form sent twice, by a second click or after an answer that got lost, writes once and gets the first answer again, on
+these forms and on the [Genie triage](#triage-genie-answers), the [Models](#models-panel) review and a
+[Quality](#quality-panel) gap. A form changed after it was sent is a new one, and so is a form closed and opened again.
+The portal remembers the last 500 forms that wrote, until it stops. When the launcher is cut off during a write, the notice says that it is *not known*
 whether it was written: look at the board before you try again.
 
 Rank, new task and note need `operator`. Under `--read-only`, for a viewer, over the store branch or
@@ -289,7 +291,8 @@ only when you click it, and you still confirm before saving.
 
 Every triage is appended as one line of JSON to `genie-triage.jsonl` in the user's state directory, never in the
 repository and never rewritten; the latest row of a message is its current triage and earlier rows stay as history. A
-`fix` refused by the work source (a read-only store, a viewer role) appends nothing.
+`fix` refused by the work source (a read-only store, a viewer role) appends nothing. When a `fix` captured its spec and
+the log could not be written, the screen says the spec number; the same form sent again captures nothing more.
 [As a Databricks App](#run-it-as-a-databricks-app), `fix` is not offered and the server refuses it.
 
 As a Databricks App, each person reads Genie with their own token, also when a `profile` is set, and the portal keeps no
