@@ -127,9 +127,9 @@ Writes go through the store's own CLI verbs, and the store accepts or refuses th
 
 A form sent twice, by a second click or after an answer that got lost, writes once and gets the first answer again, on
 these forms and on the [Genie triage](#triage-genie-answers), the [Models](#models-panel) review and a
-[Quality](#quality-panel) gap. A form changed after it was sent is a new one, and so is a form closed and opened again.
-The portal remembers the last 500 forms that wrote, until it stops. When the launcher is cut off during a write, the notice says that it is *not known*
-whether it was written: look at the board before you try again.
+[Quality](#quality-panel) gap. On those three, a form changed after it was sent is a new one, and so is a form
+opened again. Each panel remembers its last 500 forms that wrote, until the portal stops. When the launcher is cut off
+during a write, the notice says that it is *not known* whether it was written: look at the board before you try again.
 
 Rank, new task and note need `operator`. Under `--read-only`, for a viewer, over the store branch or
 [as a Databricks App](#run-it-as-a-databricks-app), the write controls are hidden and the server refuses the writes.

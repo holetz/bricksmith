@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
     from bricksmith.portal.panel import PortalContext, Run
 
-#: How many forms are remembered; the oldest finished one goes first.
+#: How many finished forms are remembered; the oldest one goes first. A refused form takes no place.
 KEPT = 500
 MAX_KEY = 100
 SENT = "work-form-sent"
