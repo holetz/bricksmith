@@ -64,15 +64,19 @@ def settings(ctx: PortalContext) -> dict[str, Any]:
         raise ConfigError(msg)
     for key in ("triage_path", "provider"):
         if key in table and not (isinstance(table[key], str) and table[key].strip()):
-            msg = f"[portal.genie] {key} must be a non-empty string, not {table[key]!r}"
+            msg = f"[portal.genie] {key} must be a non-empty string"
             raise ConfigError(msg)
     if "triage_path" in table and Path(table["triage_path"]).expanduser().is_dir():
-        msg = f"[portal.genie] triage_path must be a file, and {table['triage_path']!r} is a folder"
+        msg = "[portal.genie] triage_path must be a file, and it names a folder"
         raise ConfigError(msg)
     if "provider" in table:
         from bricksmith.ai.config import load_ai_config  # noqa: PLC0415 - kept off the root import
 
-        load_ai_config(ctx.project).select(table["provider"])
+        known = load_ai_config(ctx.project).providers
+        if table["provider"] not in known:
+            names = ", ".join(sorted(known)) or "none configured"
+            msg = f"[portal.genie] provider must name a configured AI provider (configured: {names})"
+            raise ConfigError(msg)
     return {**table, "limit": limit}
 
 
@@ -278,15 +282,19 @@ class Genie(Panel):
         return str(done.spec_id or "")
 
     def propose(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
-        """Ask the configured provider for a class; the answer is a proposal, never saved."""
-        from bricksmith.ai.base import AIError  # noqa: PLC0415 - kept off the root import
+        """Ask the configured provider for a class; the answer is a proposal, never saved.
+
+        A provider that failed or cannot start is told in fixed words. The other errors name the key of a wrong
+        setting or the package that is missing.
+        """
+        from bricksmith.ai.base import AIError, AISettingError  # noqa: PLC0415 - kept off the root import
 
         parts = {name: _text(body, name, required=name == "question", limit=MAX_TEXT)
                  for name in ("question", "answer", "sql", "error")}  # fmt: skip
         text = "\n\n".join(f"{name.capitalize()}:\n{value}" for name, value in parts.items() if value)
         try:
             answer = (self._suggest or self._default_suggest)(ctx, text)
-        except AIError as error:
+        except (AIError, AISettingError) as error:
             raise Refused(503, provider_reason(error)) from None
         except BricksmithError as error:
             raise Refused(503, error.message) from None

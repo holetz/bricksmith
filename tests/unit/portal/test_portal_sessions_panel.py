@@ -13,7 +13,7 @@ import pytest
 
 from bricksmith.errors import ConfigError
 from bricksmith.portal.config import PortalConfig
-from bricksmith.portal.panel import PortalContext, check
+from bricksmith.portal.panel import PortalContext, WrongSetting, check
 from bricksmith.portal.panels.sessions import PANEL
 from bricksmith.portal.registry import BUILTINS, Registry
 from tests.unit.portal.test_portal_sessions_adapters import make_db, transcript, write_claude
@@ -68,6 +68,24 @@ def test_the_scheme_of_the_opencode_address_is_accepted_in_any_case(tmp_path: Pa
     home = tmp_path / "home"
     write_claude(home, tmp_path.resolve(), "c1")
     assert PANEL.available(context(tmp_path, home, tmp_path / "x.db", opencode_url=url)) is None
+
+
+def test_a_wrong_value_is_told_by_its_key_and_never_repeated(tmp_path: Path) -> None:
+    home, db = tmp_path / "hunter2-home", tmp_path / "hunter2-db"
+    home.write_text("", encoding="utf-8")
+    db.mkdir()
+    for table, said in (
+        ({"claude_home": str(home)}, "claude_home must be a folder, and it names a file"),
+        ({"claude_home": ["hunter2"]}, "claude_home must be a non-empty string"),
+        ({"opencode_db": str(db)}, "opencode_db must be a file, and it names a folder"),
+        ({"opencode_db": {"hunter2": 1}}, "opencode_db must be a non-empty string"),
+        ({"opencode_url": "https://ana:hunter2/x@web.example"}, "opencode_url must be a web address"),
+    ):
+        ctx = PortalContext(tmp_path, PortalConfig(tables={"sessions": table}))
+        reason = PANEL.available(ctx)
+        assert isinstance(reason, WrongSetting)
+        assert said in reason
+        assert "hunter2" not in reason
 
 
 def test_the_summary_says_what_could_not_be_read(tmp_path: Path) -> None:

@@ -260,10 +260,10 @@ def test_measure_files_outside_the_project_are_not_read(tmp_path: Path) -> None:
     ("milestones", "why", "state"),
     [
         ("", "no milestones file declared", "ok"),  # nobody asked for a measure
-        ("quality/gone.json", "milestones file quality/gone.json not found", "unknown"),
-        ("quality/cut.json", "milestones file quality/cut.json is not valid JSON", "unknown"),
-        ("quality/odd.json", "milestones file quality/odd.json holds no list of entries", "unknown"),
-        ("quality/row.json", "1 entry of milestones file quality/row.json could not be read", "unknown"),
+        ("quality/gone.json", "the milestones file was not found", "unknown"),
+        ("quality/cut.json", "the milestones file is not valid JSON", "unknown"),
+        ("quality/odd.json", "the milestones file holds no list of entries", "unknown"),
+        ("quality/row.json", "1 entry of the milestones file could not be read", "unknown"),
     ],
 )
 def test_deliveries_without_a_milestones_file_read_whole_are_not_measured(
@@ -302,7 +302,9 @@ def test_a_ledger_that_cannot_be_parsed_is_named(tmp_path: Path, name: str) -> N
     }  # fmt: skip
     summary, grid = panel().summary(context(root, table)), panel().grid(context(root, table), {})
     assert summary.state == "unknown"
-    assert f"{name} is not valid JSON" in summary.text
+    said = {"ledger.json": "outcomes", "quality/revisions.json": "revision"}[name]
+    assert f"the {said} ledger is not valid JSON" in summary.text
+    assert name not in summary.text
     assert "is not valid JSON" in (grid["ledger_unread"] or grid["revisions"]["unread"])
 
 

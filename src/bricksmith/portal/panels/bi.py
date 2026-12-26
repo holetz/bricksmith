@@ -103,7 +103,7 @@ def _semantic(table: dict[str, Any]) -> Semantic:
         raise ConfigError(msg)
     provider = _text(table, "provider", where) or ""
     if provider not in _PROVIDERS:
-        msg = f"{where} provider must be one of {', '.join(_PROVIDERS)}, not {provider!r}"
+        msg = f"{where} provider must be one of {', '.join(_PROVIDERS)}"
         raise ConfigError(msg)
     env = _text(table, "client_secret_env", where, required=False)
     scope = _text(table, "secret_scope", where, required=False)
@@ -141,6 +141,12 @@ def settings_of(ctx: PortalContext) -> Settings:
         float(stale),
         _semantic(semantic) if semantic is not None else None,
     )
+
+
+def _places(semantic: Semantic | None) -> dict[str, str]:
+    """Return every declared model by its place, which stands for it while the provider gives no name."""
+    declared = semantic.models if semantic else ()
+    return {f"entry {n} of [portal.bi.semantic] models": model for n, model in enumerate(declared, 1)}
 
 
 def _bounded(key: tuple[Any, ...], build: Callable[[], Any]) -> Any:  # noqa: ANN401 - a client
@@ -181,7 +187,7 @@ def semantic_provider(ctx: PortalContext, settings: Settings) -> SemanticModelRe
         if declared.secret_env:
             value = os.environ.get(declared.secret_env, "")
             if not value:
-                msg = f"the environment variable {declared.secret_env} is not set"
+                msg = "the environment variable that [portal.bi.semantic] client_secret_env names is not set"
                 raise SemanticError(msg)
             return value
         client = workspace_client(ctx)
@@ -236,14 +242,21 @@ class BI(Panel):
         if not (ctx.config.profile or ctx.token):
             return {"reason": "no profile: set [portal] profile", "dashboards": [], "missing": []}
         found = catalog(self._workspace(ctx), list(settings.dashboards), stale_hours=settings.stale_hours)
-        return {"reason": "", **found}
+        # Nothing in the workspace has that name, so it may be a paste: tell the entry and never its text.
+        gone = set(found["missing"])
+        missing = [f"entry {n} of [portal.bi] dashboards" for n, d in enumerate(settings.dashboards, 1) if d in gone]
+        return {"reason": "", **found, "missing": missing}
 
     def _models(self, ctx: PortalContext, settings: Settings) -> dict[str, Any]:
         if settings.semantic is None:
             return {"reason": "no [portal.bi.semantic] declared", "provider": "", "models": []}
         provider = self._semantic(ctx, settings)
         rows: list[dict[str, Any]] = []
+        places = {model: place for place, model in _places(settings.semantic).items()}
         for model in provider.models():
+            # a model the provider did not name may be a paste: tell the entry and never its text
+            named = model.name != model.id
+            place = places.get(model.id, "a model that is not declared")
             try:
                 history = [h.payload() for h in provider.history(model.id)]
                 error = ""
@@ -251,8 +264,10 @@ class BI(Panel):
                 history, error = [], str(failure)
             latest = history[0]["status"] if history else "unknown"
             state = {"completed": "fresh", "running": "running", "failed": "failed"}.get(latest, "unknown")
-            rows.append({"id": model.id, "name": model.name, "state": state, "latest": latest, "history": history,
-                         "error": error})  # fmt: skip
+            rows.append({
+                "id": model.id if named else place, "name": model.name if named else place, "state": state,
+                "latest": latest, "history": history, "error": error,
+            })  # fmt: skip
         return {"reason": "", "provider": provider.name, "models": rows}
 
     def _read(self, ctx: PortalContext) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -333,10 +348,12 @@ class BI(Panel):
     def _refresh(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
         settings = settings_of(ctx)
         model = body.get("model")
-        if settings.semantic is None or not isinstance(model, str) or model not in settings.semantic.models:
+        declared = settings.semantic.models if settings.semantic else ()
+        chosen = _places(settings.semantic).get(model, model) if isinstance(model, str) else None
+        if chosen is None or chosen not in declared:
             raise Refused(422, "model must be one of the declared semantic models")
         try:
-            self._semantic(ctx, settings).trigger(model)
+            self._semantic(ctx, settings).trigger(chosen)
         except AlreadyRunning:
             return {"ok": True, "model": model, "warning": "a refresh is already running"}
         except SemanticError as error:

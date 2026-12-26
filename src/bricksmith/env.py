@@ -125,6 +125,10 @@ def auth_settings(context: ExecutionContext) -> dict[str, str]:
     return settings
 
 
+class UnreadableConfigError(ConfigError):
+    """The Databricks configuration file of this machine could not be read, so no profile of it is known."""
+
+
 def require_profile_defined(profile: str, environ: Mapping[str, str]) -> None:
     """Fail when ``profile`` is absent from the external config file; never fall back to ``DEFAULT``."""
     path = Path(environ.get("DATABRICKS_CONFIG_FILE") or "~/.databrickscfg").expanduser()
@@ -133,7 +137,7 @@ def require_profile_defined(profile: str, environ: Mapping[str, str]) -> None:
         parser.read(path, encoding="utf-8")
     except (OSError, configparser.Error):
         msg = f"cannot read Databricks config file {path}"
-        raise ConfigError(msg) from None
+        raise UnreadableConfigError(msg) from None
     if not parser.has_section(profile):
         msg = f"profile {profile!r} is not defined in {path}; bricksmith does not fall back to DEFAULT"
         raise ConfigError(msg)

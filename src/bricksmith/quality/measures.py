@@ -101,7 +101,7 @@ def _delivery(row: object, index: int) -> Delivery:
         raise _fail(f"{where} has unknown keys: {', '.join(unknown)} (known: {', '.join(sorted(_DELIVERY_KEYS))})")
     deadline = _day(row.get("deadline"))
     if deadline is None:
-        raise _fail(f"{where} deadline must be a YYYY-MM-DD date, not {row.get('deadline')!r}")
+        raise _fail(f"{where} deadline must be a YYYY-MM-DD date")
     cause = row.get("cause", "")
     if not isinstance(cause, str):
         raise _fail(f"{where} cause must be a string")
@@ -115,9 +115,9 @@ def parse(table: Mapping[str, Any]) -> MeasuresDeclaration:
         raise _fail("deliveries must be an array of tables")
     declared = tuple(_delivery(row, n) for n, row in enumerate(rows, 1))
     keys = [(d.period, d.milestone) for d in declared]
-    repeated = sorted({f"{p}/{m}" for p, m in keys if keys.count((p, m)) > 1})
+    repeated = [f"#{n}" for n, key in enumerate(keys, 1) if keys.count(key) > 1]
     if repeated:
-        raise _fail(f"deliveries must not repeat a period and milestone: {', '.join(repeated)}")
+        raise _fail(f"deliveries must not repeat a period and milestone: delivery {', '.join(repeated)}")
     return MeasuresDeclaration(_path(table, "revisions"), _path(table, "milestones"), declared)
 
 

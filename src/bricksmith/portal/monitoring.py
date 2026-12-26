@@ -23,14 +23,16 @@ import hashlib
 import logging
 import math
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.errors import AuthConflictError, ConfigError, MissingExtraError, PlatformAuthError, ValidationError
 from bricksmith.portal.config import wrong_profile
 from bricksmith.portal.panel import InboxItem, Summary, WrongSetting
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping
 
     from bricksmith.monitor.operations import Operations
     from bricksmith.portal.config import PortalConfig
@@ -75,7 +77,7 @@ def _wrong(table: Mapping[str, Any]) -> WrongSetting | None:
 
     for key in ("scope", "stability_prefix", "model_prefix", "settings_table", "job"):
         if key in table and not (isinstance(table[key], str) and table[key].strip()):
-            return WrongSetting(f"[portal.monitoring] {key} must be a non-empty string, not {table[key]!r}")
+            return WrongSetting(f"[portal.monitoring] {key} must be a non-empty string")
     if "serving" in table and not isinstance(table["serving"], bool):
         return WrongSetting("[portal.monitoring] serving must be true or false")
     checks = {
@@ -89,7 +91,7 @@ def _wrong(table: Mapping[str, Any]) -> WrongSetting | None:
             if key in table:
                 check(table[key])
         except MonitorError:
-            return WrongSetting(f"[portal.monitoring] {key} must be {form}, not {table[key]!r}")
+            return WrongSetting(f"[portal.monitoring] {key} must be {form}")
     return None
 
 
@@ -130,6 +132,26 @@ _LOCAL: dict[tuple[Any, ...], Any] = {}
 _MAX_CACHED = 64  # clients per caller token: a small bound, cleared whole when it is passed
 
 
+@contextmanager
+def _named(config: PortalConfig, token: str | None) -> Iterator[None]:
+    """Say which setting stops the monitors from being built, in fixed words.
+
+    The factories are the command line's: their errors quote the profile, the path of the configuration file or a
+    variable for the person at the terminal, and the mounted API answers with the text of a ``ConfigError``. A missing
+    extra names only a package, and the refusal of the workspace has its own fixed words there.
+    """
+    try:
+        yield
+    except (MissingExtraError, PlatformAuthError):
+        raise
+    except AuthConflictError:
+        msg = "an exported DATABRICKS_ variable conflicts with [portal] profile: unset it"
+        raise ConfigError(msg) from None
+    except (ConfigError, ValidationError):
+        reason = unavailable(config, on_behalf_of_ok=token is not None) or wrong_profile(config)
+        raise ConfigError(reason or "a BRICKSMITH_ variable of this machine has a wrong value") from None
+
+
 def build_ops(config: PortalConfig, settings: Settings, token: str | None) -> Mapping[str, Operations]:
     """Build both monitors' operations: the explicit profile locally, the caller's own token on behalf of the user."""
     from bricksmith.app.cli import monitors_for  # noqa: PLC0415 - heavy integration, loaded where used
@@ -138,7 +160,8 @@ def build_ops(config: PortalConfig, settings: Settings, token: str | None) -> Ma
     if key not in _LOCAL:
         if len(_LOCAL) >= _MAX_CACHED:
             _LOCAL.clear()
-        _LOCAL[key] = monitors_for(_args(config, settings, token))(token)
+        with _named(config, token):
+            _LOCAL[key] = monitors_for(_args(config, settings, token))(token)
     return _LOCAL[key]
 
 
@@ -152,8 +175,9 @@ def build_settings(config: PortalConfig, settings: Settings, token: str | None) 
     if key not in _LOCAL:
         if len(_LOCAL) >= _MAX_CACHED:
             _LOCAL.clear()
-        found = settings_for(_args(config, settings, token))
-        _LOCAL[key] = found(token) if found else None
+        with _named(config, token):
+            found = settings_for(_args(config, settings, token))
+            _LOCAL[key] = found(token) if found else None
     return _LOCAL[key]
 
 

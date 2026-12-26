@@ -112,7 +112,7 @@ class PowerBI:
 
     def _dataset(self, model: str) -> str:
         if model not in self.model_ids:
-            msg = f"{model} is not a declared semantic model"
+            msg = "that is not a declared semantic model"
             raise SemanticError(msg)
         return f"/datasets/{urllib.parse.quote(model, safe='')}"
 
@@ -129,7 +129,7 @@ class PowerBI:
         """Return the newest ``top`` refreshes, newest first."""
         status, data = self._call("GET", f"{self._dataset(model)}/refreshes?$top={int(top)}")
         if status >= _ERROR or not isinstance(data, dict):
-            msg = f"the refresh history of {model} could not be read ({status})"
+            msg = f"the refresh history could not be read ({status})"
             raise SemanticError(msg)
         return [_refresh(item) for item in data.get("value", []) if isinstance(item, dict)]
 
@@ -140,7 +140,7 @@ class PowerBI:
         if status == _CONFLICT:
             raise AlreadyRunning(model)
         if status >= _ERROR:
-            msg = f"the refresh of {model} was refused ({status})"
+            msg = f"the refresh was refused ({status})"
             raise SemanticError(msg)
 
     def upload(self, name: str, data: bytes, filename: str, conflict: str = "CreateOrOverwrite") -> str:

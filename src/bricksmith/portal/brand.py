@@ -83,38 +83,37 @@ def parse(table: object) -> BrandConfig:
         values["accent"] = accent.lower()
     logo = values.get("logo")
     if logo is not None and not logo.lower().endswith(tuple(TYPES)):
-        msg = f"logo {logo!r} is not an .svg or .png file"
+        msg = "logo is not an .svg or .png file"
         raise _refuse(msg)
     return BrandConfig(**values)
 
 
 def read_logo(project: Path, declared: str) -> Logo:
     """Read the declared logo of ``project``, refusing anything but a small SVG or PNG that stays inside it."""
-    named = f"logo {declared!r}"
     media_type = TYPES.get(declared[declared.rfind(".") :].lower())
     if media_type is None or "\0" in declared:
-        msg = f"{named} is not an .svg or .png file"
+        msg = "logo is not an .svg or .png file"
         raise _refuse(msg)
     try:
         home = project.resolve()
         path = (home / declared).resolve()
         if declared.startswith(("/", "\\")) or not path.is_relative_to(home):
-            msg = f"{named} is outside the project"
+            msg = "logo is outside the project"
             raise _refuse(msg)
         if not path.is_file():
-            msg = f"{named} is not a file of the project"
+            msg = "logo is not a file of the project"
             raise _refuse(msg)
         with path.open("rb") as stream:
             data = stream.read(MAX_LOGO + 1)
     except (OSError, RuntimeError, ValueError) as error:
-        msg = f"{named} cannot be read ({type(error).__name__})"
+        msg = f"logo cannot be read ({type(error).__name__})"
         raise _refuse(msg) from None
     if len(data) > MAX_LOGO:
-        msg = f"{named} is larger than {MAX_LOGO // 1024} KB"
+        msg = f"logo is larger than {MAX_LOGO // 1024} KB"
         raise _refuse(msg)
     png = data.startswith(_PNG)
     if (media_type == "image/png") != png or (not png and b"<svg" not in data):
-        msg = f"the content of {named} does not match its extension"
+        msg = "the content of logo does not match its extension"
         raise _refuse(msg)
     return Logo(data, media_type)
 

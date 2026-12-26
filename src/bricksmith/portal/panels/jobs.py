@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.app.guards import Refused
 from bricksmith.errors import ValidationError
 from bricksmith.ops.runs import diagnose_run
+from bricksmith.portal.config import shown_profile
 from bricksmith.portal.jobsource import JobsSource, bundle_name
 from bricksmith.portal.panel import Action, InboxItem, Panel, Summary
 from bricksmith.portal.reasons import short_reason
@@ -89,7 +90,7 @@ class Jobs(Panel):
     def describe(self, ctx: PortalContext) -> dict[str, Any]:
         """Add the profile to the equivalent command."""
         found = super().describe(ctx)
-        found["cli"] = f"{found['cli']} --profile {ctx.config.profile or '<profile>'}"
+        found["cli"] = f"{found['cli']} --profile {shown_profile(ctx.config) or '<profile>'}"
         return found
 
     def _read(self, ctx: PortalContext) -> dict[str, Any]:

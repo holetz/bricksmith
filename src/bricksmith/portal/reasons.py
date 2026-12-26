@@ -54,13 +54,19 @@ _PROVIDER = {
     "ai_rate_limit": "the AI provider is limiting the calls; wait and try again",
     "ai_timeout": "the AI provider did not answer in time",
     "ai_refused": "the AI provider refused the content",
+    "config_error": "the AI provider cannot start",
 }
 
 
 def provider_reason(error: BricksmithError) -> str:
-    """Return why a call to an AI provider failed, in fixed words; `bricksmith ai check` prints the provider's own."""
+    """Return why a call to an AI provider failed, in fixed words; `bricksmith ai check` prints the provider's own.
+
+    The setting to look at is told by the name of the provider and of the key, never by its value.
+    """
     said = _PROVIDER.get(error.code, "the AI provider failed")
-    return f"{said} ({type(error).__name__}); run `bricksmith ai check` to see why"
+    setting = getattr(error, "setting", "")
+    check = f"check {setting}, or " if setting else ""
+    return f"{said} ({type(error).__name__}); {check}run `bricksmith ai check` to see why"
 
 
 def short_reason(error: BaseException, panel: str = "") -> str:

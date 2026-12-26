@@ -125,7 +125,9 @@ function Nav({ data, current, view, open, status }) {
         return p.links.map((l) => entry(p, l, l === main));
       })}</ul>` : null}</div>`;
   };
-  const { profile, warehouse } = data.connection;
+  const { profile, warehouse, profile_state: state } = data.connection;
+  // a profile this machine does not have is told by its state: the text of it may be anything
+  const asked = { wrong: "wrong setting", unread: "not checked" }[state] || "not set";
   return html`<nav class="side" id="portal-nav" data-open=${open} aria-label="Panels">
     <div class="nav-scroll">
       ${data.sections.filter((id) => id !== FOOT).map(group)}
@@ -133,7 +135,7 @@ function Nav({ data, current, view, open, status }) {
       ${group(FOOT)}
     </div>
     <div class="nav-foot" data-test="connection">
-      <div><span>CLI profile</span><strong title=${profile || undefined}>${profile || "not set"}</strong></div>
+      <div><span>CLI profile</span><strong title=${profile || undefined}>${profile || asked}</strong></div>
       <div><span>Warehouse</span><strong title=${warehouse || undefined}>${warehouse || "not set"}</strong></div>
       ${data.read_only ? html`<div><span>Writes</span><strong>read-only</strong></div>` : null}
       ${status}
@@ -245,7 +247,8 @@ function Account() {
     ${open ? html`<div class="top-menu account-menu" data-test="account-menu">
       ${data ? html`<strong class="menu-title" data-test="account-name"><bdi>${who}</bdi></strong>
         <dl><dt>CLI profile</dt><dd data-test="account-profile">${profile.state === "set" ? html`<bdi>${profile.name}</bdi>`
-          : profile.state === "wrong" ? "A wrong setting: check [portal] profile" : "Not set"}</dd>
+          : profile.state === "wrong" ? "A wrong setting: check [portal] profile"
+          : profile.state === "unread" ? "Not checked: the Databricks configuration file could not be read" : "Not set"}</dd>
         <dt>Portal reads</dt><dd data-test="account-reads">${data.on_behalf_of
           ? "On your behalf where a screen supports it; other screens use the portal's own identity" : "With its own identity"}</dd></dl>`
         : html`<p role="status">${found.error ? "Your account could not be read." : "Reading your account…"}</p>`}

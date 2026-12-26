@@ -65,7 +65,7 @@ def test_parse_refuses(change: dict[str, Any], message: str) -> None:
 
 def test_parse_refuses_a_repeated_evidence_id() -> None:
     row = {"id": "x", "dimension": "completeness", "kind": "check", "ref": "r"}
-    with pytest.raises(ConfigError, match="repeated: x"):
+    with pytest.raises(ConfigError, match="repeated: evidence #1, #2"):
         dims.parse(table(evidence=[row, row]))
 
 
