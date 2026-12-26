@@ -117,11 +117,19 @@ def test_the_footer_of_home_is_not_known_while_a_panel_has_not_answered(page: Pa
         Late.gate.set()
 
 
-@pytest.mark.parametrize("bed", [lambda: [Bench("seeds", "critical")]], indirect=True)
-def test_the_footer_of_home_keeps_a_bad_state_when_the_refresh_fails(page: Page) -> None:
+@pytest.mark.parametrize(
+    ("bed", "before", "after"),
+    [
+        (lambda: [Bench("seeds", "critical")], "critical", "critical"),
+        (lambda: [Bench("seeds", "running")], "running", "running"),
+        (lambda: [Bench("seeds")], "ok", "unknown"),
+    ],
+    indirect=["bed"],
+)
+def test_the_footer_of_home_after_a_refresh_that_fails(page: Page, before: str, after: str) -> None:
     page.sign_in()
-    expect(page.page.locator(FOOTER)).to_have_attribute("data-state", "critical")
+    expect(page.page.locator(FOOTER)).to_have_attribute("data-state", before)
     page.page.route("**/api/panels", lambda route: route.fulfill(status=503, body='{"error": "the read failed"}'))
     page.page.click("[data-test=refresh]")
     expect(page.page.locator("[data-test=home] [data-test=behind]").first).to_be_visible()
-    expect(page.page.locator(FOOTER)).to_have_attribute("data-state", "critical")
+    expect(page.page.locator(FOOTER)).to_have_attribute("data-state", after)
