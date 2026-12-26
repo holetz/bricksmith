@@ -11,6 +11,13 @@ from bricksmith.monitor import settings_ops
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.settings import APPLIED, SETTINGS_COLUMNS, TIGHTEN, setting_row
 from bricksmith.monitor.settings_ops import SettingsOperations, create_statement
+from tests.fixtures.settings_table import (
+    SettingsTable,
+    assert_same_answers,
+    change,
+    drawn_rows,
+    told_rows,
+)
 
 TABLE = "main.mon.monitoring_settings"
 NOW = "2026-03-01T10:00:00+00:00"
@@ -58,9 +65,16 @@ def test_a_missing_table_reads_as_no_rows_and_other_errors_propagate() -> None:
             super().run(statement, params)
             raise MonitorError(self.message)
 
-    assert SettingsOperations(Failing("[TABLE_OR_VIEW_NOT_FOUND] nope"), TABLE).rows() == []
-    with pytest.raises(MonitorError, match="PERMISSION_DENIED"):
-        SettingsOperations(Failing("PERMISSION_DENIED"), TABLE).rows()
+    reads: list[tuple[Any, Any]] = [
+        (lambda ops: ops.rows(), []),
+        (lambda ops: ops.in_force("model", "m", "2026-01-01").points, []),
+        (lambda ops: ops.open_proposals().points, []),
+        (lambda ops: ops.newest_of("model", "m", "limits", "psi"), None),
+    ]
+    for read, nothing in reads:
+        assert read(SettingsOperations(Failing("[TABLE_OR_VIEW_NOT_FOUND] nope"), TABLE)) == nothing
+        with pytest.raises(MonitorError, match="PERMISSION_DENIED"):
+            read(SettingsOperations(Failing("PERMISSION_DENIED"), TABLE))
 
 
 def test_a_write_creates_the_table_only_when_it_is_missing() -> None:
@@ -127,3 +141,57 @@ def test_a_long_table_reads_its_newest_rows_in_order_and_says_the_cut(
     assert [r["change_id"] for r in read.points] == kept
     assert read.cut == ({"since": since, "partial": partial} if since else None)
     assert ops.rows() == read.points
+
+
+@pytest.mark.parametrize(
+    "rows", [told_rows(), *(drawn_rows(seed) for seed in range(12))], ids=lambda rows: f"{len(rows)} rows"
+)
+def test_what_is_asked_by_what_it_is_equals_the_fold_over_the_same_rows(rows: list[dict[str, Any]]) -> None:
+    assert_same_answers(SettingsOperations(SettingsTable(rows), TABLE), rows)
+
+
+def test_what_is_in_effect_and_what_waits_are_found_below_any_number_of_newer_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings_ops, "_LIMIT", 3)
+    orders = ("stability", "orders")
+    applied, waiting = change(orders, "a", "applied", "2025-01-01"), change(orders, "b", "proposed", "2025-01-02")
+    noise = []
+    for day in range(1, 9):  # proposed and refused, again and again
+        asked = change(orders, "n", "proposed", f"2026-01-0{day}")
+        noise += [asked, change(orders, "n", "rejected", f"2026-01-0{day}", of=asked["change_id"])]
+    ops = SettingsOperations(SettingsTable([applied, waiting, *noise]), TABLE)
+    history = ops.read(*orders)
+    assert history.cut and applied not in history.points and waiting not in history.points
+    found, proposals = ops.in_force(*orders, "2026-02-01"), ops.open_proposals(*orders)
+    assert (found.points, found.cut) == ([applied], None)
+    assert (proposals.points, proposals.cut) == ([waiting], None)
+    assert ops.newest_of(*orders, "rule", "a") == applied
+
+
+def test_each_read_keeps_a_bound_and_says_when_it_reached_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings_ops, "_LIMIT", 2)
+    orders = ("stability", "orders")
+    applied = [change(orders, f"k{day}", "applied", f"2026-01-0{day}") for day in (1, 2, 3)]
+    proposed = [change(orders, f"p{day}", "proposed", f"2026-02-0{day}") for day in (1, 2, 3)]
+    ops = SettingsOperations(SettingsTable(applied + proposed), TABLE)
+    found, waiting = ops.in_force(*orders, "2026-03-01"), ops.open_proposals()
+    assert found.points == applied[1:] and found.since == applied[1]["created_at"]
+    assert waiting.points == proposed[1:] and waiting.since == proposed[1]["created_at"]
+    assert ops.open_proposals(change_id=proposed[0]["change_id"]).points == proposed[:1]  # asked by its id: found
+    history = ops.read(*orders, limit=1)
+    assert history.points == proposed[2:] and history.cut
+    assert all(" LIMIT " in statement for statement, _ in ops.sql.calls)  # pyright: ignore[reportAttributeAccessIssue]
+
+
+def test_the_values_asked_for_are_parameters_and_a_wrong_date_is_refused_before_the_statement() -> None:
+    sql = SettingsTable()
+    ops = SettingsOperations(sql, TABLE)
+    hostile = "x' OR '1'='1"
+    ops.in_force(hostile, hostile, "2026-01-01")
+    ops.open_proposals(hostile, hostile, change_id=hostile)
+    ops.newest_of(hostile, hostile, hostile, hostile)
+    assert len(sql.calls) == 3 and all(hostile not in s and hostile in p.values() for s, p in sql.calls)
+    with pytest.raises(MonitorError, match="ISO date"):
+        ops.in_force("model", "m", "soon")
+    assert len(sql.calls) == 3

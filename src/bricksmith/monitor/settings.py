@@ -84,7 +84,8 @@ def _refuse(message: str) -> MonitorError:
     return MonitorError(f"monitoring settings: {message}")
 
 
-def _day(value: str, what: str) -> str:
+def day_of(value: str, what: str) -> str:
+    """Return the ISO date of ``value``; refuse anything else, naming it as ``what``."""
     try:
         return date.fromisoformat(str(value)[:10]).isoformat()
     except ValueError:
@@ -218,7 +219,7 @@ def setting_row(  # noqa: PLR0913 - one keyword per column a person writes
     stored = validate(monitor, kind, key, body)
     row: dict[str, Any] = {
         "monitor": monitor, "entity": entity.strip(), "kind": kind, "key": key, "body": _body_text(stored),
-        "effective_from": _day(effective_from, "effective_from"), "state": state, "direction": direction,
+        "effective_from": day_of(effective_from, "effective_from"), "state": state, "direction": direction,
         "refers_to": refers_to, "author": author.strip(), "reason": reason.strip(), "created_at": created_at,
     }  # fmt: skip
     content = "|".join(str(row[c]) for c in SETTINGS_COLUMNS if c != "change_id")
@@ -237,7 +238,7 @@ def effective(
     rows: Iterable[Mapping[str, Any]], monitor: str, entity: str, on: str
 ) -> dict[tuple[str, str], Mapping[str, Any]]:
     """Return the rows in effect on the date ``on``: per ``(kind, key)``, the latest applied or approved one."""
-    day = _day(on, "the date")
+    day = day_of(on, "the date")
     found: dict[tuple[str, str], Mapping[str, Any]] = {}
     for row in _of(rows, monitor, entity):
         if row.get("state") in IN_FORCE and str(row.get("effective_from") or "")[:10] <= day:
@@ -394,8 +395,8 @@ def propose(rows: Iterable[Mapping[str, Any]], change: Change, *, author: str, c
     The value in effect is the one on the change's ``effective_from`` (default: the date of ``created_at``), which may
     not be in the past.
     """
-    today = _day(created_at, "created_at")
-    start = _day(change.effective_from, "effective_from") if change.effective_from else today
+    today = day_of(created_at, "created_at")
+    start = day_of(change.effective_from, "effective_from") if change.effective_from else today
     if start < today:
         msg = f"effective_from {start} is in the past; a change takes effect today or later"
         raise _refuse(msg)
@@ -443,7 +444,7 @@ def decide(  # noqa: PLR0913 - one keyword per column the approver writes
     if approve and newest is not None and newest.get("change_id") != change_id:
         msg = f"monitoring settings: proposal {change_id} was superseded by change {newest.get('change_id')}"
         raise SupersededError(msg, newest)
-    start = max(str(proposal["effective_from"])[:10], _day(created_at, "created_at"))
+    start = max(str(proposal["effective_from"])[:10], day_of(created_at, "created_at"))
     return setting_row(
         monitor=proposal["monitor"], entity=proposal["entity"], kind=proposal["kind"],
         key=str(proposal.get("key") or ""), body=body_of(proposal), effective_from=start,
@@ -663,6 +664,7 @@ __all__ = [
     "apply_stability",
     "body_of",
     "classify",
+    "day_of",
     "decide",
     "diff",
     "effective",
