@@ -2,7 +2,8 @@
 
 Spec 519 slimmed CI without raising a time limit: the checks job no longer waits for the kernel job, the kernel job
 builds and verifies the distributions that ship its JAR, and the suite runs over pytest-xdist workers under
-coverage and in random order. These tests pin that shape so a later edit cannot quietly undo it.
+coverage and in random order. These tests pin that shape so a later edit cannot quietly undo it. Only the limit of
+``checks`` was raised later (see ``CEILINGS``).
 """
 
 from __future__ import annotations
@@ -24,8 +25,9 @@ pytestmark = pytest.mark.contract
 
 WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
 WORKFLOWS = WORKFLOW.parent
-#: The time limits in force when spec 519 started; slimming never raises them.
-CEILINGS = {"kernel": 20, "local-spark": 15, "checks": 15, "extras": 20}
+#: The time limits in force when spec 519 started; slimming never raises them. The owner raised ``checks`` from 15 to 25
+#: on 2026-12-26: green runs took up to 881 of its 900 seconds, and a good branch was cut at the limit.
+CEILINGS = {"kernel": 20, "local-spark": 15, "checks": 25, "extras": 20}
 
 
 def _jobs() -> dict[str, Any]:
