@@ -20,6 +20,7 @@ from bricksmith.errors import ConfigError
 from bricksmith.portal.panel import Action, Panel, Summary, WrongSetting
 from bricksmith.portal.shown import clean
 from bricksmith.portal.work import days
+from bricksmith.portal.work.forms import Forms
 from bricksmith.quality import dimensions, measures
 
 if TYPE_CHECKING:
@@ -85,6 +86,7 @@ class Quality(Panel):
         """Use ``work`` and ``today`` (tests) or the project's work source and the current date."""
         self._work = work
         self._today = today
+        self._forms = Forms()
 
     def work(self, ctx: PortalContext) -> WorkSource:
         """Return the work source of the project."""
@@ -234,8 +236,8 @@ class Quality(Panel):
         return found
 
     def writes(self) -> Mapping[str, Action]:
-        """``gap-spec`` needs an operator."""
-        return {"gap-spec": Action(self.gap_spec)}
+        """``gap-spec`` needs an operator; a form sent twice is written once."""
+        return {"gap-spec": Action(self._forms.keyed("gap-spec", self.gap_spec))}
 
     def gap_spec(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
         """Capture a spec that closes one gap: an evidence ``id``, or a ``dimension`` with no evidence."""

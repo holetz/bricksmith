@@ -20,11 +20,10 @@ from bricksmith.app.guards import Refused
 from bricksmith.portal.panel import NOT_READ, Action, InboxItem, Link, Panel, Partial, Summary
 from bricksmith.portal.work import days
 from bricksmith.portal.work.approval import AGENT, COMMAND, text_version
-from bricksmith.portal.work.forms import MAX_KEY, Forms
+from bricksmith.portal.work.forms import Forms
 from bricksmith.portal.work.health import blocked, epic_health, kind_of, specs_word
 from bricksmith.portal.work.models import Schedule
 from bricksmith.portal.work.refusals import refuse_in_app, refuse_read, refuse_write, writes_off
-from bricksmith.portal.work.source import WorkError, WorkUnknownError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -520,33 +519,7 @@ class Tasks(Panel):
             "note": Action(self.note),
             "approve": Action(self.approve, role="approver"),
         }
-        return {name: Action(_local_only(self._once(name, a.run)), a.role) for name, a in actions.items()}
-
-    def _once(self, name: str, run: Run) -> Run:
-        """Return ``run`` made to write once for each ``form_key``: the same key again gets the first answer."""
-
-        def keyed(ctx: PortalContext, body: Mapping[str, Any]) -> Any:  # noqa: ANN401 - the panel's JSON
-            key = body.get("form_key")
-            if key is None:
-                return run(ctx, body)
-            if not isinstance(key, str) or not 0 < len(key) <= MAX_KEY:
-                raise Refused(422, f"form_key is a text of 1 to {MAX_KEY} characters")
-
-            def write() -> Any:  # noqa: ANN401 - the panel's JSON
-                try:
-                    return run(ctx, body)
-                except Refused as refused:
-                    if isinstance(refused.__cause__, WorkUnknownError):
-                        raise refused.__cause__ from None
-                    raise
-
-            sent = {k: v for k, v in body.items() if k != "form_key"}
-            try:
-                return self._forms.once((ctx.project, ctx.identity, name, key), sent, write)
-            except WorkError as error:
-                refuse_write(error)
-
-        return keyed
+        return {name: Action(_local_only(self._forms.keyed(name, a.run)), a.role) for name, a in actions.items()}
 
     def _writable(self, ctx: PortalContext) -> WorkSource:
         rights = self._rights(ctx)

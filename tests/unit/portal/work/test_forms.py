@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from bricksmith.portal.work.forms import Forms
+from bricksmith.portal.work.forms import KEPT, Forms
 from bricksmith.portal.work.source import WorkError, WorkRefusedError, WorkUnknownError
 
 
@@ -64,3 +64,41 @@ def test_only_the_oldest_finished_forms_are_forgotten() -> None:
         forms.once(name, "x", lambda name=name: name)
     assert forms.once("c", "x", lambda: "again") == "c"
     assert forms.once("a", "x", lambda: "again") == "again"
+
+
+def test_refused_forms_take_no_place_among_the_finished_ones() -> None:
+    forms, wrote = Forms(), []
+
+    def refuse() -> None:
+        raise WorkRefusedError("work-empty-title", "The title is empty.")
+
+    forms.once("a", "a", lambda: wrote.append("a"))
+    for n in range(KEPT):
+        with pytest.raises(WorkRefusedError):
+            forms.once(n, "no", refuse)
+    forms.once("b", "b", lambda: wrote.append("b"))
+    forms.once("a", "a", lambda: wrote.append("a again"))
+    assert wrote == ["a", "b"]
+    assert list(forms._forms) == ["a", "b"]  # noqa: SLF001 - the refused ones are not held either
+
+
+def test_a_form_that_waits_behind_a_refusal_writes_and_is_kept() -> None:
+    forms, wrote, inside, release = Forms(), [], threading.Event(), threading.Event()
+
+    def refuse() -> None:
+        inside.set()
+        release.wait(5)
+        raise WorkError("sp-leak")
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(forms.once, "k", "x", refuse)
+        assert inside.wait(5)
+        second = pool.submit(forms.once, "k", "x", lambda: wrote.append(1) or "written")
+        while forms._forms["k"].users < 2:  # noqa: SLF001 - the second one holds the form before the first lets go
+            threading.Event().wait(0.01)
+        release.set()
+        with pytest.raises(WorkError):
+            first.result(5)
+        assert second.result(5) == "written"
+    assert forms.once("k", "x", lambda: wrote.append(2)) == "written"
+    assert wrote == [1]
