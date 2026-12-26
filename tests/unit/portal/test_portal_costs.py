@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -290,6 +290,44 @@ def test_the_provider_reports_nothing_for_a_job_without_usage() -> None:
     cost, _ = source([])
     provider = SystemTablesUsageProvider(cost, lambda: [(11, "load_orders")])
     assert provider.usage("load_orders") is None
+
+
+def test_the_provider_adds_up_the_jobs_of_one_name_and_says_how_many() -> None:
+    odd = "load 'orders' `x`; DROP\n%s é"
+    cost, _ = source([row("2026-12-09", "11", "20", "14"), row("2026-12-09", "22", "15.5", "10")])
+    provider = SystemTablesUsageProvider(cost, lambda: [(11, odd), (22, odd), (33, odd), (44, "alone")])
+    assert provider.usage(odd) == {"value": 35.5, "unit": "DBU", "source": "system.billing.usage", "jobs": 3}
+    assert provider.usage("alone") is None
+
+
+def test_the_provider_keeps_a_job_with_no_name_under_its_number() -> None:
+    cost, _ = source([row("2026-12-09", "11", "2", "1"), row("2026-12-09", "22", "3", "1")])
+    provider = SystemTablesUsageProvider(cost, lambda: [(11, ""), (22, "")])
+    assert provider.usage("11") == {"value": 2.0, "unit": "DBU", "source": "system.billing.usage"}
+    assert provider.usage("22") == {"value": 3.0, "unit": "DBU", "source": "system.billing.usage"}
+    assert provider.usage("") is None
+
+
+@pytest.mark.parametrize("failing", ["system.billing.usage", "system.lakeflow.jobs", "job_run_timeline"])
+def test_the_provider_raises_when_a_read_fails_also_after_a_good_one(failing: str) -> None:
+    clock = [NOW]
+    fake = FakeSql(DAILY, FAILED)
+    cost = CostSource(fake, warehouse="wh1", budgets=Budgets(), now=lambda: clock[0])  # type: ignore[arg-type]
+    provider = SystemTablesUsageProvider(cost, lambda: [(11, "load_orders")], cache_seconds=60)
+    assert provider.usage("load_orders") is not None
+    answer = fake.run
+
+    def run(statement: str, params: dict[str, object] | None = None) -> list[dict[str, Any]]:
+        if failing in statement:
+            msg = "the warehouse did not answer"
+            raise RuntimeError(msg)
+        return answer(statement, params)
+
+    fake.run = run  # type: ignore[method-assign]
+    clock[0] += timedelta(seconds=61)
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            provider.usage("load_orders")
 
 
 def test_the_provider_satisfies_the_usage_protocol() -> None:

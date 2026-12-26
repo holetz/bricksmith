@@ -134,7 +134,9 @@ worker; give every worker a measure that reads a queue-wide total when that matt
 ## Use the usage provider in a run report
 
 `SystemTablesUsageProvider` implements the `UsageProvider` protocol of [operations](operations.md): a task's usage is
-the DBU of the project's job named like the task, or nothing.
+the DBU of the project's job named like the task, or nothing. Databricks lets jobs share a name: their DBU is added up,
+the answer carries `jobs`, how many have that name, and the text form of the run report says so in words. A read that
+fails raises; an older answer is not given in its place.
 
 ```python
 from bricksmith.monitor.stability.sql import SqlRunner

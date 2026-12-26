@@ -24,7 +24,10 @@ class UsageProvider(Protocol):
     """Supplies platform-reported usage for a task (for example from billing system tables)."""
 
     def usage(self, task_id: str) -> Mapping[str, Any] | None:
-        """Return ``{"value": ..., "unit": ..., "source": ...}`` or ``None`` when nothing is reported."""
+        """Return ``{"value": ..., "unit": ..., "source": ...}`` or ``None`` when nothing is reported.
+
+        ``jobs`` says, when more than one, how many jobs the value adds up.
+        """
         ...
 
 
@@ -274,6 +277,14 @@ def render_ops_report(data: Mapping[str, Any]) -> str:
     unavailable = sum(1 for t in data["usage"]["tasks"] if t["cost"]["status"] == UNAVAILABLE)
     lines.append("")
     lines.append(f"usage: {data['usage']['total_seconds']}s measured; cost unavailable for {unavailable} task(s)")
+    for t in data["usage"]["tasks"]:
+        cost = t["cost"]
+        jobs = cost.get("jobs")
+        if isinstance(jobs, int) and jobs > 1:
+            lines.append(
+                f"  {t['task_id']}: {cost.get('value')} {cost.get('unit')}, "
+                f"the usage of the {jobs} jobs with this name added up"
+            )
     return "\n".join(lines)
 
 
