@@ -1,4 +1,5 @@
-"""When an alert was first seen, over the real merge: the table writer's own ``MERGE`` on a local Delta table.
+"""What only a real Delta table proves: when an alert was first seen (the table writer's own ``MERGE``), and the reads
+of the settings table.
 
 The whole file needs classic pyspark, delta-spark and Java, so it skips once, as a module, where one is missing. Under
 ``BRICKSMITH_REQUIRE_LOCAL_SPARK=true`` (scripts/local_spark_check.py) it fails there instead.
@@ -19,10 +20,12 @@ import pytest
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.model import tables as model_tables
 from bricksmith.monitor.model.ops import ModelOperations
+from bricksmith.monitor.settings_ops import SettingsOperations
 from bricksmith.monitor.stability.hook import _IOStore, _write_tables
 from bricksmith.monitor.stability.ops import Operations
 from bricksmith.monitor.stability.tables import ALERTS, KINDS, RUNS, table_name, view_statements, write_options
 from bricksmith.storage.spark import SparkTableIO
+from tests.fixtures.settings_table import assert_same_answers, drawn_rows, told_rows
 from tests.unit.monitor.stability.test_stability_first_seen import checked
 
 if TYPE_CHECKING:
@@ -244,3 +247,17 @@ def test_the_response_time_of_the_models_counts_from_the_first_finished_run(delt
         ops.act(model="credit", alert_id=ident, action="analysis", reason="r", author="a")
     found = ModelOperations(Warehouse(spark), SCOPE, now=lambda: "2026-05-22T09:00:00+00:00").response()
     assert (found.alerts, found.days, found.undated) == (5, 19, 0)
+
+
+def test_the_reads_of_the_settings_table_equal_the_fold_over_the_same_rows(delta: Any) -> None:
+    delta.sql(f"CREATE SCHEMA IF NOT EXISTS {SCOPE}")
+    for name, rows in (("told", told_rows()), ("drawn", drawn_rows(1, 12))):
+        table = f"spark_catalog.{SCOPE}.settings_{name}"
+        delta.sql(f"DROP TABLE IF EXISTS {table}")
+        ops = SettingsOperations(Warehouse(delta), table)
+        assert ops.in_force("model", "churn", "2026-01-01").points == []  # the message is the engine's own
+        assert ops.open_proposals().points == []
+        assert ops.newest_of("model", "churn", "rule", "a") is None
+        for row in rows:
+            ops.append(row)  # the first one creates the table
+        assert_same_answers(ops, rows)
