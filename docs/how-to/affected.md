@@ -37,9 +37,14 @@ Each changed path, in this order:
 4. a Python file selects itself and every file that imports it, transitively;
 5. a file under a docs root selects that doc and the tests that name it;
 6. a file under a tests root selects the tests of its folder and below;
-7. a file inside a Python package counts as a change of that package's `__init__.py`;
+7. a file inside a Python package counts as a change of that package's `__init__.py`, except a web asset (below);
 8. a file a test names (its path, its file name, or a string equal to one of its leading folders) selects that test;
 9. anything else selects everything, and the report says which path did it.
+
+A web asset is a file that is not Python under a `static` directory of a package, in a project where some module
+calls `StaticFiles(`. It counts as a change of the modules that mount static files and of the modules that hold its
+file name, not of the whole package, and it selects the tests that hold its file name or the string `static`. A file
+name built at run time is not seen. With no `StaticFiles(` anywhere, rule 7 applies.
 
 A changed module that a `conftest.py` imports, directly or not, selects what that conftest's fixtures can reach:
 
@@ -66,6 +71,17 @@ Importing `a.b.c` also imports the `__init__.py` of `a` and `a.b`. A package tha
 selector reads them as re-exports, not imports. Importing a submodule then does not reach its siblings, importing a
 re-exported name (`from a.b import name`) reaches the module that defines it, and binding the package itself
 (`import a.b`, `from a import b`, `from a.b import *`) reaches every module it re-exports.
+
+Two things a change does not travel through:
+
+- **A second list of names.** A module reached only by its quoted name (a registry, a list of command groups) is
+  loaded on demand. A change follows one such name; after that it follows imports, not another quoted name. So a
+  change to a panel a registry names selects what imports the registry and the command line built on it, and stops at
+  the list that names every command line. A change to the command line itself still reaches that list. A web asset
+  has used its one step already. Quoted names in tests and `conftest.py` files are always followed. A test that runs
+  such a command only through the list, without importing or naming its module, is not selected.
+- **A type-only import.** The body of `if TYPE_CHECKING:` never runs, so it is not an edge (its `else` is, and the
+  lazy re-exports above are read from it).
 
 ## What a selection reaches
 
