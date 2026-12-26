@@ -6,8 +6,11 @@ take any text show it (``SHOWN``). The network is faked under the real SDK clien
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
+import sys
+from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -212,6 +215,21 @@ def _monitoring(project: Path, profile: str) -> dict[str, tuple[int, str]]:
     return {route: (answer.status_code, answer.text) for route, answer in answers.items()}
 
 
+@pytest.fixture
+def secrets_monitored(secrets_machine: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The machine with a workspace client to import: without the SDK, an empty module, as no client is built here.
+
+    The factories import the SDK before they check the profile, so without it every route would name the missing extra.
+    """
+    try:
+        importlib.import_module("databricks.sdk")
+    except ImportError:
+        empty = ModuleType("databricks.sdk")
+        monkeypatch.setattr(empty, "WorkspaceClient", None, raising=False)
+        monkeypatch.setitem(sys.modules, "databricks.sdk", empty)
+    return secrets_machine
+
+
 def _all_say(answers: dict[str, tuple[int, str]], said: str) -> None:
     """Check that every route that needs the workspace says exactly ``said``, and the others answer."""
     wrong = {route: (400, json.dumps({"error": said})) for route in answers if route not in LOCAL}
@@ -223,19 +241,19 @@ def _all_say(answers: dict[str, tuple[int, str]], said: str) -> None:
 
 
 @pytest.mark.parametrize("profile", [SECRET, ADDRESS])
-def test_the_monitoring_api_tells_a_wrong_profile_by_its_key(secrets_machine: Path, profile: str) -> None:
+def test_the_monitoring_api_tells_a_wrong_profile_by_its_key(secrets_monitored: Path, profile: str) -> None:
     said = "[portal] profile must name a profile of this machine's Databricks configuration file"
-    answers = _monitoring(secrets_machine, profile)
+    answers = _monitoring(secrets_monitored, profile)
     assert [
-        route for route, (_, text) in answers.items() if SECRET in text or str(secrets_machine.parent) in text
+        route for route, (_, text) in answers.items() if SECRET in text or str(secrets_monitored.parent) in text
     ] == []
     _all_say(answers, said)
 
 
-def test_the_monitoring_api_names_no_path_of_a_configuration_file_it_cannot_read(secrets_machine: Path) -> None:
-    (secrets_machine.parent / "cfg").write_text("no section\n", encoding="utf-8")
+def test_the_monitoring_api_names_no_path_of_a_configuration_file_it_cannot_read(secrets_monitored: Path) -> None:
+    (secrets_monitored.parent / "cfg").write_text("no section\n", encoding="utf-8")
     said = "[portal] profile could not be checked: the Databricks configuration file could not be read"
-    _all_say(_monitoring(secrets_machine, "free"), said)
+    _all_say(_monitoring(secrets_monitored, "free"), said)
 
 
 @pytest.mark.parametrize(
@@ -247,7 +265,7 @@ def test_the_monitoring_api_names_no_path_of_a_configuration_file_it_cannot_read
     ],
 )
 def test_the_monitoring_api_repeats_no_value_of_the_environment(
-    secrets_machine: Path, monkeypatch: pytest.MonkeyPatch, variable: str, said: str
+    secrets_monitored: Path, monkeypatch: pytest.MonkeyPatch, variable: str, said: str
 ) -> None:
     monkeypatch.setenv(variable, SECRET)
-    _all_say(_monitoring(secrets_machine, "free"), said)
+    _all_say(_monitoring(secrets_monitored, "free"), said)
