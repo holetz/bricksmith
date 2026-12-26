@@ -15,13 +15,19 @@ export function Body({ value, against }) {
 // What the texts add when the settings were cut: what was not found may be among the changes left out.
 export const AMONG_READ = " among the changes that were read";
 
+// One side of the comparison. `null` limits turn the metric's judgment off; a removal of another kind, and a value
+// nobody set, leave the default.
+const Side = ({ kind, value, against }) => kind === "limits" && value === null
+  ? html`<span>not judged</span>` : html`<${Body} value=${value} against=${against} />`;
+
 // The value in effect beside the proposed one: `current` is the row in effect, or null when none was found, which means
-// a default only when every change was read (`cut` is null). A row found whose body is null is a removal: the default.
-export function Compare({ current, proposed, cut, testid }) {
+// a default only when every change was read (`cut` is null). A row found whose body is null is a removal.
+export function Compare({ kind, current, proposed, cut, testid }) {
   const held = current ? current.body : null;
   return html`<div class="compare" data-test=${testid}>
-    <div><h5>In effect</h5><code>${!current && cut ? html`<span>nothing found${AMONG_READ}</span>` : html`<${Body} value=${held} against=${held} />`}</code></div>
-    <div class="proposed"><h5>Proposed</h5><code><${Body} value=${proposed} against=${held} /></code></div></div>`;
+    <div><h5>In effect</h5><code>${!current && cut ? html`<span>nothing found${AMONG_READ}</span>`
+      : html`<${Side} kind=${kind} value=${current ? held : undefined} against=${held} />`}</code></div>
+    <div class="proposed"><h5>Proposed</h5><code><${Side} kind=${kind} value=${proposed} against=${held} /></code></div></div>`;
 }
 
 const DIRECTION = { relax: ["yellow", "Relaxes"], tighten: ["green", "Tightens"] };

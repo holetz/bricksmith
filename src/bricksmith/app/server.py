@@ -20,7 +20,8 @@ once per refresh for the whole monitor. When one fails, its answer says why in f
 error. A decision is checked and written while no other decision of this process is on the same entity, so of two people
 who decide on one alert the second one gets the ``409``. Two processes can both pass the check, so a write reads the
 decisions again after its rows: its answer carries ``others``, the decisions the check could not see and the one that
-counts, or ``others_unread`` when that read failed. No row is taken back.
+counts, or ``others_unread`` when that read, or the one of the history before a write over an earlier decision, failed.
+No row is taken back, and neither read refuses a write.
 
 A read with a new id in the header :data:`bricksmith.app.cache.READ_AGAIN` drops the caller's cached reads first, once
 per id: the portal's screens send it when a person asks to read again.
@@ -35,6 +36,7 @@ import json
 import logging
 import threading
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -189,6 +191,18 @@ def _latest_decisions(ops: Any, name: str | None) -> list[dict[str, Any]]:  # no
     """Return the latest decision per alert, read as such when the operations can: a cut history could miss one."""
     read = getattr(ops, "latest_decisions", None)
     return ops.actions(name) if read is None else read(name)
+
+
+@dataclass
+class _Checked:
+    """What the checks of one request read, per dataset or model."""
+
+    #: The latest decision of each alert.
+    latest: dict[str, dict] = field(default_factory=dict)
+    #: The history, read when a write is over an earlier decision: what was already stored then.
+    there: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: Why that history could not be read, in fixed words.
+    unread: dict[str, str] = field(default_factory=dict)
 
 
 class Workspace:
@@ -410,14 +424,26 @@ class Workspace:
             raise Refused(400, f"{kind}: {', '.join(refused)} not accepted")
         return data
 
-    def _latest(self, ops: Any, kind: str, name: str, cache: dict[str, dict]) -> dict:  # noqa: ANN401 - operations
+    def _latest(self, ops: Any, kind: str, name: str, checked: _Checked) -> dict:  # noqa: ANN401 - operations
         """Return the latest decision per alert of the entity ``name`` (read once per entity and request)."""
-        if name not in cache:
-            cache[name] = latest_actions(_latest_decisions(ops, name), name, _ENTITY[kind])
-        return cache[name]
+        if name not in checked.latest:
+            checked.latest[name] = latest_actions(_latest_decisions(ops, name), name, _ENTITY[kind])
+        return checked.latest[name]
 
-    def _prepare(self, ops: Any, kind: str, target: dict[str, str], decision: dict[str, str], cache: dict) -> bool:  # noqa: ANN401
-        """Validate one decision on one alert as its row would be built; return whether it repeats the latest one."""
+    def _prepare(
+        self,
+        ops: Any,  # noqa: ANN401 - operations
+        kind: str,
+        target: dict[str, str],
+        decision: dict[str, str],
+        checked: _Checked,
+    ) -> bool:
+        """Validate one decision on one alert as its row would be built; return whether it repeats the latest one.
+
+        A write over an earlier decision also keeps in ``checked`` the history of its entity (read once per entity and
+        request), so :meth:`_others` does not tell a decision that was already stored as one made at the same time.
+        That read never refuses the write: when it fails, ``checked`` keeps why.
+        """
         _require(target, "name", "alert_id")
         extra = {k: decision[k] for k in _DECISION_EXTRAS[kind] if decision.get(k)}
         row = action_row(
@@ -425,8 +451,15 @@ class Workspace:
             reason=decision["reason"], author=decision["author"], created_at=self.clock(),
             resolutions=_RESOLUTIONS[kind], **extra,
         )  # fmt: skip
-        latest = self._latest(ops, kind, target["name"], cache).get(target["alert_id"])
-        return check(latest, row, target.get("seen"))
+        latest = self._latest(ops, kind, target["name"], checked).get(target["alert_id"])
+        repeat = check(latest, row, target.get("seen"))
+        name = target["name"]
+        if latest is not None and not repeat and name not in checked.there and name not in checked.unread:
+            try:
+                checked.there[name] = ops.actions(name)
+            except Exception as error:  # noqa: BLE001 - whatever failed may quote a setting: its class is said
+                checked.unread[name] = read_failure(error)
+        return repeat
 
     def _write(self, ops: Any, target: dict[str, str], decision: dict[str, str], kind: str) -> dict[str, Any]:  # noqa: ANN401
         extra = {k: decision[k] for k in _DECISION_EXTRAS[kind] if decision.get(k)}
@@ -461,21 +494,22 @@ class Workspace:
         _require(data, "name", "alert_id", "action", "reason", "author")
         decision = self._decision(kind, data)
         target = {k: data[k] for k in ("name", "alert_id", "seen") if k in data}
-        cache: dict[str, dict] = {}
+        checked = _Checked()
         with self._turn(kind, [target["name"]]):
-            if self._prepare(ops, kind, target, decision, cache):
-                return {"action": cache[target["name"]][target["alert_id"]], "duplicate": True}
+            if self._prepare(ops, kind, target, decision, checked):
+                return {"action": checked.latest[target["name"]][target["alert_id"]], "duplicate": True}
             row = self._write(ops, target, decision, kind)
-            told = self._others(ops, kind, [row], cache)
+            told = self._others(ops, kind, [row], checked)
         self.touched(kind, [target["name"]], _DECISION_READS)
         return {"action": row, **told}
 
     @staticmethod
-    def _others(ops: Any, kind: str, written: list[dict[str, Any]], seen: dict[str, dict]) -> dict[str, Any]:  # noqa: ANN401
-        """Return what the answer of a write adds: the decisions on its alerts that its check (``seen``) did not see.
+    def _others(ops: Any, kind: str, written: list[dict[str, Any]], checked: _Checked) -> dict[str, Any]:  # noqa: ANN401
+        """Return what the answer of a write adds: the decisions on its alerts that its check did not see.
 
         One statement per dataset or model. The rows are already written, so a failed read is said in the answer and
-        never turns it into a refusal.
+        never turns it into a refusal. Where the history could not be read before the write, the answer says so too, and
+        no stored row the fold ranks before the seen decision is told: it may have been there already.
         """
         entity = _ENTITY[kind]
         found: list[dict[str, Any]] = []
@@ -487,7 +521,14 @@ class Workspace:
                 unread = read_failure(error)
                 continue
             mine = [row for row in written if row[entity] == name]
-            found += [o for row in mine if (o := others(stored, row, seen[name].get(row["alert_id"]), entity))]
+            there = checked.there.get(name, ())
+            if name in checked.unread:
+                unread, there = checked.unread[name], stored
+            found += [
+                o
+                for row in mine
+                if (o := others(stored, row, checked.latest[name].get(row["alert_id"]), entity, there))
+            ]
         return ({"others": found} if found else {}) | ({"others_unread": unread} if unread else {})
 
     def decide_many(self, request: "Request", kind: str, body: bytes) -> dict[str, Any]:
@@ -512,11 +553,11 @@ class Workspace:
 
         Return the rows, how many targets repeated theirs, and what :meth:`_others` adds to the answer.
         """
-        cache: dict[str, dict] = {}
+        checked = _Checked()
         repeats: list[bool] = []
         for number, target in enumerate(targets, start=1):
             try:
-                repeats.append(self._prepare(ops, kind, target, decision, cache))
+                repeats.append(self._prepare(ops, kind, target, decision, checked))
             except Conflict as conflict:
                 conflict.message = f"target {number} ({target.get('alert_id')}): {conflict.message}"
                 raise
@@ -533,8 +574,8 @@ class Workspace:
                     raise
                 self.touched(kind, [t["name"] for t in targets], _DECISION_READS)  # what was written shows at once
                 msg = f"{len(rows)} of {len(fresh)} decisions were written, then one failed: {read_failure(error)}"
-                raise Stopped(msg, self._others(ops, kind, rows, cache)) from None
-        return rows, sum(repeats), self._others(ops, kind, rows, cache)
+                raise Stopped(msg, self._others(ops, kind, rows, checked)) from None
+        return rows, sum(repeats), self._others(ops, kind, rows, checked)
 
     def mark(self, request: "Request", data: dict[str, str], *, unmark: bool) -> dict[str, Any]:
         """Append a stability mark, or the row that cancels it."""

@@ -21,6 +21,7 @@ from bricksmith.monitor.actions import latest_actions
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.model.ops import ModelOperations
 from bricksmith.monitor.model.tables import SCHEMAS as MODEL_SCHEMAS
+from bricksmith.monitor.operations import SERIES_LIMIT
 from bricksmith.monitor.stability.ops import Operations
 from bricksmith.monitor.stability.tables import SCHEMAS
 
@@ -134,6 +135,62 @@ def test_a_row_of_the_second_the_check_saw_is_told_too(shared: Store) -> None:
         reply = decide(process(shared, "2026-02-01T12:00:05+00:00"), ANA, "analysis", alert, seen=seen)
         (told,) = reply.json()["others"]
         assert ([d["author"] for d in told["decisions"]], told["yours"]) == ([second], True)
+
+
+@pytest.mark.parametrize("kind", ["stability", "model"])
+def test_an_old_decision_of_the_second_that_lost_is_no_news_and_a_new_rival_is_told_alone(
+    shared: Store, kind: str
+) -> None:
+    alerts = ("beds-1", "beds-2")
+    shared.before_insert = lambda: decide(process(shared), BO, "analysis", *alerts, kind=kind)
+    decide(process(shared), ANA, "analysis", *alerts, kind=kind)  # both pass the check in one second
+    table = "stability_actions" if kind == "stability" else "model_monitoring_actions"
+    held = latest_actions(shared.rows(table), "beds", "dataset" if kind == "stability" else "model")
+    later = "2026-05-01T12:00:00+00:00"
+    seen = held["beds-1"]["action_id"]
+    reply = decide(process(shared, later), "cy@garden.example", "analysis", "beds-1", seen=seen, kind=kind).json()
+    assert reply["actions"]
+    assert "others" not in reply
+
+    rival, seen2 = process(shared, "2026-05-01T12:00:01+00:00"), held["beds-2"]["action_id"]
+    shared.before_insert = lambda: decide(rival, "di@garden.example", "analysis", "beds-2", seen=seen2, kind=kind)
+    reply = decide(process(shared, later), "eve@garden.example", "analysis", "beds-2", seen=seen2, kind=kind).json()
+    (told,) = reply["others"]
+    assert [d["author"] for d in told["decisions"]] == ["di@garden.example"]
+
+
+@pytest.mark.parametrize("alerts", [("beds-1",), ("beds-1", "beds-2")], ids=["one", "many"])
+def test_a_history_that_cannot_be_read_before_the_write_refuses_nothing(shared: Store, alerts: tuple[str, ...]) -> None:
+    shared.before_insert = lambda: decide(process(shared), BO, "analysis", *alerts)
+    decide(process(shared), ANA, "analysis", *alerts)  # two decisions of one second: one of them lost
+    held = latest_actions(shared.rows(), "beds", "dataset")
+    before, failed = len(shared.rows()), []
+
+    def once(statement: str) -> bool:
+        """Refuse the first read of the history: the one before the write."""
+        refused = f"LIMIT {SERIES_LIMIT + 1}" in statement and not failed
+        failed.extend([statement] if refused else [])
+        return refused
+
+    rival, last = process(shared, "2026-05-01T12:00:01+00:00"), alerts[-1]
+    shared.before_insert = lambda: decide(rival, "di@garden.example", "analysis", last, seen=held[last]["action_id"])
+    shared.refuse = once
+    targets = [{"name": "beds", "alert_id": a, "seen": held[a]["action_id"]} for a in alerts]
+    said, many = {"action": "analysis", "reason": "again"}, len(alerts) > 1
+    reply = process(shared, "2026-05-01T12:00:00+00:00").post(
+        "/api/stability/actions" if many else "/api/stability/action",
+        headers={"x-forwarded-email": "eve@garden.example"},
+        json={"decision": said, "targets": targets} if many else {**said, **targets[0]},
+    )  # fmt: skip
+    assert reply.status_code == 200
+    written = reply.json()["actions"] if many else [reply.json()["action"]]
+    assert [r["alert_id"] for r in written] == list(alerts)
+    assert len(failed) == 1  # one read per dataset, however many alerts
+    assert len(shared.rows()) == before + len(alerts) + 1  # mine and the rival's
+    (told,) = reply.json()["others"]  # the old loser of the second is left out, the rival is not
+    assert (told["alert_id"], [d["author"] for d in told["decisions"]]) == (last, ["di@garden.example"])
+    assert reply.json()["others_unread"] == "the statement failed"
+    assert SECRET not in reply.text
 
 
 def test_of_two_real_threads_in_two_apps_at_least_one_is_told_every_time(shared: Store) -> None:
