@@ -149,10 +149,10 @@ function Kind({ message }) {
   return message.rating === "positive" ? html`<${Tag} tone="ok">Positive feedback<//>` : html`<span class="note">none</span>`;
 }
 
-function TriageForm({ space, message, classes, onDone }) {
+function TriageForm({ space, message, classes, off, onDone }) {
   const current = message.triage || {};
   const [cls, setCls] = useState(current.class || "");
-  const [decision, setDecision] = useState(current.decision || "backlog");
+  const [decision, setDecision] = useState((off && current.decision === "fix" ? "" : current.decision) || "backlog");
   const [note, setNote] = useState(current.note || "");
   const [sql, setSql] = useState(current.sql || "");
   const [instruction, setInstruction] = useState(current.instruction || "");
@@ -184,7 +184,8 @@ function TriageForm({ space, message, classes, onDone }) {
       <option value="">Choose…</option>
       ${Object.entries(classes).map(([name, text]) => html`<option value=${name} selected=${name === cls}>${name}: ${text}</option>`)}</select></label>
     <label>Decision <select value=${decision} data-test="triage-decision" onChange=${(e) => setDecision(e.target.value)}>
-      ${[["fix", "fix: capture a spec"], ["backlog", "backlog: keep waiting"], ["discard", "discard: close it"]].map(([d, text]) => html`<option value=${d} selected=${d === decision}>${text}</option>`)}</select></label>
+      ${[["fix", "fix: capture a spec"], ["backlog", "backlog: keep waiting"], ["discard", "discard: close it"]].filter(([d]) => !off || d !== "fix").map(([d, text]) => html`<option value=${d} selected=${d === decision}>${text}</option>`)}</select></label>
+    ${off ? html`<p class="note" data-test="writes-off">${off[0].toUpperCase() + off.slice(1)}</p>` : null}
     <label>Note <textarea rows="2" value=${note} data-test="triage-note" onInput=${(e) => setNote(e.target.value)} /></label>
     <label>Corrected SQL <textarea rows="3" value=${sql} data-test="triage-sql" onInput=${(e) => setSql(e.target.value)} /></label>
     <label>Instruction line <input value=${instruction} data-test="triage-instruction" onInput=${(e) => setInstruction(e.target.value)} /></label>
@@ -196,7 +197,7 @@ function TriageForm({ space, message, classes, onDone }) {
   </form>`;
 }
 
-function MessageDetail({ space, title, message, classes, readOnly, refused, retry, onDone }) {
+function MessageDetail({ space, title, message, classes, off, readOnly, refused, retry, onDone }) {
   return html`<${Card} data-test="detail" data-detail=${message.id}>
     <div class="detail-head"><span class="note">${title} · ${when(message.created)}</span><h2>${message.question}</h2></div>
     <div><h3>What happened</h3>
@@ -208,13 +209,12 @@ function MessageDetail({ space, title, message, classes, readOnly, refused, retr
     <div><h3>What to do with it</h3>
       ${readOnly ? html`<p class="note">This portal is read-only.</p>`
         : refused ? html`<${ErrorState} error=${refused} retry=${retry} />`
-        : classes && readOnly === false ? html`<${TriageForm} key=${message.key} space=${space} message=${message} classes=${classes} onDone=${onDone} />`
+        : classes && readOnly === false ? html`<${TriageForm} key=${message.key} space=${space} message=${message} classes=${classes} off=${off} onDone=${onDone} />`
           : html`<p class="note">Reading the classes…</p>`}</div><//>`;
 }
 
-function Conversations({ space, title, saved }) {
+function Conversations({ space, title, known, saved }) {
   const data = useMessages(space);
-  const known = useResource(`${BASE}/classes`, 0);
   const portal = useResource("/api/panels", 0);
   const [filter, setFilter] = useState("waiting");
   const [picked, setPicked] = useState("");
@@ -255,7 +255,7 @@ function Conversations({ space, title, saved }) {
     ${failed ? html`<div class="notice" data-test="partial"><span>${plural(failed, "conversation")} could not be read; the counts are partial.</span>
       <button type="button" class="btn btn-small" onClick=${data.again}>Read again</button></div>` : null}
     <${Split} label="Selected message" detail=${message ? html`<${MessageDetail} space=${space} title=${title} message=${message}
-        classes=${known.data && known.data.classes} readOnly=${portal.data ? Boolean(portal.data.read_only) : null} refused=${refused} retry=${retry} onDone=${() => { setPicked(message.key); data.reload(message.conversation); saved(); }} />` : null}>
+        classes=${known.data && known.data.classes} off=${known.data && known.data.writes_off} readOnly=${portal.data ? Boolean(portal.data.read_only) : null} refused=${refused} retry=${retry} onDone=${() => { setPicked(message.key); data.reload(message.conversation); saved(); }} />` : null}>
       <${Card} flush>
         <${Table} data-test="messages" caption="Messages" columns=${columns} rows=${rows} rowKey=${(m) => m.key}
           selected=${message && message.key} onPick=${setPicked} empty=${partial ? "No message read matches this filter." : "No message matches this filter."}
@@ -272,12 +272,14 @@ export default function Genie({ panel, view, tick }) {
   const spaces = useResource(`${BASE}/spaces`, tick);
   const log = useResource(`${BASE}/triage`, tick);
   const [chosen, setChosen] = useState("");
+  const known = useResource(`${BASE}/classes`, 0);
+  const off = known.data && known.data.writes_off; // no "fix" then, so the lead does not promise a spec
   const list = spaces.data ? spaces.data.spaces : [];
   const space = list.find((s) => s.id === chosen) || list[0];
   const open = (id) => { setChosen(id); location.hash = "#/genie/conversations"; };
   return html`<div class="genie stack" data-test="genie">
     <${PageHead} panel=${panel} view=${view} lead=${triage
-      ? `Questions Genie failed to answer or that got negative feedback, one space at a time. Each is captured as a spec, kept in the backlog or discarded.${spaces.data && spaces.data.more ? " The workspace has more spaces than the list offers." : ""}`
+      ? `Questions Genie failed to answer or that got negative feedback, one space at a time. Each is ${off ? "" : "captured as a spec, "}kept in the backlog or discarded.${spaces.data && spaces.data.more ? " The workspace has more spaces than the list offers." : ""}`
       : "The Genie spaces of the workspace, what each answers from and how far its triage has gone."}
       actions=${triage
         ? space ? html`<label class="field">Space <select data-test="space-select" onChange=${(e) => setChosen(e.target.value)}>
@@ -286,7 +288,7 @@ export default function Genie({ panel, view, tick }) {
     <${Behind} resources=${[spaces, log]} />
     <${ResourceView} resource=${spaces} isEmpty=${(d) => d.spaces.length === 0}
       empty=${spaces.data && spaces.data.more ? "No space on the first page; the workspace has more." : "No Genie spaces in this workspace."}>${() => (triage
-      ? html`<${Conversations} key=${space.id} space=${space.id} title=${space.title || space.id} saved=${log.reload} />`
+      ? html`<${Conversations} key=${space.id} space=${space.id} title=${space.title || space.id} known=${known} saved=${log.reload} />`
       : html`<${ResourceView} resource=${log}>${(d) => html`<${Spaces} spaces=${list} more=${spaces.data.more} triaged=${latestOf(d.rows)} pick=${open} />`}<//>`)}<//>
   </div>`;
 }

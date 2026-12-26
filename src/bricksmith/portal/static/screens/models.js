@@ -73,7 +73,7 @@ function Versions({ found }) {
         ? moves.map((m) => `${m.from == null ? "—" : "v" + m.from} → v${m.to}`).join(", ") : "no move read"}</li>`)}</ul></div>` : null}`;
 }
 
-function Detail({ model, tick, review, refused }) {
+function Detail({ model, tick, review, refused, off }) {
   const found = useResource(`/api/panels/models/detail?name=${encodeURIComponent(model.name)}`, tick);
   return html`<${Card} data-test="detail" data-detail=${model.name}>
     <div class="detail-head"><span class="note">${scopeOf(model.name)}</span><h2>${short(model.name)}</h2>
@@ -86,7 +86,8 @@ function Detail({ model, tick, review, refused }) {
     ${model.monitoring === OFF ? null : html`<a href="#/model-monitoring" data-test="monitoring-link">Open model monitoring</a>`}
     <${Behind} resources=${[found]} />
     <${ResourceView} resource=${found} empty="No such model.">${(d) => html`<${Versions} found=${d} />`}<//>
-    ${review ? html`<${Review} name=${model.name} done=${review} />` : null}
+    ${off ? html`<p class="note" data-test="writes-off">${off[0].toUpperCase() + off.slice(1)}</p>`
+      : review ? html`<${Review} name=${model.name} done=${review} />` : null}
     ${refused ? html`<${ErrorState} error=${refused.error} retry=${refused.retry} />` : null}<//>`;
 }
 
@@ -127,7 +128,7 @@ function Models({ found, tick, review, refused }) {
       the critical, attention and OK counts are floors, and a count of none is left out.</p>` : null}
     ${monitored ? html`<${Chips} label="Filter by monitoring" data-test="filter" value=${active} onPick=${setFilter}
       options=${FILTERS.map(([id, text]) => [id, text, atLeast(id === "all" ? all.length : count(id), floor(id)) ?? undefined])} />` : null}
-    <${Split} label="Selected model" detail=${model ? html`<${Detail} key=${model.name} model=${model} tick=${tick} review=${review} refused=${refused} />` : null}>
+    <${Split} label="Selected model" detail=${model ? html`<${Detail} key=${model.name} model=${model} tick=${tick} review=${review} refused=${refused} off=${found.writes_off} />` : null}>
       <${Card} flush>
         <${Table} data-test="table" caption="Registered models" columns=${columns} rows=${rows} rowKey=${(m) => m.name}
           selected=${model && model.name} onPick=${setPicked} empty=${`No ${cut ? "listed " : ""}model matches this filter.${mayBelong}`}
@@ -148,7 +149,8 @@ export default function ModelsScreen({ panel, view, tick }) {
   const review = writes ? (spec) => setNotice({ kind: "ok", test: "review-note", text: `Review requested as spec #${spec}.` }) : null;
   const monitored = data.data && data.data.monitoring;
   return html`<div class="models stack" data-test="models">
-    <${PageHead} panel=${panel} view=${view} lead="The registered models of the configured scopes, their versions and aliases. A review request captures a spec; nothing changes in the registry."
+    <${PageHead} panel=${panel} view=${view} lead=${`The registered models of the configured scopes, their versions and aliases. ${(panel.writes || []).includes("review")
+      ? "A review request captures a spec; nothing" : "Nothing"} changes in the registry.`}
       actions=${monitored ? html`<a class="btn primary" href="#/model-monitoring">View monitoring</a>` : null} />
     <${Notice} notice=${notice} onClose=${() => setNotice(null)} />
     <${Behind} resources=${[data]} />
