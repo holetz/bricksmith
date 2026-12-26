@@ -663,3 +663,50 @@ def test_readings_at_once_agree(places: tuple[Path, Path]) -> None:
         results = list(pool.map(lambda _: Claude(home).read([root]), range(16)))
     assert all(r == results[0] for r in results)
     assert len(results[0].sessions) == 50
+
+
+#: What a transcript holds (``I`` a folder of the project, ``O`` another, ``x`` a cut line) and the counts it makes:
+#: listed, skipped, of another folder; filed in the root's own folder, then below it.
+CUTS = {
+    "O x": ((0, 1, 0), (0, 0, 0)),
+    "x O": ((0, 0, 1), (0, 0, 0)),
+    "O x O": ((0, 0, 1), (0, 0, 0)),
+    "x O x": ((0, 1, 0), (0, 1, 0)),
+    "I x": ((1, 1, 0), (1, 1, 0)),
+    "I O x": ((0, 1, 0), (0, 1, 0)),
+    "I x O": ((0, 0, 1), (0, 0, 1)),
+    "x I O": ((0, 0, 1), (0, 0, 1)),
+    "O I x": ((1, 1, 0), (0, 0, 1)),
+    "x O I": ((1, 1, 0), (0, 1, 0)),
+    "O x I": ((1, 1, 0), (0, 0, 1)),
+}
+
+
+@pytest.mark.parametrize("below", [False, True], ids=["own", "below"])
+@pytest.mark.parametrize("lines", CUTS)
+def test_an_unreadable_line_that_could_place_a_transcript_is_not_another_folder(
+    places: tuple[Path, Path], lines: str, *, below: bool
+) -> None:
+    home, root = places
+    folders = {"I": root / "sub" if below else root, "O": root.parent / "before"}
+    path = home / "projects" / encode(folders["I"]) / "s.jsonl"
+    path.parent.mkdir(parents=True)
+    cut = turn(folders["I"], "cut")[:-9]
+    written = [cut if key == "x" else turn(folders[key], f"m{n}") for n, key in enumerate(lines.split())]
+    path.write_text("".join(f"{line}\n" for line in written), encoding="utf-8")
+    for _ in range(2):  # from the files, then from memory
+        result = Claude(home).read([root])
+        assert (len(result.sessions), result.skipped, result.elsewhere) == CUTS[lines][below]
+
+
+def test_a_folder_named_after_the_first_reading_is_kept(places: tuple[Path, Path]) -> None:
+    home, root = places
+    worktree = root / "wt"
+    path = home / "projects" / encode(worktree) / "s.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"type": "user"}\n', encoding="utf-8")
+    Claude(home).read([root, worktree])
+    append(path, turn(worktree, "m1") + "\n")
+    for roots in ([root, worktree], [root]):
+        result = Claude(home).read(roots)
+        assert (listed(result), result.unplaced, result.skipped) == ({"s": str(worktree)}, 0, 0)

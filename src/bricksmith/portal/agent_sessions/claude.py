@@ -116,6 +116,7 @@ class _Facts:
     context_gap: str = NO_REPLY
     tokens: int = 0
     broken: int = 0
+    cut: bool = False  # a line that could not be read follows the last working folder named
     seen: set[str] = field(default_factory=set)
     agents: set[str] = field(default_factory=set)
 
@@ -127,6 +128,7 @@ class _Facts:
             record = _record(line)
         except ValueError:
             self.broken += 1
+            self.cut = True
             self.context, self.context_gap = None, UNREADABLE
             return
         if isinstance(record, dict):
@@ -136,7 +138,7 @@ class _Facts:
     def _note(self, record: dict[str, Any]) -> None:
         kind = record.get("type")
         if isinstance(record.get("cwd"), str):
-            self.cwd = record["cwd"]
+            self.cwd, self.cut = record["cwd"], False
         if isinstance(record.get("gitBranch"), str) and record["gitBranch"]:
             self.branch = record["gitBranch"]
         self.last = max(self.last, _epoch(record.get("timestamp")))
@@ -183,6 +185,7 @@ class _Entry:
     first: str | None
     last: str = ""
     broken: bool = False  # a line before the first working folder could not be read
+    cut: bool = False  # and one after the last
     facts: _Facts | None = None
     done: _Facts | None = None
     offset: int = 0
@@ -253,15 +256,20 @@ def _backwards(handle: BinaryIO) -> Iterator[bytes]:
     yield b"".join(reversed(held))
 
 
-def _last_folder(handle: BinaryIO) -> str:
-    for line in _backwards(handle):
+def _last_folder(handle: BinaryIO) -> tuple[str, bool]:
+    """Return the last working folder the transcript names, and whether a line after it could not be read."""
+    cut = False
+    for number, line in enumerate(_backwards(handle)):
+        if not number and not line:
+            continue  # what follows the last newline is no line
         try:
             record = _record(line)
         except ValueError:
+            cut = True
             continue
         if isinstance(record, dict) and isinstance(record.get("cwd"), str):
-            return record["cwd"]
-    return ""
+            return record["cwd"], cut
+    return "", cut
 
 
 def _grew(handle: BinaryIO, stamp: tuple[int, int, int, int, int], old: _Entry) -> bool:
@@ -295,7 +303,7 @@ def _whole(handle: BinaryIO, stamp: tuple[int, int, int, int, int], old: _Entry 
     head = handle.read(min(_GUARD, offset))
     handle.seek(max(0, offset - _GUARD))
     tail = handle.read(offset - max(0, offset - _GUARD))
-    return _Entry(stamp, None, facts.cwd, facts=facts, done=done, offset=offset, head=head, tail=tail)
+    return _Entry(stamp, None, facts.cwd, cut=facts.cut, facts=facts, done=done, offset=offset, head=head, tail=tail)
 
 
 def _listed(first: str | None, last: str, roots: Sequence[Path], *, below: bool) -> bool:
@@ -307,6 +315,19 @@ def _listed(first: str | None, last: str, roots: Sequence[Path], *, below: bool)
     if first is None:
         return not below
     return bool(_placed(last, roots, below=below)) and (not below or bool(_placed(first, roots, below=True)))
+
+
+def _unproven(entry: _Entry, roots: Sequence[Path], *, below: bool) -> bool:
+    """Return whether a line that could not be read may be what puts a transcript that is not listed in a root.
+
+    It may be the last folder named when it follows the last one read; from below a root, the first one too when it
+    precedes the first one read. So it is not proved to be of another folder.
+    """
+    ends_inside = bool(_placed(entry.last, roots, below=below))
+    starts_inside = not below or bool(_placed(entry.first or "", roots, below=True))
+    if ends_inside and starts_inside:
+        return False
+    return (ends_inside or entry.cut) and (starts_inside or entry.broken)
 
 
 def _look(file: Path, roots: Sequence[Path], *, below: bool) -> _Entry:
@@ -324,15 +345,19 @@ def _look(file: Path, roots: Sequence[Path], *, below: bool) -> _Entry:
         return old
     with file.open("rb") as handle:
         if old is not None and _grew(handle, stamp, old):
-            entry = replace(_whole(handle, stamp, old), first=old.first, broken=old.broken)
+            first, broken = old.first, old.broken
+            if first is None:  # none was named yet: what was appended may name it
+                handle.seek(0)
+                first, broken = _first_folder(handle)
+            entry = replace(_whole(handle, stamp, old), first=first, broken=broken)
         else:
             handle.seek(0)
             first, broken = _first_folder(handle)
-            last = _last_folder(handle) if first is not None else ""
+            last, cut = _last_folder(handle) if first is not None else ("", False)
             if _listed(first, last, roots, below=below):
                 entry = replace(_whole(handle, stamp, None), first=first, broken=broken)
             else:
-                entry = _Entry(stamp, first, last, broken)
+                entry = _Entry(stamp, first, last, broken, cut)
     _CACHE.put(key, entry)
     return entry
 
@@ -394,7 +419,7 @@ class Claude:
         """Return the sessions that ran in a root or in a folder inside one, each once.
 
         A transcript filed under the project, or one that only starts or only ends in it, and that is not listed is
-        counted as of another folder.
+        counted as of another folder; as skipped when a line that could not be read may be what puts it in a root.
         """
         with _CACHE.lock:
             _CACHE.reading += 1
@@ -418,15 +443,17 @@ class Claude:
                     # nothing says it is of this project, so nothing of it is kept
                     result.skipped += entry.broken
                     result.unplaced += not entry.broken
-                elif _listed(entry.first, entry.last, roots, below=below) and entry.facts is not None:
-                    session = self._session(file, entry, roots, live, below=below)
-                    if session is None:
-                        other.add(file.stem)
-                    else:
+                else:
+                    session = None
+                    if _listed(entry.first, entry.last, roots, below=below):
+                        session = self._session(file, entry, roots, live, below=below)
+                    if session is not None and entry.facts is not None:
                         result.skipped += entry.facts.broken
                         found.append(session)
-                elif not below or any(_placed(f, roots, below=True) for f in (entry.first or "", entry.last)):
-                    other.add(file.stem)
+                    elif _unproven(entry, roots, below=below):
+                        result.skipped += 1
+                    elif not below or any(_placed(f, roots, below=True) for f in (entry.first or "", entry.last)):
+                        other.add(file.stem)
             except OSError:
                 result.skipped += 1
         once: dict[str, Session] = {}

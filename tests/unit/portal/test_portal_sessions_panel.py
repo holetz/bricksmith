@@ -232,3 +232,17 @@ def test_transcripts_of_another_folder_are_said_and_make_no_count_a_floor(tmp_pa
     summary = PANEL.summary(ctx)
     assert summary.state == "ok"
     assert summary.text == "0 active of 1 sessions · 2 transcripts of another folder left out"
+
+
+def test_a_cut_line_of_a_transcript_elsewhere_makes_the_panel_partial(tmp_path: Path) -> None:
+    project, home = tmp_path.resolve() / "proj", tmp_path / "home"
+    project.mkdir()
+    path = transcript(home, project, "moved", str(project.parent / "before"))
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write('{"type": "assist')
+    ctx = context(project, home, tmp_path / "none.db")
+    data = PANEL.list(ctx, {})
+    assert (data["sessions"], data["skipped"], data["elsewhere"]) == ([], 1, 0)
+    summary = PANEL.summary(ctx)
+    assert (summary.state, summary.unset) == ("unknown", False)
+    assert summary.text == "no session read · 1 unreadable skipped"
