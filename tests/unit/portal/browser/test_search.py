@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import os
 import re
-import socket
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 import pytest
-import uvicorn
 from playwright.sync_api import expect
 
 from bricksmith.app.access import Identity
@@ -41,10 +39,7 @@ class SearchHarness(Harness):
         project = root / "seed-bank"
         project.mkdir()
         self.sources = Kept(project, monkeypatch, config)
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.hold_port()
         self.session = Session(TOKEN)
         self.app = create_portal(
             self.sources.registry, project=project, config=config, allowed_hosts=(f"127.0.0.1:{self.port}",),
@@ -53,8 +48,6 @@ class SearchHarness(Harness):
         self.front = self.app.state.portal
         self.front.local = Identity("amoss", name="Ana Moss")
         self.front.summaries.panels_wait = 60
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
 type Opened = Callable[..., tuple[Page, SearchHarness]]

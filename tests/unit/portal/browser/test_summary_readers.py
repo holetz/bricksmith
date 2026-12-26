@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import socket
-import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
-import uvicorn
 from playwright.sync_api import expect
 
 from bricksmith.portal import monitoring
@@ -95,18 +92,13 @@ class ReadersHarness(Harness):
         quality = Quality(today=lambda: dt.date(2026, 12, 5))
         panels = [HOME, quality, costs, bi, STABILITY, MODELS]
         registry = Registry.load(builtins=(), plugins=[Point(p) for p in panels])
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.hold_port()
         self.session = Session(TOKEN)
         tables = {"quality": QUALITY, "bi": {"semantic": SEMANTIC}, "monitoring": {"scope": "main.mon"}}
         config = PortalConfig(profile="free", warehouse="wh1", refresh_seconds=600, tables=tables)
         self.app = create_portal(
             registry, project=project, config=config, allowed_hosts=(f"127.0.0.1:{self.port}",), session=self.session
         )
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
 PORTAL_FIXTURE = "readers_portal"  # the portal the shared ``page`` fixture signs in to

@@ -6,14 +6,12 @@ The browser's clock is fixed at the time the fake sources answer, in a time zone
 from __future__ import annotations
 
 import os
-import socket
 import threading
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-import uvicorn
 from playwright.sync_api import expect
 
 from bricksmith.app.access import Identity
@@ -44,10 +42,7 @@ class NowHarness(Harness):
         project = root / "seed-bank"
         project.mkdir()
         self.sources = Sources(project, monkeypatch)
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.hold_port()
         self.session = Session(TOKEN)
         self.app = create_portal(
             self.sources.registry, project=project, config=config, allowed_hosts=(f"127.0.0.1:{self.port}",),
@@ -56,8 +51,6 @@ class NowHarness(Harness):
         self.front = self.app.state.portal
         self.front.local = Identity("ana@example.com", name="Ana Moss")
         self.front.answers = Answers(clock=lambda: NOW)
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
 type HomeOpened = Callable[..., tuple[Page, NowHarness]]
