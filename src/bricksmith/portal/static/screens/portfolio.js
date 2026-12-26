@@ -20,6 +20,9 @@ const HEALTH = [["clear", "On track"], ["blocked", "Blocked"], ["slipping", "Sli
 const partsOf = (counts) => [...STATES, UNREAD].map(([kind, tone, word]) => [tone, counts[kind] || 0, word]);
 // What a count of an epic's specs leaves beside it: those given up and those whose state was not read.
 const asideOf = (c) => `${c.unread ? ` · ${c.unread} not read` : ""}${c.unchecked ? ` · tasks of ${c.unchecked} not read` : ""}${c.dropped ? ` · ${c.dropped} dropped` : ""}`;
+// Done and blocked are floors while a spec that could change them was not read; a floor of none is a dash.
+const doneOf = (c) => atLeast(c.done, c.unread) ?? "—";
+const blockedOf = (c) => atLeast(c.blocked, c.unread || c.unchecked);
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const epicHref = (id) => route("tasks", "epic:" + id);
 
@@ -74,18 +77,20 @@ function Figures({ figures: f, tag, noDates }) {
   const missing = f.unreadable ? `${f.unreadable} could not be read` : "";
   const hidden = [f.unread ? `${plural(f.unread, "spec")} not read` : "",
     f.unchecked ? `blocked tasks of ${plural(f.unchecked, "spec")} not read` : ""].filter(Boolean).join(" · ");
+  const done = atLeast(f.done, missing || f.unread);
+  const blocked = atLeast(f.blocked, missing || f.unread || f.unchecked);
   return html`<${Kpi} label="Open epics" value=${atLeast(f.epics, tag && missing) ?? "—"} text=${missing || scope} />
-    <${Kpi} label="Specs done" value=${missing && !f.total ? "—" : `${f.done} of ${f.total}`}
+    <${Kpi} label="Specs done" value=${done === null || (missing && !f.total) ? "—" : `${done} of ${f.total}`}
       text=${[missing ? "in the epics that were read" : "specs listed by the open epics", hidden].filter(Boolean).join(" · ")} />
     <${Kpi} label="Specs at risk" value=${atLeast(f.at_risk, missing || noDates || hidden) ?? "—"} tone=${f.at_risk ? "attention" : undefined}
-      text=${[f.unchecked && !f.blocked ? "blocked: not known" : `${atLeast(f.blocked, f.unchecked)} blocked`, noDates ? "slipping is not known" : `${f.slipping} slipping`, missing, hidden].filter(Boolean).join(" · ")} />`;
+      text=${[blocked === null ? "blocked: not known" : `${blocked} blocked`, noDates ? "slipping is not known" : `${f.slipping} slipping`, missing, hidden].filter(Boolean).join(" · ")} />`;
 }
 
 function Wave({ wave }) {
   return html`<li class="pf-wave" data-wave=${wave.wave}>
     <span class="pf-wave-title">${wave.wave}. ${wave.title}</span>
     <${SegBar} parts=${partsOf(wave)} height=${6} />
-    <span class="num" data-test="wave-numbers">${wave.done}/${wave.total} done${wave.blocked ? ` · ■ ${wave.blocked} blocked` : ""}${asideOf(wave)}</span></li>`;
+    <span class="num" data-test="wave-numbers">${doneOf(wave)}/${wave.total} done${wave.blocked ? ` · ■ ${blockedOf(wave)} blocked` : ""}${asideOf(wave)}</span></li>`;
 }
 
 function Detail({ row, noDates }) {
@@ -137,7 +142,7 @@ function Epic({ row, open, toggle, noDates, has, span, wide }) {
     ${wide && has.team ? html`<td class="pf-word" data-test="epic-team">${row.team}</td>` : null}
     ${wide && has.owner ? html`<td class="pf-word" data-test="epic-owner">${row.owner}</td>` : null}
     <td>${row.error ? html`<span class="ink-critical" role="alert">This epic could not be read: ${row.error}</span>` : html`<div class="pf-progress">
-      <${SegBar} parts=${partsOf(c)} /><span class="note" data-test="epic-progress">${c.done}/${c.total} done${c.blocked ? ` · ${c.blocked} blocked` : ""}${asideOf(c)}</span></div>`}</td>
+      <${SegBar} parts=${partsOf(c)} /><span class="note" data-test="epic-progress">${doneOf(c)}/${c.total} done${c.blocked ? ` · ${blockedOf(c)} blocked` : ""}${asideOf(c)}</span></div>`}</td>
     <td class="pf-dates"><span data-test="epic-dates">${row.dates ? html`<span class="num">${row.dates.start}</span> <span class="num">to ${row.dates.end}</span>` : row.error || noDates ? "Not read" : "No dates"}</span>
       ${row.target ? html`<span class="sub">epic target ${row.target}</span>` : null}
       ${!wide && row.quarter ? html`<span class="sub" data-test="epic-quarter">${row.quarter}</span>` : null}</td>

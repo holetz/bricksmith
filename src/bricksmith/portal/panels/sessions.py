@@ -110,6 +110,9 @@ class Sessions(Panel):
         text = text if found else "no session read"
         text += "".join(f" · {NAMES.get(u.source, u.source)} could not be read" for u in scanned.unread)
         text += f" · {scanned.skipped} unreadable skipped" if scanned.skipped else ""
+        if scanned.unplaced:
+            noun = "transcript" if scanned.unplaced == 1 else "transcripts"
+            text += f" · {scanned.unplaced} {noun} with no working folder left out"
         state = "running" if active else "unknown" if scanned.partial else "ok"
         return Summary(state, text=text, source=self.source)
 
@@ -119,13 +122,14 @@ class Sessions(Panel):
 
     @staticmethod
     def list(ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
-        """Return the sessions, the count per state, the sources not read and how many entries were skipped."""
+        """Return the sessions, the count per state, the sources not read and the counts skipped and unplaced."""
         found, where = read_all(ctx)
         counts = {state: sum(1 for s in found.sessions if s.state == state) for state in ("active", "idle", "ended")}
         return {
             "sessions": [s.payload() for s in found.sessions],
             "counts": counts,
             "skipped": found.skipped,
+            "unplaced": found.unplaced,
             "unread": [
                 {"source": u.source, "title": NAMES.get(u.source, u.source), "reason": u.reason} for u in found.unread
             ],

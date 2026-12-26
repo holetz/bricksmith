@@ -130,6 +130,12 @@ deliveries that carry a creation day; below 5 of them there is no median. The tw
 (`cq specs activity --since <instant> --kind archive` and `cq specs list --phase all --full`). A cut activity read, or an
 archived spec whose outcome cannot be read, makes the count a floor (*at least*).
 
+A count of done or blocked specs is written *at least* while a spec that could change it was not read (its state, or for
+*blocked* its tasks, or the epic itself); where none was found among those read, a dash or *not known* takes its place.
+This holds on Portfolio, the Gantt and the epic page. On the Gantt, the bar of a spec that an epic lists takes that
+epic's verdict, so an archived spec whose pull request is not merged is not *Done*; a spec that no epic lists is *Done*
+once archived.
+
 A row shows the team, owner and target quarter that the epic has, and nothing where it has none. Its next step is the
 first open spec of the epic that waits for nothing. The team and owner filters appear when at least two values exist,
 and grouping by quarter when an epic has a target date. In a narrow window these fold into the other cells.
@@ -331,7 +337,9 @@ The **Support** section holds these screens, which need no workspace, and **Abou
 - **About** lists the project the portal serves and the bricksmith and Python that run it.
 
 **Agent sessions** (section Development) shows the figures of the listed sessions, one tile per worktree with its latest
-session, a table filtered by state and harness, and the chosen session with its resume command. It only reads. A source
+session, a table filtered by state and harness, and the chosen session with its resume command. It only reads. A session
+started in a subfolder of the project or of one of its worktrees is listed too. A Claude Code transcript that may be of
+such a subfolder and names no working folder is left out and counted, so the counts read *at least*. A source
 that cannot be read (Claude Code, OpenCode or the list of git worktrees) is named with the reason, the counts of the other become *at least*, and the
 panel is `unknown` unless a session is active; *No agent sessions found* means that every source answered.
 With no session of this project the panel does not count in the state of the tray, the bell or Home.

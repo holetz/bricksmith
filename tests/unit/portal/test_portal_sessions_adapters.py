@@ -297,3 +297,158 @@ def test_opencode_resume_quotes_a_directory_with_spaces_and_shell_syntax(tmp_pat
     make_db(db, [("s 1", None, str(root), "T", 0, 0, 0, 0, 0, 0, int(time.time() * 1000), None)])
     (session,) = OpenCode(db).read([root]).sessions
     assert shlex.split(session.resume) == ["cd", str(root), "&&", "opencode", "--session", "s 1"]
+
+
+def transcript(home: Path, start: Path | str, sid: str, *cwds: str | None, head: Sequence[str] = ()) -> Path:
+    """Write a transcript as Claude Code does, in the folder of the directory it was started in.
+
+    The first lines name no folder (queue operations, the snapshot of the files); every turn then names the folder it
+    ran in, which a ``cd`` changes.
+    """
+    folder = home / "projects" / encode(Path(start))
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = [
+        *head,
+        json.dumps({"type": "queue-operation", "operation": "enqueue", "sessionId": sid}),
+        json.dumps({"type": "file-history-snapshot", "messageId": "m0", "snapshot": {"trackedFileBackups": {}}}),
+    ]
+    lines += [
+        json.dumps({"parentUuid": None, "isSidechain": False, "type": "user", "cwd": cwd, "sessionId": sid,
+                    "gitBranch": "main", "timestamp": f"2026-12-05T10:0{n}:00Z"})
+        for n, cwd in enumerate(cwds or (str(start),))
+        if cwd is not None
+    ]  # fmt: skip
+    path = folder / f"{sid}.jsonl"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def places(tmp_path: Path) -> tuple[Path, Path]:
+    """A store and a project root, resolved as ``roots()`` gives it."""
+    base = tmp_path.resolve()
+    (base / "a" / "proj" / "sub").mkdir(parents=True)
+    return base / "home", base / "a" / "proj"
+
+
+def listed(result: Scan) -> dict[str, str]:
+    assert len({s.id for s in result.sessions}) == len(result.sessions)
+    return {s.id: s.directory for s in result.sessions}
+
+
+def test_claude_lists_a_session_started_in_a_subfolder(places: tuple[Path, Path]) -> None:
+    home, root = places
+    transcript(home, root / "sub", "below")
+    transcript(home, root / "sub" / "deep" / "er", "deeper")
+    result = Claude(home).read([root])
+    assert listed(result) == {"below": str(root / "sub"), "deeper": str(root / "sub" / "deep" / "er")}
+    assert (result.skipped, result.unplaced, result.partial) == (0, 0, False)
+    (below,) = [s for s in result.sessions if s.id == "below"]
+    assert shlex.split(below.resume) == ["cd", str(root / "sub"), "&&", "claude", "--resume", "below"]
+
+
+@pytest.mark.parametrize("neighbour", ["proj-x", "proj.x", "proj sub", "proj_old", "proj2", "pro"])
+def test_claude_leaves_a_neighbour_project_alone(places: tuple[Path, Path], neighbour: str) -> None:
+    home, root = places
+    other = root.parent / neighbour
+    transcript(home, other, "theirs", head=["{cut"])
+    transcript(home, other / "sub", "theirs-below")
+    result = Claude(home).read([root])
+    assert (result.sessions, result.skipped, result.unplaced, result.unread) == ([], 0, 0, [])
+
+
+def test_claude_places_a_session_by_the_folder_it_started_and_is_in(places: tuple[Path, Path]) -> None:
+    home, root = places
+    other = str(root.parent / "proj-x")
+    transcript(home, other, "came-in", other, str(root / "sub"))
+    transcript(home, root / "sub", "went-out", str(root / "sub"), other)
+    transcript(home, root / "sub", "moved", str(root / "sub"), str(root))
+    assert listed(Claude(home).read([root])) == {"moved": str(root)}
+
+
+def test_claude_resolves_dots_links_and_slashes_of_a_written_folder(places: tuple[Path, Path]) -> None:
+    home, root = places
+    outside = root.parent / "outside"
+    outside.mkdir()
+    (root / "link-out").symlink_to(outside)
+    (root.parent / "link-in").symlink_to(root / "sub")
+    store = root / "sub"  # the folder the transcripts are filed under
+    transcript(home, store, "dots-out", f"{root}/sub/../../outside")
+    transcript(home, store, "link-out", f"{root}/link-out")
+    transcript(home, store, "relative", "sub")
+    transcript(home, store, "dots-in", f"{root}/other/../sub")
+    transcript(home, store, "link-in", str(root.parent / "link-in"))
+    transcript(home, store, "slash", f"{root}/sub/")
+    result = Claude(home).read([root])
+    assert listed(result) == dict.fromkeys(("dots-in", "link-in", "slash"), str(root / "sub"))
+    assert result.unplaced == 1  # the relative one names no folder
+
+
+def test_claude_lists_each_session_once_over_nested_roots(places: tuple[Path, Path]) -> None:
+    home, root = places
+    worktree = root / ".worktrees" / "slot-1"
+    transcript(home, root, "main")
+    transcript(home, worktree, "slot")
+    transcript(home, worktree / "src", "slot-below")
+    transcript(home, root / "sub", "below")
+    result = Claude(home).read([root, worktree, root / "sub"])
+    assert listed(result) == {
+        "main": str(root), "slot": str(worktree), "slot-below": str(worktree / "src"), "below": str(root / "sub")
+    }  # fmt: skip
+
+
+def test_claude_lists_a_session_filed_twice_once_with_its_latest_copy(places: tuple[Path, Path]) -> None:
+    home, root = places
+    transcript(home, root, "same")
+    transcript(home, root / "sub", "same", str(root / "sub"), str(root / "sub"))
+    assert listed(Claude(home).read([root])) == {"same": str(root / "sub")}
+
+
+def test_claude_counts_a_transcript_below_that_names_no_folder(
+    places: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, root = places
+    transcript(home, root / "sub", "silent", None)
+    transcript(home, root / "sub", "empty").write_text("")
+    transcript(home, root / "sub", "half", None, head=["{cut"])
+    transcript(home, root / "sub", "closed")
+    transcript(home, root / "sub", "late", head=["{cut"])
+    opened = Path.open
+
+    def guarded(self: Path, *args: object, **kwargs: object) -> object:
+        if self.name == "closed.jsonl":
+            raise PermissionError(13, "Permission denied", str(self))
+        return opened(self, *args, **kwargs)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(Path, "open", guarded)
+    result = Claude(home).read([root])
+    assert listed(result) == {"late": str(root / "sub")}  # no fallback to the root for the others
+    assert result.unplaced == 2  # silent, empty
+    assert result.skipped == 3  # closed, half, and the broken line of the one listed
+    assert result.partial
+
+
+def test_claude_reads_every_folder_below(places: tuple[Path, Path]) -> None:
+    home, root = places
+    for n in range(120):
+        transcript(home, root / f"part-{n}", f"s{n}")
+    assert len(Claude(home).read([root]).sessions) == 120
+
+
+def test_claude_names_no_path_of_a_folder_below_it_cannot_list(
+    places: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, root = places
+    transcript(home, root, "own")
+    theirs = transcript(home, root.parent / "proj-secret", "theirs").parent
+    listed_dir = Path.iterdir
+
+    def guarded(self: Path) -> Iterator[Path]:
+        if self == theirs:
+            raise PermissionError(13, "Permission denied", str(self))
+        return listed_dir(self)
+
+    monkeypatch.setattr(Path, "iterdir", guarded)
+    result = Claude(home).read([root])
+    assert [s.id for s in result.sessions] == ["own"]
+    assert [(u.source, u.reason) for u in result.unread] == [("claude", "permission denied; ask the owner for access")]

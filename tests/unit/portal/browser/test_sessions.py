@@ -237,3 +237,26 @@ def test_worktrees_that_could_not_be_listed_are_said_and_the_sessions_stay(page:
     assert violations(page.page) == []
     page.shot("sessions-worktrees-unread")
     assert page.console == []
+
+
+@pytest.mark.parametrize("seed_bank", [{**NONE, "unplaced": 2}], indirect=True)
+def test_transcripts_left_out_are_not_no_session(page: Page) -> None:
+    page.sign_in("#/sessions")
+    screen = page.page.locator("[data-test=sessions]")
+    expect(screen).to_contain_text("No session was read: 2 transcripts with no working folder left out.")
+    expect(screen).not_to_contain_text("No agent sessions found")
+    assert violations(page.page) == []
+    page.shot("sessions-unplaced-empty")
+    assert page.console == []
+
+
+@pytest.mark.parametrize("seed_bank", [{"skipped": 0, "unplaced": 1}], indirect=True)
+def test_the_figures_beside_a_transcript_left_out_are_floors(page: Page) -> None:
+    page.sign_in("#/sessions")
+    expect(page.page.locator("[data-test=counts]")).to_have_text(
+        "5 of 5 sessions · 1 transcript with no working folder left out"
+    )
+    expect(page.page.locator("[data-test=figures] .kpi").nth(0)).to_contain_text("at least 2")
+    assert violations(page.page) == []
+    page.shot("sessions-unplaced")
+    assert page.console == []

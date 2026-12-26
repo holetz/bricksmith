@@ -57,8 +57,12 @@ const statusOf = (b) => [STATES[b.state], b.critical ? "critical path" : "", b.s
 const barWords = (b) => `${STATES[b.state]}${b.critical ? " ◆ critical" : ""}${b.slip_days ? ` +${b.slip_days}d` : ""}`;
 
 // What stands under an epic's name: its counts, and the word the Portfolio and the epic's own screen give it.
-const noteOf = (group) => (group.counts ? `${plural(group.counts.total, "spec")} · ${group.counts.done} done · ${group.health.label}`
-  : plural(group.specs.length, "spec"));
+const noteOf = (group) => {
+  const c = group.counts;
+  if (!c) return plural(group.specs.length, "spec");
+  const done = atLeast(c.done, c.unread);
+  return `${plural(c.total, "spec")} · ${done === null ? "done: not known" : `${done} done`} · ${group.health.label}`;
+};
 
 function Names({ rows, height, closed, toggle }) {
   return html`<div class="gantt-names"><div class="gantt-names-head">Epic and specs</div>
@@ -99,7 +103,9 @@ function EpicBar({ row, x, chart }) {
   const span = group.span;
   const c = group.counts;
   const share = c && c.total ? c.done / c.total : 0;
-  const words = c && c.total ? `${Math.round(share * 100)}% done` : "";
+  // with a spec not read the share is a floor, and a floor of none is not said
+  const percent = c && c.total ? atLeast(Math.round(share * 100), c.unread) : null;
+  const words = percent === null ? "" : `${percent}% done`;
   const x1 = span ? x(parse(span.start)) : 0;
   const w = span ? Math.max(6, x(parse(span.end) + DAY) - x1) : 0;
   const after = x1 + w + width(words) + 14 <= chart;
@@ -183,9 +189,10 @@ const names = (list, why) => (list.length
 function Figures({ data }) {
   const late = data.bars.filter((b) => b.slip_days && !["done", "dropped"].includes(b.state));
   const blocked = data.bars.filter((b) => b.state === "blocked");
-  // what a spec of an unread epic waits on is not known, nor which spec of unread tasks is blocked
-  const why = [data.unreadable.length ? "an epic could not be read" : "", data.tasks_unread ? "tasks were not all read" : ""]
-    .filter(Boolean).join(" and ");
+  // what a spec of an unread epic or a spec not read waits on is not known, nor which spec of unread tasks is blocked
+  const counts = data.groups.map((g) => g.counts);
+  const why = [data.unreadable.length ? "an epic could not be read" : "", counts.some((c) => c.unread) ? "a spec was not read" : "",
+    data.tasks_unread || counts.some((c) => c.unchecked) ? "tasks were not all read" : ""].filter(Boolean).join(" and ");
   return html`<${KpiRow} data-test="gantt-figures">
     <${Kpi} label="Slipping specs on the calendar" value=${late.length} tone=${late.length ? "critical" : undefined} text=${names(late)} />
     <${Kpi} label="Blocked specs on the calendar" value=${atLeast(blocked.length, why) ?? "—"} tone=${blocked.length ? "critical" : undefined} text=${names(blocked, why && `not known while ${why}`)} />
