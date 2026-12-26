@@ -675,9 +675,11 @@ pass `--triage FILE` when the proposals need the question and the corrected SQL.
 for every agent ([one pass](genie-runbooks.md#one-pass-over-every-agent)).
 
 **Lines of the log that cannot be read.** When the command reads the triage log, the JSON holds `unread_lines`, and the
-text says the number when it is not zero: a proposal or a backlog count may then miss a triage, or keep one that a later
-line replaced. The exit code does not change. The `feedback` usage table is built without those lines, with a warning in
-the task's log.
+text output starts with the number when it is not zero. A triage on an unread line counts as absent: a proposal may be
+missing, or be one that such a line replaced, and the count of thumbs-down not triaged can be too high. The number of
+unread lines sets no exit code by itself, but with `--max-age-days` a thumbs-down older than the limit whose triage is
+only on unread lines makes the command exit 4. The `feedback` usage table is built without those lines, with a warning
+in the task's log.
 
 ## Monitor answer quality and drift
 
