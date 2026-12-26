@@ -140,6 +140,22 @@ def _started(spec: SpecSummary) -> bool:
     return spec.stage in ("executing", "blocked", "built") or bool(spec.checked or spec.blocked)
 
 
+def _ready(members: list[dict[str, Any]], said: int) -> dict[str, Any]:
+    """Return how many members are ready to start, never counting one that is dropped or was not read.
+
+    ``said`` is the work source's figure. It stands when the members bear it out; a lower one stands too, as the
+    source also knows what a human step holds. A higher one counts a member that is not ready: the members are
+    counted instead, as a floor.
+    """
+    candidates = [
+        m for m in members
+        if m["kind"] in ("open", "building") and not m["waiting_on"] and m["status"] not in ("not-ready", "waiting")
+    ]  # fmt: skip
+    known = sum(1 for m in candidates if not m["tasks_unread"])
+    partial = said > known or known < len(candidates) or any(m["kind"] == "unread" for m in members)
+    return {"ready": min(said, known), **({"ready_partial": True} if partial else {})}
+
+
 def _local_only(run: Run) -> Run:
     """Return ``run`` behind the App-mode refusal."""
 
@@ -471,7 +487,7 @@ class Tasks(Panel):
         kinds = [m["kind"] for m in members]
         gone = {m["label"] for m in members if m["kind"] == "dropped"}
         dropped = len(gone)
-        unchecked = sum(1 for m in members if m["tasks_unread"] and m["kind"] in ("open", "building"))
+        unchecked = sum(1 for m in members if m["tasks_unread"] and m["kind"] in ("open", "building", "unmerged"))
         partial = failed or "unread" in kinds or any(m["tasks_unread"] for m in members)
         return (Partial if partial else dict)({
             "id": found.summary.id, "title": found.summary.title, "stage": found.summary.stage,
@@ -479,7 +495,7 @@ class Tasks(Panel):
             "waves": list(found.groups), "members": members,
             "edges": [{"from": a, "to": m["label"]} for m in members for a in m["after"]],
             "progress": {"done": progress.done, "total": len(members) - dropped, "blocked": kinds.count("blocked"),
-                         "ready": progress.ready, "dropped": dropped, "unread": kinds.count("unread"),
+                         **_ready(members, progress.ready), "dropped": dropped, "unread": kinds.count("unread"),
                          **({"unchecked": unchecked} if unchecked else {})},
             "critical_path": [label for label in found.critical_path if label not in gone],
             "cli": f"{CQ} status {found.summary.id} --json",

@@ -103,6 +103,8 @@ def _figures(
     kinds = [kind for kind, _, _ in members.values()]
     unchecked = sum(1 for _, _, missed in members.values() if missed)
     found = {"unchecked": unchecked} if unchecked else {}  # specs whose blocked tasks were not read
+    if unmerged := kinds.count("unmerged"):
+        found["unmerged"] = unmerged
     return found | {
         "epics": len(rows),
         "unreadable": unreadable,
@@ -131,9 +133,9 @@ def _next_step(members: list[EpicMember]) -> tuple[dict[str, Any] | None, bool, 
     """
     opened = [(m, kind) for m in members if (kind := kind_of(m)) not in ("done", "dropped")]
     for m, kind in opened:
-        if kind != "unread" and not m.tasks_unread and not blocked(m):
+        if kind != "unread" and not m.tasks_unread and not blocked(m) and not m.waiting_on:
             return {"label": m.label, "title": m.title, "spec": m.spec}, False, False
-    unread = any(kind == "unread" or (m.tasks_unread and not blocked(m)) for m, kind in opened)
+    unread = any(kind == "unread" or (m.tasks_unread and not blocked(m) and not m.waiting_on) for m, kind in opened)
     return None, bool(opened) and not unread, unread
 
 
@@ -141,7 +143,7 @@ def _mix(members: list[EpicMember]) -> dict[str, int]:
     mix: dict[str, int] = {}
     for m in members:
         kind = kind_of(m)
-        word = {"dropped": "dropped", "unread": "not read"}.get(kind) or m.stage or "unknown"
+        word = {"dropped": "dropped", "unread": "not read", "unmerged": "not merged"}.get(kind) or m.stage or "unknown"
         mix[word] = mix.get(word, 0) + 1
     return mix
 
@@ -252,7 +254,7 @@ class Portfolio(Panel):
             seen[m.spec or f"{summary.id}:{m.label}"] = (
                 kind,
                 kind not in ("done", "dropped") and (m.spec or "") in slips,
-                bool(m.tasks_unread) and kind in ("open", "building"),
+                bool(m.tasks_unread) and kind in ("open", "building", "unmerged"),
             )
         counts, dates, today = counts_of(members), dates_of(summary.id, members, schedule), self._today()
         step, all_waiting, next_unread = _next_step(list(epic.members))  # the epic's, whatever tag filters the row
@@ -276,9 +278,12 @@ class Portfolio(Panel):
         tagged: set[str] | None,
         bars: Mapping[str, ScheduleNode],
         schedule: Schedule,
-    ) -> tuple[list[dict[str, Any]], dict[str, str], list[str]]:
-        """Return the epics that have a bar, the state of each member and the ids of the epics that did not read."""
-        groups, kinds, unreadable = [], {}, []
+    ) -> tuple[list[dict[str, Any]], dict[str, str], list[str], str]:
+        """Return the epics that have a bar, the state of each member and the ids of the epics that did not read.
+
+        The text says why the tasks of a member of those epics were not read, ``""`` when all were.
+        """
+        groups, kinds, unreadable, missed = [], {}, [], ""
         for summary in epics:
             try:
                 epic = self.work(ctx).epic(summary.id)
@@ -290,13 +295,15 @@ class Portfolio(Panel):
             shown = [m.spec for m in members if m.spec in bars]
             if not shown and summary.id not in bars:
                 continue
+            # an unmerged member is archived: its unread tasks are on no row of the open specs
+            missed = missed or next((m.tasks_unread for m in members if m.tasks_unread), "")
             node = bars.get(summary.id)
             groups.append({
                 "id": summary.id, "title": summary.title or epic.summary.title, "rank": summary.rank,
                 "bars": shown, "counts": counts_of(members), "own": node is not None,
                 "health": epic_health(summary.id, members, schedule, self._today()),
             })  # fmt: skip
-        return groups, kinds, unreadable
+        return groups, kinds, unreadable, missed
 
     def _tagged(self, ctx: PortalContext, tag: str) -> set[str] | None:
         if not tag:
@@ -405,7 +412,7 @@ class Portfolio(Panel):
             opened = self._open_epics(ctx)
             rows = work.specs()
             stages = {s.id: "blocked" if s.stuck else s.stage for s in rows}
-            uncounted = any(s.tasks_unread for s in rows if s.phase == "plans")
+            uncounted = next((s.tasks_unread for s in rows if s.phase == "plans" and s.tasks_unread), "")
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
             refuse_read(error)
         nodes = [
@@ -429,7 +436,9 @@ class Portfolio(Panel):
         bar_ids = {b["id"] for b in bars}
         drawn = {n.id: n for n in nodes if n.id in bar_ids}
         within = opened if chosen is None else [chosen.summary]
-        groups, kinds, unreadable = self._groups(ctx, within, tagged, drawn, schedule) if bars else ([], {}, [])
+        found = self._groups(ctx, within, tagged, drawn, schedule) if bars else ([], {}, [], "")
+        groups, kinds, unreadable, missed = found
+        uncounted = uncounted or missed
         targets = {n.id: day(n.target) for n in schedule.nodes}
         for bar in bars:
             bar["state"] = _bar_state(bar, stages.get(bar["id"]), kinds)
@@ -447,7 +456,7 @@ class Portfolio(Panel):
             "zoom": zoom, "epics": [{"id": e.id, "title": e.title} for e in opened],
             "filters": {"epic": epic_id, "tag": tag}, "reason": _empty_reason(schedule, bars),
             "dates_unread": schedule.unread,
-            **({"tasks_unread": next(s.tasks_unread for s in rows if s.tasks_unread)} if uncounted else {}),
+            **({"tasks_unread": uncounted} if uncounted else {}),
             "cli": f"{CQ} schedule --all --json",
         })  # fmt: skip
 

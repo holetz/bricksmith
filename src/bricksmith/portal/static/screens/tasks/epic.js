@@ -2,7 +2,7 @@
 // member in focus at the side and the graph of what waits on what.
 import {
   html, useState, useRef, useLayoutEffect, useResource, ResourceView, PageHead, Card, Split, KpiRow, Kpi, SegBar, Table, Tag, CodeBlock, Behind,
-  plural, route, atLeast,
+  plural, route, atLeast, said,
 } from "/static/js/kit.js";
 import { Markdown } from "./markdown.js";
 import { read, viewHref, StageTag, NotRead, capital, Progress, ageWord, ageTitle } from "./detail.js";
@@ -36,19 +36,38 @@ function wavesOf(epic) {
 
 const BUILDING = ["approved", "executing"];
 // The server classifies; only a member it calls blocked for a wait is told apart here.
-const kindOf = (m) => (m.kind === "dropped" || m.kind === "unread" ? m.kind
+const ASIDE = ["dropped", "unread", "unmerged"];  // the server's word stands: none of these is done or blocked
+const kindOf = (m) => (ASIDE.includes(m.kind) ? m.kind
   : m.done ? "done" : m.blocked ? "blocked" : BUILDING.includes(m.stage) ? "building" : "open");
 const partOf = (members) => members.filter((m) => m.kind !== "dropped");
-const wordOf = (m) => (m.kind === "dropped" ? "Dropped" : m.kind === "unread" ? "Not read" : m.done ? "Done" : m.blocked ? "Blocked" : "");
-const partsOf = (members) => [["ok", "done", "done"], ["accent", "building", "building"], ["pale", "open", "not started"], ["critical", "blocked", "blocked"],
-  ["neutral", "unread", "not read"]]
-  .map(([tone, kind, word]) => [tone, members.filter((m) => kindOf(m) === kind).length, word]);
+const ASIDE_WORDS = { dropped: "Dropped", unread: "Not read", unmerged: "Not merged" };
+const wordOf = (m) => ASIDE_WORDS[m.kind] || (m.done ? "Done" : m.blocked ? "Blocked" : "");
 
 // A member whose blocked tasks were not read, though its state was.
-const uncheckedOf = (members) => members.filter((m) => m.tasks_unread && (m.kind === "open" || m.kind === "building")).length;
+const uncheckedOf = (members) => members.filter((m) => m.tasks_unread && ["open", "building", "unmerged"].includes(m.kind)).length;
+
+// The counts of a bar: [tone, members, word, label]. A floor counts only what is certain: a member whose blocked tasks
+// were not read may be blocked, so it is not surely building or not started.
+function partsOf(members) {
+  const unread = members.filter((m) => m.kind === "unread").length, unchecked = uncheckedOf(members);
+  return [["ok", "done", "done"], ["accent", "building", "building"], ["pale", "open", "not started"], ["critical", "blocked", "blocked"],
+    ["attention", "unmerged", "not merged"], ["neutral", "unread", "not read"]].map(([tone, kind, word]) => {
+    const of = members.filter((m) => kindOf(m) === kind);
+    const n = of.length;
+    let label;
+    if (kind === "done") label = said(n, unread, word);
+    else if (kind === "blocked") label = n ? said(n, unread + unchecked, word) : undefined;
+    else if ((kind === "building" || kind === "open") && n) {
+      const sure = of.filter((m) => !m.tasks_unread).length;
+      label = said(sure, unread || sure < n, word);
+    }
+    return [tone, n, word, label];
+  });
+}
 
 function MemberTag({ m }) {
   if (m.kind === "dropped" || m.kind === "unread") return html`<${Tag}>${wordOf(m)}<//>`;
+  if (m.kind === "unmerged") return html`<${Tag} tone="attention">${wordOf(m)}<//>`;
   if (m.done) return html`<${Tag} tone="ok">Done<//>`;
   if (m.blocked) return html`<${Tag} tone="critical">Blocked<//>`;
   return html`<${StageTag} stage=${m.stage || m.status} />`;
@@ -73,15 +92,14 @@ function Wave({ wave, open, toggle, focus, setFocus }) {
   const listed = partOf(wave.members).length, dropped = wave.members.length - listed;
   // done and blocked are floors while a member that could change them was not read
   const unread = wave.members.filter((m) => m.kind === "unread").length, unchecked = uncheckedOf(wave.members);
-  const rest = [...parts.filter(([, n, word]) => n && word !== "done")
-    .map(([, n, word]) => `${word === "blocked" ? atLeast(n, unread + unchecked) : n} ${word}`),
+  const rest = [...parts.filter(([, n, word]) => n && word !== "done").map(([, n, word, label]) => label ?? `${n} ${word}`),
     ...(unchecked ? [`tasks of ${unchecked} not read`] : []),
     ...(dropped ? [`${dropped} dropped`] : [])].join(" · ");
   return html`<tbody data-wave=${wave.n}><tr class="wave"><th colspan="7" scope="rowgroup"><button type="button" aria-expanded=${open} onClick=${toggle}>
       <span class="caret" aria-hidden="true">${open ? "▾" : "▸"}</span>
       <span class="wave-name"><span>${wave.n ? `WAVE ${two(wave.n)}` : "NO WAVE"}</span><strong>${wave.title}</strong></span>
-      <span class="wave-bar"><${SegBar} parts=${parts} height=${6} /><span>${atLeast(done, unread) ?? "—"} of ${plural(listed, "spec")}</span></span>
-      <span class="wave-rest">${rest || "all done"}</span></button></th></tr>
+      <span class="wave-bar"><${SegBar} parts=${parts} height=${6} empty="no specs" /><span>${listed ? `${atLeast(done, unread) ?? "—"} of ${plural(listed, "spec")}` : "no specs"}</span></span>
+      <span class="wave-rest">${rest || (listed ? "all done" : "")}</span></button></th></tr>
     ${open ? wave.members.map((m) => html`<tr class=${"member" + (m.label === focus ? " selected" : "")} data-member=${m.label} key=${m.label}>
       <td>${m.spec ? html`<a href=${viewHref("spec:" + m.spec)} aria-label=${`Open #${m.spec}`}><code>${m.spec}</code></a>` : html`<code>${m.label}</code>`}</td>
       <td><button type="button" class="member-pick" aria-pressed=${m.label === focus} title=${m.title} onClick=${() => setFocus(m.label)}>${m.title}</button></td>
@@ -257,7 +275,7 @@ function EpicGraph({ epic, waves }) {
         <rect x=${p.x} y=${p.y} width=${g.w} height=${g.h} rx="8" />
         <text x=${p.x + 10} y=${p.y + 18} class="node-label">${m.label}${m.spec ? ` · #${m.spec}` : ""}</text>
         ${twoLines(m.title, chars).map((line, i) => html`<text x=${p.x + 10} y=${p.y + 35 + i * 15}>${line}</text>`)}
-        <text x=${p.x + 10} y=${p.y + 66} class="node-stage">${m.kind === "dropped" ? "dropped" : m.kind === "unread" ? "not read" : m.blocked ? "■ blocked" : m.done ? "✓ done" : m.stage || m.status || ""}</text>
+        <text x=${p.x + 10} y=${p.y + 66} class="node-stage">${ASIDE.includes(m.kind) ? ASIDE_WORDS[m.kind].toLowerCase() : m.blocked ? "■ blocked" : m.done ? "✓ done" : m.stage || m.status || ""}</text>
       </g>`;
       return m.spec ? html`<a href=${viewHref("spec:" + m.spec)}>${node}</a>` : node;
     })}
@@ -292,6 +310,7 @@ function Figures({ epic: e, waves, stale }) {
   const closed = waves.filter((w) => partOf(w.members).length && partOf(w.members).every((m) => m.done)).length;
   const waiting = e.members.filter((m) => m.waits);
   const { done, total, ready } = e.progress;
+  const readyFloor = atLeast(ready, e.progress.ready_partial);
   const blocked = blockedIn(e);
   const hidden = hiddenIn(e);
   const floor = atLeast(blocked, hidden);
@@ -304,7 +323,7 @@ function Figures({ epic: e, waves, stale }) {
   return html`<${KpiRow} data-test="progress">
     <${Kpi} label="Specs done" value=${specsDone === null ? "—" : `${specsDone} of ${total}`}
       text=${unread ? `${plural(unread, "spec")} not read` : undefined}><${SegBar} parts=${partsOf(e.members)} /><//>
-    <${Kpi} label="Waves done" value=${wavesDone === null ? "—" : `${wavesDone} of ${waves.length}`} text=${`${floor === null ? "blocked: not known" : `${floor} blocked`} · ${ready} ready to start`} />
+    <${Kpi} label="Waves done" value=${wavesDone === null ? "—" : `${wavesDone} of ${waves.length}`} text=${`${floor === null ? "blocked: not known" : `${floor} blocked`} · ${readyFloor === null ? "ready to start: not known" : `${readyFloor} ready to start`}`} />
     ${e.critical_path.length ? html`<${Kpi} label="Critical path" value=${plural(e.critical_path.length, "spec")} text=${e.critical_path.join(" → ")} />` : null}
     <div class=${"kpi" + (waiting.length ? " kpi-waits" : "")} data-test="epic-waits"><span class="kpi-label">Waiting for you</span>
       <span class="kpi-value">${known === null ? "Not known" : `${known} ${waiting.length === 1 ? "decision" : "decisions"}`}</span>

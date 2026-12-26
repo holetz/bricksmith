@@ -560,3 +560,32 @@ def test_a_refresh_in_the_background_drops_an_answer_it_may_not_keep() -> None:
     assert cache.get(key, lambda: "v1", lambda: "old", whole) == ("old", "miss")
     assert cache.get(key, lambda: "v2", lambda: "partial", whole) == ("old", "stale")
     assert cache.get(key, lambda: "v2", lambda: "new", whole) == ("new", "miss")
+
+
+@pytest.mark.parametrize(
+    ("third", "fourth", "said", "found"),
+    [
+        ({"status": "open"}, {"status": "open"}, 3, (3, False)),
+        ({"status": "open"}, {"status": "open"}, 2, (2, False)),  # the source also knows what a human step holds
+        ({"status": "dropped"}, {"status": "unverified"}, 3, (1, True)),
+        ({"status": "dropped"}, {"status": "open"}, 3, (2, True)),
+        ({"status": "unverified"}, {"status": "open"}, 2, (2, True)),
+        ({"status": "open", "tasks_unread": "work-timeout"}, {"status": "open"}, 3, (2, True)),
+        ({"status": "unmerged"}, {"status": "not-ready"}, 3, (1, True)),
+    ],
+)
+def test_ready_to_start_never_counts_a_member_that_is_dropped_or_not_read(
+    tmp_path: Path, third: dict[str, str], fourth: dict[str, str], said: int, found: tuple[int, bool]
+) -> None:
+    class Ready(FakeWork):
+        def epic(self, spec_id: str) -> Epic:
+            epic = super().epic(spec_id)
+            first = EpicMember("S1", "Board screen", spec="11", status="ready", stage="ready")
+            more = tuple(
+                EpicMember(f"S{n}", "More", spec=str(10 + n), stage="ready", **extra)  # type: ignore[arg-type]
+                for n, extra in ((2, third), (3, fourth))
+            )
+            return replace(epic, members=(first, *more), progress=Progress(total=3, ready=said))
+
+    progress = Tasks(Ready()).epic(_ctx(tmp_path), {"id": "10"})["progress"]  # type: ignore[arg-type]
+    assert (progress["ready"], progress.get("ready_partial", False)) == found

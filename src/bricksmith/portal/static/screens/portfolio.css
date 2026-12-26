@@ -47,6 +47,7 @@
 .swatch-building { background: var(--primary); }
 .swatch-open { background: var(--accent-pale); }
 .swatch-blocked { background: var(--fill-critical); }
+.swatch-unmerged { background: var(--fill-attention); }
 .swatch-dropped, .swatch-unread { background: var(--control); }
 .swatch-epic-done, .swatch-epic-rest { width: 22px; height: 8px; }
 .swatch-epic-done { background: var(--primary); }
@@ -78,6 +79,7 @@
 .gantt .state-building .bar-inside { fill: var(--on-primary); }
 .gantt .state-blocked .bar-shape { fill: var(--fill-critical); }
 .gantt .state-open .bar-shape { fill: var(--accent-pale); }
+.gantt .state-unmerged .bar-shape { fill: var(--fill-attention); }
 .gantt .state-dropped .bar-shape, .gantt .state-unread .bar-shape { fill: var(--control); }
 .gantt .critical .bar-shape, .gantt .epic-bar.critical .epic-track { stroke: var(--text); stroke-width: 2.5; }
 .gantt .epic-track, .swatch-epic-rest { fill: var(--design-content-pressed); background: var(--design-content-pressed); }
