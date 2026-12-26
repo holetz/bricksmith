@@ -357,6 +357,16 @@ such a subfolder and names no working folder is left out and counted, so the cou
 that cannot be read (Claude Code, OpenCode or the list of git worktrees) is named with the reason, the counts of the other become *at least*, and the
 panel is `unknown` unless a session is active; *No agent sessions found* means that every source answered.
 With no session of this project the panel does not count in the state of the tray, the bell or Home.
+A Claude Code session belongs here by the folder its transcript names, so sessions from before the project was moved are
+not listed, even when their transcripts came along: nothing says that another folder is the same project. A transcript
+left out this way is counted, as *N transcripts of another folder left out*; so is one that starts in a folder of the
+project and ends outside it, or the reverse from a folder whose transcripts look the same. It was read, so no count reads
+*at least* for it. That is said only when it is proved: when a line that cannot be read, after the last folder named (or
+before the first one, for a transcript filed below a folder of the project), may be what puts the session in the
+project, it counts as unreadable instead, and the counts read *at least*.
+A transcript that has not changed is not read again while the portal runs, and one that grew is read from where it
+stopped; nothing of it is written to disk. The first reading after the portal starts reads every transcript of the
+project's sessions.
 The detail of a Claude Code session gives the tokens in its context at the last reply (request and answer), or why they
 are not known: no reply yet, a compaction since, or a later line that could not be read. OpenCode keeps totals only, so
 nothing about context shows for its sessions.

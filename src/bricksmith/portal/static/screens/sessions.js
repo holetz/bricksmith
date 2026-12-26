@@ -30,10 +30,13 @@ const rootOf = (directory, roots) => roots
 
 // The transcripts left out because they name no working folder; empty when none was.
 const unplaced = (d) => (d.unplaced ? `${plural(d.unplaced, "transcript")} with no working folder left out` : "");
+// The transcripts left out as of another folder: they were read, so no count is a floor because of them.
+const elsewhere = (d) => (d.elsewhere ? `${plural(d.elsewhere, "transcript")} of another folder left out` : "");
 // Why nothing is listed although not everything was placed.
 const leftOut = (d) => [
   d.skipped ? `${plural(d.skipped, "entry", "entries")} could not be read` : "",
   unplaced(d),
+  elsewhere(d),
 ].filter(Boolean).join(" · ");
 
 const State = ({ state }) => html`<${Tag} tone=${TONES[state] || "neutral"}>${WORDS[state] || state}<//>`;
@@ -142,7 +145,7 @@ function Screen({ data }) {
             ["idle", "Idle", count(data.counts.idle)], ["ended", "Ended", count(data.counts.ended)]]} />
           <${Select} label="Harness" data-test="harness" value=${from} onPick=${setFrom} all="All"
             options=${sources.map((h) => [h, HARNESS[h] || h])} />
-          <span class="end note" data-test="counts">${rows.length} of ${plural(data.sessions.length, "session")}${data.unread.length ? " read" : ""}${data.skipped ? ` · ${data.skipped} unreadable skipped` : ""}${data.unplaced ? ` · ${unplaced(data)}` : ""}</span>
+          <span class="end note" data-test="counts">${rows.length} of ${plural(data.sessions.length, "session")}${data.unread.length ? " read" : ""}${data.skipped ? ` · ${data.skipped} unreadable skipped` : ""}${data.unplaced ? ` · ${unplaced(data)}` : ""}${data.elsewhere ? ` · ${elsewhere(data)}` : ""}</span>
         </div>
         <${Table} data-test="table" caption="Agent sessions" columns=${columns} rows=${rows} rowKey=${(s) => s.id}
           selected=${chosen && chosen.id} onPick=${setPicked} empty=${partial ? "No session that was read matches these filters." : "No session matches these filters."}
@@ -155,9 +158,11 @@ export default function Sessions({ panel, tick }) {
   const data = useResource(`/api/panels/${encodeURIComponent(panel.id)}/list`, tick);
   return html`<div class="sessions" data-test="sessions">
     <${Behind} resources=${[data]} />
-    <${ResourceView} resource=${data} isEmpty=${(d) => !d.sessions.length && !d.unread.length && !d.skipped && !d.unplaced} empty="No agent sessions found for this project.">${(d) => html`
+    <${ResourceView} resource=${data} isEmpty=${(d) => !d.sessions.length && !d.unread.length && !d.skipped && !d.unplaced && !d.elsewhere} empty="No agent sessions found for this project.">${(d) => html`
       <${Unread} items=${d.unread} retry=${data.again} />
       ${d.sessions.length ? html`<${Screen} data=${d} />`
-        : html`<${Empty} text=${`No session was read${leftOut(d) ? `: ${leftOut(d)}` : ""}.`} />`}`}<//>
+        : html`<${Empty} text=${d.unread.length || d.skipped || d.unplaced
+          ? `No session was read${leftOut(d) ? `: ${leftOut(d)}` : ""}.`
+          : `No agent sessions found for this project. ${elsewhere(d)}.`} />`}`}<//>
   </div>`;
 }

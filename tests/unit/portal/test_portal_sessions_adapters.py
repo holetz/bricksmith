@@ -8,11 +8,13 @@ import shlex
 import sqlite3
 import time
 from collections.abc import Iterator, Sequence  # noqa: TC003 - annotation of a fake
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import BinaryIO, Self
 
 import pytest
 
-from bricksmith.portal.agent_sessions import scan
+from bricksmith.portal.agent_sessions import claude, scan
 from bricksmith.portal.agent_sessions.claude import Claude, encode
 from bricksmith.portal.agent_sessions.model import Scan, spec_of
 from bricksmith.portal.agent_sessions.opencode import OpenCode, branch_of, web_address
@@ -452,3 +454,259 @@ def test_claude_names_no_path_of_a_folder_below_it_cannot_list(
     result = Claude(home).read([root])
     assert [s.id for s in result.sessions] == ["own"]
     assert [(u.source, u.reason) for u in result.unread] == [("claude", "permission denied; ask the owner for access")]
+
+
+class Counted:
+    """What the reader opens and reads of the transcripts, from the real files."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.opens = self.bytes = 0
+        opened = Path.open
+        counted = self
+
+        class Handle:
+            def __init__(self, handle: BinaryIO) -> None:
+                self.handle = handle
+
+            def __enter__(self) -> Self:
+                return self
+
+            def __exit__(self, *_: object) -> None:
+                self.handle.close()
+
+            def __iter__(self) -> Iterator[bytes]:
+                for line in self.handle:
+                    counted.bytes += len(line)
+                    yield line
+
+            def read(self, size: int = -1) -> bytes:
+                data = self.handle.read(size)
+                counted.bytes += len(data)
+                return data
+
+            def seek(self, *args: int) -> int:
+                return self.handle.seek(*args)
+
+        def wrapped(path: Path, mode: str = "r", *args: object, **kwargs: object) -> object:
+            handle = opened(path, mode, *args, **kwargs)  # type: ignore[call-overload]
+            if path.suffix != ".jsonl" or mode != "rb":
+                return handle
+            counted.opens += 1
+            return Handle(handle)
+
+        monkeypatch.setattr(Path, "open", wrapped)
+
+    def read(self, home: Path, *roots: Path) -> Scan:
+        self.opens = self.bytes = 0
+        return Claude(home).read(list(roots))
+
+
+def turn(cwd: Path | str, key: str, size: int = 0) -> str:
+    """A reply as Claude Code writes it, with ``size`` characters of text."""
+    return json.dumps(
+        {
+            "type": "assistant",
+            "isSidechain": False,
+            "cwd": str(cwd),
+            "gitBranch": "main",
+            "timestamp": "2026-12-05T11:00:00Z",
+            "message": {"id": key, "usage": {"input_tokens": 10}, "content": "x" * size},
+        }
+    )
+
+
+def append(path: Path, text: str) -> None:
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def test_an_unchanged_transcript_is_not_read_again(places: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, root = places
+    for n in range(20):
+        transcript(home, root, f"own{n}")
+        transcript(home, root / "sub", f"below{n}")
+        transcript(home, root, f"moved{n}", str(root.parent / "before"))
+    counted = Counted(monkeypatch)
+    first = counted.read(home, root)
+    assert counted.bytes > 0
+    second = counted.read(home, root)
+    assert (counted.opens, counted.bytes) == (0, 0)
+    assert second == first
+    assert (len(second.sessions), second.elsewhere) == (40, 20)
+
+
+def test_another_folders_transcript_is_read_at_its_two_ends_only(
+    places: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, root = places
+    before = root.parent / "before"
+    path = transcript(home, root, "moved", str(before))
+    append(path, "".join(f"{turn(before, f'm{n}', 10_000)}\n" for n in range(100)))
+    counted = Counted(monkeypatch)
+    result = counted.read(home, root)
+    assert (result.sessions, result.elsewhere, result.partial) == ([], 1, False)
+    assert path.stat().st_size > 1_000_000
+    assert counted.bytes < 100_000
+
+
+def test_a_transcript_that_grew_is_read_from_where_it_stopped(
+    places: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, root = places
+    path = transcript(home, root, "live")
+    append(path, "".join(f"{turn(root, f'm{n}', 10_000)}\n" for n in range(100)))
+    counted = Counted(monkeypatch)
+    (before,) = counted.read(home, root).sessions
+    half = turn(root / "sub", "new", 100)
+    append(path, half[:40])
+    result = counted.read(home, root)
+    assert result.skipped == 1  # half written
+    assert counted.bytes < 20_000
+    append(path, half[40:] + "\n" + turn(root / "sub", "new") + "\n")  # the same reply again counts once
+    result = counted.read(home, root)
+    (after,) = result.sessions
+    assert counted.bytes < 20_000
+    assert (result.skipped, after.directory) == (0, str(root / "sub"))
+    assert (before.tokens, after.tokens, after.context) == (1000, 1010, 10)
+
+
+@pytest.mark.parametrize("change", ["rewritten", "shorter", "replaced"])
+def test_a_transcript_that_did_not_only_grow_is_read_whole(places: tuple[Path, Path], change: str) -> None:
+    home, root = places
+    path = transcript(home, root, "s")
+    append(path, turn(root, "m1") + "\n")
+    Claude(home).read([root])
+    lines = [turn(root / "sub", "m2"), turn(root / "sub", "m3")]
+    if change == "shorter":
+        lines = lines[:1]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    elif change == "rewritten":
+        path.write_text("\n".join(lines * 5) + "\n", encoding="utf-8")
+    else:
+        other = path.with_suffix(".new")
+        other.write_text(path.read_text(encoding="utf-8") + lines[0] + "\n", encoding="utf-8")
+        other.replace(path)
+    (session,) = Claude(home).read([root]).sessions
+    assert session.directory == str(root / "sub")
+    assert session.tokens == {"rewritten": 20, "shorter": 10, "replaced": 20}[change]
+
+
+def test_a_transcript_that_comes_into_the_project_is_listed(places: tuple[Path, Path]) -> None:
+    home, root = places
+    path = transcript(home, root, "resumed", str(root.parent / "before"))
+    assert Claude(home).read([root]).elsewhere == 1
+    append(path, turn(root, "m1") + "\n")
+    result = Claude(home).read([root])
+    assert (listed(result), result.elsewhere) == ({"resumed": str(root)}, 0)
+    append(path, turn(root.parent / "before", "m2") + "\n")
+    result = Claude(home).read([root])
+    assert (result.sessions, result.elsewhere) == ([], 1)
+
+
+def test_a_root_found_later_lists_what_was_left_out(places: tuple[Path, Path]) -> None:
+    home, root = places
+    other = root.parent / "worktree"
+    transcript(home, root, "there", str(other))
+    assert Claude(home).read([root]).elsewhere == 1
+    result = Claude(home).read([root, other])
+    assert (listed(result), result.elsewhere) == ({"there": str(other)}, 0)
+
+
+def test_what_starts_or_ends_in_the_project_and_is_left_out_is_counted(places: tuple[Path, Path]) -> None:
+    home, root = places
+    other = str(root.parent / "proj-x")
+    inside = str(root / "sub")
+    transcript(home, other, "came-in", other, inside)  # filed under a neighbour that looks like a folder below
+    transcript(home, root / "sub", "went-out", inside, other)
+    transcript(home, root, "went-out-of-the-root", str(root), other)
+    transcript(home, other, "theirs", other)
+    transcript(home, root, "twice", other)
+    transcript(home, root / "sub", "twice", inside)
+    result = Claude(home).read([root])
+    assert listed(result) == {"twice": inside}
+    assert (result.elsewhere, result.partial) == (3, False)
+
+
+def test_the_last_folder_is_found_across_blocks(places: tuple[Path, Path]) -> None:
+    home, root = places
+    path = transcript(home, root, "long", str(root.parent / "before"))
+    append(path, turn(root, "m1", 200_000) + "\n" + json.dumps({"type": "ai-title", "aiTitle": "t" * 70_000}) + "\n")
+    assert listed(Claude(home).read([root])) == {"long": str(root)}
+
+
+def test_a_bounded_memory_keeps_what_the_next_reading_needs(
+    places: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, root = places
+    for n in range(8):
+        transcript(home, root, f"s{n}")
+    cache = claude._Cache()  # noqa: SLF001 - a memory of its own, small
+    monkeypatch.setattr(claude, "_CACHE", cache)
+    monkeypatch.setattr(claude, "CACHE_ENTRIES", 5)
+    counted = Counted(monkeypatch)
+    counted.read(home, root)
+    assert len(cache.entries) == 5
+    assert len(counted.read(home, root).sessions) == 8
+    assert counted.opens == 3
+    transcript(home, root.parent / "next", "n1")
+    for _ in range(2):
+        counted.read(home, root.parent / "next")
+    assert len(cache.entries) == 5  # an entry of no later reading gave its place
+    assert counted.opens == 0
+
+
+def test_readings_at_once_agree(places: tuple[Path, Path]) -> None:
+    home, root = places
+    for n in range(50):
+        transcript(home, root, f"s{n}")
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(lambda _: Claude(home).read([root]), range(16)))
+    assert all(r == results[0] for r in results)
+    assert len(results[0].sessions) == 50
+
+
+#: What a transcript holds (``I`` a folder of the project, ``O`` another, ``x`` a cut line) and the counts it makes:
+#: listed, skipped, of another folder; filed in the root's own folder, then below it.
+CUTS = {
+    "O x": ((0, 1, 0), (0, 0, 0)),
+    "x O": ((0, 0, 1), (0, 0, 0)),
+    "O x O": ((0, 0, 1), (0, 0, 0)),
+    "x O x": ((0, 1, 0), (0, 1, 0)),
+    "I x": ((1, 1, 0), (1, 1, 0)),
+    "I O x": ((0, 1, 0), (0, 1, 0)),
+    "I x O": ((0, 0, 1), (0, 0, 1)),
+    "x I O": ((0, 0, 1), (0, 0, 1)),
+    "O I x": ((1, 1, 0), (0, 0, 1)),
+    "x O I": ((1, 1, 0), (0, 1, 0)),
+    "O x I": ((1, 1, 0), (0, 0, 1)),
+}
+
+
+@pytest.mark.parametrize("below", [False, True], ids=["own", "below"])
+@pytest.mark.parametrize("lines", CUTS)
+def test_an_unreadable_line_that_could_place_a_transcript_is_not_another_folder(
+    places: tuple[Path, Path], lines: str, *, below: bool
+) -> None:
+    home, root = places
+    folders = {"I": root / "sub" if below else root, "O": root.parent / "before"}
+    path = home / "projects" / encode(folders["I"]) / "s.jsonl"
+    path.parent.mkdir(parents=True)
+    cut = turn(folders["I"], "cut")[:-9]
+    written = [cut if key == "x" else turn(folders[key], f"m{n}") for n, key in enumerate(lines.split())]
+    path.write_text("".join(f"{line}\n" for line in written), encoding="utf-8")
+    for _ in range(2):  # from the files, then from memory
+        result = Claude(home).read([root])
+        assert (len(result.sessions), result.skipped, result.elsewhere) == CUTS[lines][below]
+
+
+def test_a_folder_named_after_the_first_reading_is_kept(places: tuple[Path, Path]) -> None:
+    home, root = places
+    worktree = root / "wt"
+    path = home / "projects" / encode(worktree) / "s.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"type": "user"}\n', encoding="utf-8")
+    Claude(home).read([root, worktree])
+    append(path, turn(worktree, "m1") + "\n")
+    for roots in ([root, worktree], [root]):
+        result = Claude(home).read(roots)
+        assert (listed(result), result.unplaced, result.skipped) == ({"s": str(worktree)}, 0, 0)
