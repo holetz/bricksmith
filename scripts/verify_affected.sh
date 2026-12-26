@@ -10,11 +10,11 @@ cd "$(dirname "$0")/.."
 BASE="${BRICKSMITH_VERIFY_BASE:-origin/main}"
 
 # The most test files one run takes, a browser test file (a "browser" folder) counted as BROWSER_FILE_WEIGHT of them.
-# An agent's command is stopped at 600 s, so the tests have to end in under 8 minutes. Measured on this machine, one
-# browser file takes about 18 s and another about 1 s, and the 10 slowest files took 425 s: 240 admits at most 12
-# browser files. See "Measured" in docs/project/worker-gate.md before raising either.
-MAX_TEST_FILES=240
-BROWSER_FILE_WEIGHT=20
+# An agent's command is stopped at 600 s, so the tests have to end in under 8 minutes (480 s). Measured on this
+# machine: the 12 slowest browser files of 36 took under 480 s, and 177 other files took 528 s under load, 3 s each.
+# So 150 admits at most 12 browser files, or 150 others. See "Measured" in docs/project/worker-gate.md before raising.
+MAX_TEST_FILES=150
+BROWSER_FILE_WEIGHT=12
 # The exit status of "only CI can run this": lint, types and the changed files' tests passed, the rest did not run.
 # pytest ends with 0 to 5 and the shell with 126 and above, so 20 is none of theirs.
 CI_ONLY_EXIT=20
