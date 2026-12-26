@@ -10,6 +10,7 @@ rows from the portal's local triage log, benchmark results from the runs ``bundl
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -28,6 +29,8 @@ if TYPE_CHECKING:
     from bricksmith.portal.genie.api import GenieApi
     from bricksmith.portal.genie.models import Message
     from bricksmith.runner.context import TaskContext
+
+LOG = logging.getLogger(__name__)
 
 _PRICED = priced_usage()
 #: The cost statement: usage of the declared warehouses joined with the list price in force, per day and SKU.
@@ -221,12 +224,21 @@ def feedback_rows(
 
 
 def read_triage(path: str) -> list[dict[str, Any]]:
-    """Return the rows of the triage log at ``path`` (none when it is unset or missing)."""
+    """Return the rows of the triage log at ``path`` (none when it is unset or missing).
+
+    A line that cannot be read is left out of the rows and counted in a warning; the file is not changed.
+    """
     if not path:
         return []
     from bricksmith.portal.genie.triage import TriageStore  # noqa: PLC0415 - the portal's log format, loaded where used
 
-    return TriageStore(Path(path)).rows()
+    rows, unread = TriageStore(Path(path)).read()
+    if unread:
+        LOG.warning(
+            "%d line(s) of the triage log (usage_triage) could not be read: the feedback table is built without them",
+            unread,
+        )
+    return rows
 
 
 def _run_at(path: Path) -> datetime | None:

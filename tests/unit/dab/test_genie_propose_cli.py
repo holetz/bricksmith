@@ -142,3 +142,17 @@ def test_usage_errors(genie_propose_cli_project: Path, tmp_path: Path, capsys: p
         == 4
     )
     capsys.readouterr()
+
+
+def test_lines_of_the_log_that_cannot_be_read_are_said(
+    genie_propose_cli_project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(capsys, genie_propose_cli_project)[1]["unread_lines"] == 0
+    with (genie_propose_cli_project / "logs" / "triage.jsonl").open("ab") as log:
+        log.write(b'{"space": "sp1"\n\xff\n')
+    code, payload = run(capsys, genie_propose_cli_project)
+    assert (code, payload["unread_lines"], len(payload["proposals"])) == (0, 2, 2)
+    argv = ["bundle", "genie-propose", "sales", "--space-id", "sp1", "--project", str(genie_propose_cli_project)]
+    assert main(argv) == 0
+    said = capsys.readouterr().out
+    assert "2 line(s) of the triage log ([portal.genie] triage_path) could not be read" in said

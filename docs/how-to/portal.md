@@ -295,6 +295,14 @@ repository and never rewritten; the latest row of a message is its current triag
 the log could not be written, the screen says the spec number; the same form sent again captures nothing more.
 [As a Databricks App](#run-it-as-a-databricks-app), `fix` is not offered and the server refuses it.
 
+A line of the log that cannot be read (cut, not UTF-8, not an object, or an object without a space, a message, a class
+and a decision that this version knows) is counted, and reading never changes the file. The panel is then never `ok`: it
+is `attention` while the latest readable triage of some message is `backlog`, else `unknown`. A count of triages says
+*at least*, and where that would be zero it is a dash or is left out. In *Conversations*, **To triage**, **Failed** and
+**Negative feedback** stay exact numbers and can be too high, because a triage on an unread line is not seen; the
+screen's notice says that a message may have one. That notice and the panel's summary say how many lines and which
+file; the bell and the inbox say only how many.
+
 As a Databricks App, each person reads Genie with their own token, also when a `profile` is set, and the portal keeps no
 client of theirs after the request. All of them write to one triage log, and a text in it can quote a space that another
 person cannot open. So the question, the SQL, the instruction and the note of a row show only to the person who recorded

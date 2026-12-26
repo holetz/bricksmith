@@ -28,11 +28,12 @@ from bricksmith.portal.genie.triage import (
     DECISIONS,
     FILE_NAME,
     TriageStore,
+    latest_rows,
     make_row,
     parse_class,
     without_text,
 )
-from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Summary, WrongSetting
+from bricksmith.portal.panel import NOT_READ, Action, InboxItem, Link, Panel, Partial, Summary, WrongSetting
 from bricksmith.portal.reasons import provider_reason
 from bricksmith.portal.work.forms import Forms
 from bricksmith.portal.work.source import WorkRefusedError, WorkUnknownError
@@ -100,6 +101,24 @@ def triage_store(ctx: PortalContext) -> TriageStore:
     from bricksmith.portal.assistant import state_dir  # noqa: PLC0415 - loaded where used
 
     return TriageStore(state_dir(ctx.project, "") / FILE_NAME)
+
+
+def _log_name(ctx: PortalContext) -> str:
+    """Say which file the triage log is, by its setting or its file name: a configured path is not repeated."""
+    if settings(ctx).get("triage_path"):
+        return "the file that [portal.genie] triage_path names"
+    return f"{FILE_NAME} in this project's state folder"
+
+
+def _lines(ctx: PortalContext, unread: int) -> str:
+    """Say how many lines of the triage log could not be read."""
+    return f"{unread} line{'' if unread == 1 else 's'} of the triage log ({_log_name(ctx)}) could not be read"
+
+
+def _backlog(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the rows whose latest triage is ``backlog``, oldest first."""
+    found = latest_rows(rows).values()
+    return sorted((r for r in found if r["decision"] == "backlog"), key=lambda r: str(r.get("at")))
 
 
 def _shown(ctx: PortalContext, row: dict[str, Any]) -> dict[str, Any]:
@@ -218,20 +237,24 @@ class Genie(Panel):
 
     # -- summary and inbox --------------------------------------------------------------
 
-    def _backlog(self, ctx: PortalContext) -> list[dict[str, Any]]:
-        rows = triage_store(ctx).latest().values()
-        return sorted((r for r in rows if r.get("decision") == "backlog"), key=lambda r: str(r.get("at")))
-
     def summary(self, ctx: PortalContext) -> Summary:
-        """Read the local log only: attention while triaged messages wait in the backlog."""
-        latest = list(triage_store(ctx).latest().values())
-        backlog = len(self._backlog(ctx))
-        text = f"{len(latest)} triaged · {backlog} in the backlog"
-        return Summary("attention" if backlog else "ok", backlog, text, self.source)
+        """Read the local log only: attention while triaged messages wait in the backlog.
+
+        With a line that could not be read the counts are floors, a floor of none is left out and nothing is ``ok``.
+        """
+        rows, unread = triage_store(ctx).read()
+        triaged, backlog = len(latest_rows(rows)), len(_backlog(rows))
+        if not unread:
+            text = f"{triaged} triaged · {backlog} in the backlog"
+            return Summary("attention" if backlog else "ok", backlog, text, self.source)
+        counts = [f"at least {n} {word}" for n, word in ((triaged, "triaged"), (backlog, "in the backlog")) if n]
+        text = " · ".join([*counts, _lines(ctx, unread)])
+        return Summary("attention" if backlog else "unknown", backlog, text, self.source, partial=True)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
-        """List the backlog, each opening the Genie screen."""
-        return [
+        """List the backlog, each opening the Genie screen; lines that could not be read are one notice."""
+        rows, unread = triage_store(ctx).read()
+        items = [
             InboxItem(
                 self.id,
                 f"{r['space']}-{r['message']}",
@@ -240,8 +263,12 @@ class Genie(Panel):
                 since=str(r.get("at", "")),
                 kind="backlog",
             )
-            for r in self._backlog(ctx)
+            for r in _backlog(rows)
         ]
+        if unread:
+            title = f"Genie: {unread} triage log line{'' if unread == 1 else 's'} not read"
+            items.append(InboxItem(self.id, "unread:triage", title, "unknown", "#/genie", kind=NOT_READ))
+        return items
 
     # -- reads --------------------------------------------------------------------------
 
@@ -287,8 +314,13 @@ class Genie(Panel):
         return {"messages": rows, "more": _more(found)}
 
     def triage(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:  # noqa: ARG002
-        """Return every triage row, newest first, each as the caller may see it (:func:`_shown`)."""
-        return {"rows": [_shown(ctx, row) for row in reversed(triage_store(ctx).rows())]}
+        """Return every triage row, newest first, each as the caller may see it (:func:`_shown`).
+
+        With lines that could not be read the answer also says how many (``unread``) and which file (``log``).
+        """
+        rows, unread = triage_store(ctx).read()
+        shown = [_shown(ctx, row) for row in reversed(rows)]
+        return Partial(rows=shown, unread=unread, log=_log_name(ctx)) if unread else {"rows": shown}
 
     # -- writes -------------------------------------------------------------------------
 
