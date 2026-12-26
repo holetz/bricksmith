@@ -234,7 +234,7 @@ def test_declared_spaces_limit_what_is_read() -> None:
     assert genie.calls == [("conversations", "sp2", "3")]
 
 
-def test_feedback_rows_join_ratings_and_triage(tmp_path: Path) -> None:
+def test_feedback_rows_join_ratings_and_triage(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     log = tmp_path / "genie-triage.jsonl"
     triage = [
         {"at": "2026-01-01T14:00:00+00:00", "space": "sp1", "conversation": "c1", "message": "m1", "class": "join",
@@ -255,6 +255,7 @@ def test_feedback_rows_join_ratings_and_triage(tmp_path: Path) -> None:
     assert triaged["note"] is None
     assert triaged["question"] is None
     assert set(rating) == set(SCHEMAS["feedback"])
+    assert "1 line(s) of the triage log (usage_triage) could not be read" in caplog.text
 
 
 def test_feedback_text_follows_the_same_policy(tmp_path: Path) -> None:

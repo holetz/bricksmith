@@ -674,6 +674,11 @@ the `messages` and `feedback` usage tables instead of `--messages` and `--feedba
 pass `--triage FILE` when the proposals need the question and the corrected SQL. The `genie` routine runs this age check
 for every agent ([one pass](genie-runbooks.md#one-pass-over-every-agent)).
 
+**Lines of the log that cannot be read.** When the command reads the triage log, the JSON holds `unread_lines`, and the
+text says the number when it is not zero: a proposal or a backlog count may then miss a triage, or keep one that a later
+line replaced. The exit code does not change. The `feedback` usage table is built without those lines, with a warning in
+the task's log.
+
 ## Monitor answer quality and drift
 
 `bricksmith.monitor.genie` turns the `messages` and `benchmarks` rows into one measurement per agent and metric, then
