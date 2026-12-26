@@ -3,7 +3,7 @@ type: how-to
 title: "Planning, running and replaying tasks"
 description: "How to plan, run and replay tasks from a readable execution plan."
 resource: "src/bricksmith/plan/**, src/bricksmith/runner/**"
-timestamp: "2026-11-28T21:00:00-03:00"
+timestamp: "2026-12-26T02:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -600,6 +600,24 @@ A claim beyond `task` fails the task with the error code `attempts_exhausted` wi
 all the run's rows reach `queue`, the worker claims nothing more and returns with `summary.exhausted` set, leaving
 the remaining tasks pending for an operator to look at.
 
+### What a queue worker logs
+
+Given `events`, a worker emits `task_started` and `task_finished` for each task it runs. It also emits one `task_finished`
+for a task the queue ends itself:
+
+| The queue ends a task because | State | Error code |
+| --- | --- | --- |
+| an upstream task failed or was blocked | `blocked` | none; `blocked_by` names the upstream tasks |
+| its claims are past the `budget` | `failed` | `attempts_exhausted` |
+| it was a suspect and its claim was lost again | `failed` | `suspect_lost` |
+| it exceeded its ceiling on the last attempt | `failed` | `task_timeout` |
+
+The worker writes the row first, reads it back and emits the event only when the store holds its own write. So two workers
+that settle one task log it once, and a write that is not confirmed is not logged. A worker that dies between the two
+leaves the task without its event. `settled_by` names the worker when no attempt ran in it, and the event then has no
+`seconds`. A task that ends during the grace of its ceiling has logged an end of its own; the queue's comes after it, and
+the last one counts. The reaper has no event sink: a suspect it fails is not in the log.
+
 ### Reaping dead workers and the queue commands
 
 A worker that died leaves its row claimed and its run record `running` in the run log. `run_started` and
@@ -845,7 +863,8 @@ costs nothing. A ceiling that admits no worker while work is pending is refused.
 
 From Python, `decide` returns one cycle for a snapshot of the queue, and `run_launcher` drives a worker pool over a
 frozen queue until every row is terminal, logging each cycle (its starts, holds and stops with their reasons, and the
-cost per hour) on the `bricksmith.runner.launcher` logger and, given an event sink as `events`, as a `launcher_cycle` event:
+cost per hour) on the `bricksmith.runner.launcher` logger and, given an event sink as `events`, as a `launcher_cycle` event
+with the cycle's number, from 1:
 
 ```python
 from bricksmith.runner.launcher import ClassPolicy, LauncherSettings, ThreadWorkerPool, run_launcher, stoppable_wait
