@@ -564,3 +564,39 @@ def test_a_limits_value_a_read_did_not_reach_is_told_unknown_with_the_real_bound
     form.locator("[name=key]").fill("psi")
     expect(form.locator("[data-field=green]")).to_have_value("-0.1")
     expect(form.locator("[data-test=editor-unknown]")).to_have_count(0)
+
+
+@pytest.mark.parametrize(
+    ("setting", "held", "proposed"),
+    [
+        (("limits", "psi"), "the default", "not judged"),
+        (("rule", "churn-psi"), "the default", "the default"),
+    ],
+    ids=["limits", "rule"],
+)
+def test_the_preview_and_the_card_of_a_null_value_say_what_it_does(
+    session: Session, harness: Harness, setting: tuple[str, str], held: str, proposed: str
+) -> None:
+    _seed(harness, "model", "churn", (*setting, None))
+    harness.settings.held[-1]["state"] = "proposed"
+    panel = _preview_json(session, harness, setting, "null")
+    for box in (
+        panel.locator("[data-test=preview-compare]"),
+        session.page.locator("[data-test=proposal-card] .compare"),
+    ):
+        expect(box.locator("> div").first).to_have_text("In effect" + held)
+        expect(box.locator("> div").last).to_have_text("Proposed" + proposed)
+
+
+@pytest.mark.parametrize(
+    ("setting", "words"),
+    [(("limits", "psi"), "not judged"), (("rule", "churn-psi"), "the default")],
+    ids=["limits", "rule"],
+)
+def test_a_null_value_in_effect_says_what_it_does(
+    session: Session, harness: Harness, setting: tuple[str, str], words: str
+) -> None:
+    _seed(harness, "model", "churn", (*setting, None))
+    panel = _preview_json(session, harness, setting, "null")
+    for side in panel.locator("[data-test=preview-compare] > div").all():
+        expect(side).to_contain_text(words)

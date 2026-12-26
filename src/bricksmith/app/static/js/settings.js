@@ -15,7 +15,7 @@ function Card({ row, current, cut, mine, decide, error }) {
   return html`<article class="proposal" data-test="proposal-card" data-change=${row.change_id}>
     <header><${Direction} value=${row.direction} /><strong>${row.kind}${row.key ? " · " + row.key : ""}</strong></header>
     <p class="subtle">by ${row.author}${row.created_at ? " · " + ago(row.created_at) : ""}${row.effective_from ? " · takes effect on " + show("effective_from", row.effective_from) : ""}</p>
-    <${Compare} current=${current} proposed=${row.body} cut=${cut} />
+    <${Compare} kind=${row.kind} current=${current} proposed=${row.body} cut=${cut} />
     <p><strong>Reason:</strong> ${row.reason}</p>
     ${mine ? html`<p class="hint" data-test="own-proposal">You proposed this: another approver must decide it.</p>` : null}
     <form class="form" onSubmit=${(e) => e.preventDefault()}>

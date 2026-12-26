@@ -292,7 +292,8 @@ A proposal keeps the keys of the value in effect that the form has no field for,
 `reference`; keys typed in **Advanced (JSON)** stay after going back to the fields. When the value in effect is not known,
 the form says so before anything is sent, and the preview names the keys the change would drop if that value has them. With
 the value known, the preview names the ones it does drop. A `null` for a metric's limits turns its judgment off: the
-preview then says that the colors change although no field differs.
+preview and the card of its proposal word it as *not judged*, and the preview says that the colors change although no
+field differs.
 
 Without `--settings-table` the panel is hidden and the routes answer `404`. See
 [decision 0025](../decisions/0025-monitoring-parameters-as-data.md).
