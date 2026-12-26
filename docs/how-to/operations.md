@@ -40,8 +40,8 @@ glued after it (`CONNSTRPROD`), by name too, except where they spell a form of s
 strength, stress or strict (`CONNECTION_STRATEGY`) and the name holds no other secret word: `CONN_STRICT_TOKEN`
 stays masked up to the end of the line. Also masked: bearer and basic tokens, Databricks tokens, JSON web tokens, the password in a URL, the token of a URL that has no colon before the `@` (`https://<token>@host`; a
 name of up to four lowercase letters, such as `git`, and the container of an `abfss://` or `wasbs://` path stay),
-the `sig=` of a shared access URL and `Row(...)` contents. Two spaces between the words of a name (`access  key`) and an index (`access_keys[0]=`) count too, as does a key given
-to a flag with a space (`--access-keys <value>`), unless what follows is one plain word, a `<placeholder>` or a
+the `sig=` of a shared access URL and `Row(...)` contents. Two spaces between the words of a name (`access  key`) and
+an index (`access_keys[0]=`) count too, as does a key given to a flag with a space (`--access-keys <value>`), unless what follows is one plain word, a `<placeholder>` or a
 `$VARIABLE`. After `;` or `#` in an address, the value of a secret name (`auth`, `cookie` and `dsn` included) and of
 `sig` is masked.
 
