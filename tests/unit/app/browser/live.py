@@ -8,7 +8,6 @@ switched after a failure.
 from __future__ import annotations
 
 import os
-import socket
 import subprocess
 import sys
 import time
@@ -17,9 +16,13 @@ import urllib.request
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from tests.fixtures.local_server import HOST, free_port, listens, port_in_use
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+#: How many ports a start may try. Only a port that was taken leads to another one.
+PORT_ATTEMPTS = 5
 REQUIRED = ("BRICKSMITH_LIVE_PROFILE", "BRICKSMITH_LIVE_WAREHOUSE", "BRICKSMITH_LIVE_SCOPE")
 
 
@@ -39,11 +42,12 @@ class LiveHarness:
 
     def __post_init__(self) -> None:
         """Pick a free port and build the address."""
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self._choose_port()
         self.process: subprocess.Popen[bytes] | None = None
+
+    def _choose_port(self) -> None:
+        self.port = free_port()
+        self.url = f"http://{HOST}:{self.port}"
 
     @classmethod
     def from_environment(cls, environ: Mapping[str, str] | None = None) -> LiveHarness:
@@ -68,20 +72,36 @@ class LiveHarness:
         ]  # fmt: skip
 
     def start(self) -> LiveHarness:
-        """Start the app and wait until it answers; stop it and raise when it does not."""
+        """Start the app and wait until it answers; raise when it does not.
+
+        The app binds the port by itself, so another process may take it first. Then, and only then, the app starts
+        again on a new port, :data:`PORT_ATTEMPTS` times in all; any other failure is raised at once.
+        """
+        for left in reversed(range(PORT_ATTEMPTS)):
+            output = self._start_once()
+            if output is None:
+                break
+            if not left or not port_in_use(output, self.port):
+                msg = f"the live app did not start: {output[-500:]}"
+                raise RuntimeError(msg)
+            self._choose_port()
+        return self
+
+    def _start_once(self) -> str | None:
+        """Start the app on the chosen port; return nothing once it answers, else stop it and return its output."""
         self.process = subprocess.Popen(self.command(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         end = time.monotonic() + self.startup_seconds
         while time.monotonic() < end:
             if self.process.poll() is not None:
                 break
-            try:
-                with urllib.request.urlopen(self.url + "/", timeout=2):  # noqa: S310 - a local address
-                    return self
-            except (urllib.error.URLError, OSError):
-                time.sleep(0.5)
-        output = self.stop()
-        msg = f"the live app did not start: {output[-500:]}"
-        raise RuntimeError(msg)
+            if listens(self.process.pid, self.port):  # the port may answer for the process that took it
+                try:
+                    with urllib.request.urlopen(self.url + "/", timeout=2):  # noqa: S310 - a local address
+                        return None
+                except (urllib.error.URLError, OSError):
+                    pass
+            time.sleep(0.5)
+        return self.stop()
 
     def stop(self) -> str:
         """Stop the process and return what it printed."""
