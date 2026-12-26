@@ -362,6 +362,7 @@ def test_unreadable_ledger_rows_are_said_by_the_summary_and_the_grid_without_the
     summary = panel().summary(ctx)
     grid = panel().grid(ctx, {})
     assert summary.state == "attention"  # traceability has no evidence
+    assert (summary.partial, summary.waiting) == (True, 0)
     assert "; 2 rows of the outcomes ledger could not be read" in summary.text
     assert "1 evidence not read" in summary.text
     assert "0 evidence gaps" not in summary.text
@@ -377,6 +378,7 @@ def test_a_row_that_names_nothing_keeps_the_summary_from_ok(tmp_path: Path) -> N
     good = [{"ref": ref, "status": "pass", "at": "2026-12-04"} for ref in ("no_nulls", "sales_fresh")]
     ctx = context(project(tmp_path, [*good, {}]), table)
     summary = panel().summary(ctx)
+    assert summary.partial
     assert (summary.state, summary.text) == (
         "unknown",
         "2 of 2 dimensions proven: 0 uncovered; 1 row of the outcomes ledger could not be read",
@@ -387,4 +389,10 @@ def test_an_outcomes_ledger_that_cannot_be_read_counts_no_rows(tmp_path: Path) -
     ctx = context(project(tmp_path))
     (tmp_path / "ledger.json").write_text("{")
     assert panel().grid(ctx, {})["ledger_rows_unread"] == 0
-    assert "rows of the outcomes ledger" not in panel().summary(ctx).text
+    summary = panel().summary(ctx)
+    assert summary.partial
+    assert "rows of the outcomes ledger" not in summary.text
+
+
+def test_an_outcomes_ledger_read_whole_is_not_partial(tmp_path: Path) -> None:
+    assert not panel().summary(context(project(tmp_path))).partial

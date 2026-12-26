@@ -153,9 +153,9 @@ class Quality(Panel):
     def summary(self, ctx: PortalContext) -> Summary:
         """Critical when evidence fails; attention for stale, missing, overdue, uncovered or an uncaused delay.
 
-        With none of those, ``unknown`` when a declared file, or a row of the outcomes ledger, could not be read.
-        Deliveries nobody could measure are
-        named; a project that declares no milestones file for them asked for no measure, so its state stays.
+        With none of those, ``unknown`` when a declared file, or a row of the outcomes ledger, could not be read. An
+        outcomes ledger not wholly read also marks the summary ``partial``. Deliveries nobody could measure are named;
+        a project that declares no milestones file for them asked for no measure, so its state stays.
         """
         decl, rows, bad_rows = self._evaluate(ctx)
         measured, _report, delivered, unmeasured = self._measures(ctx)
@@ -187,7 +187,7 @@ class Quality(Panel):
             late = sum(d.state in {measures.LATE, measures.OVERDUE} for d in delivered)
             text += f"; {late} of {len(delivered)} deliveries late or overdue, {uncaused} without a cause"
         text += "".join(f"; {problem}" for problem in unread)
-        return Summary(state, 0, text, self.source)
+        return Summary(state, 0, text, self.source, partial=partial)  # partial: the outcomes ledger, not all read
 
     def reads(self) -> Mapping[str, Read]:
         """One read: ``grid``."""
