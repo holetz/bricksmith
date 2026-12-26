@@ -33,6 +33,7 @@ _CONFTEST = "conftest.py"
 ALWAYS_EVERYTHING = frozenset({PROJECT_FILE, "pyproject.toml", "uv.lock", "conftest.py"})
 _KEYS = frozenset({"docs", "tests", "python_roots", "dashboards", "global", "ignore"})
 _TERM = re.compile(r"\[.*\]$")
+_MOUNT = re.compile(r"\bStaticFiles\(")  # a module that serves a directory of web assets
 
 
 @dataclass(frozen=True)
@@ -234,6 +235,7 @@ class _Selection:
         self.doc_files = [path for path in files if path.endswith(".md") and _under(path, settings.docs)]
         self.reasons: list[str] = []
         self.modules: set[str] = set()
+        self.readers: set[str] = set()  # modules that serve or name a changed web asset
         self.docs: set[str] = set()
         self.tests: set[str] = set()
         self.findings: list[str] = []
@@ -271,7 +273,7 @@ class _Selection:
             return
         package = self._package(path)
         if package is not None:
-            self.modules.add(package)
+            self._data_file(path, package)
             return
         named = {test.path for test in self.test_files if test.names(path)}
         if named:
@@ -279,14 +281,35 @@ class _Selection:
             return
         self.reasons.append(f"{path}: no rule maps this path")
 
+    def _data_file(self, path: str, package: str) -> None:
+        """Count a file that is not Python as a change of modules, and select the tests that hold its name.
+
+        A file under a ``static`` directory of a package is a web asset: the modules that mount static files serve it
+        and the modules that hold its name read it, so the rest of the package (and everything that imports any module
+        of it) is left out. Elsewhere, or when no module mounts static files, the package is what changed.
+        """
+        name = PurePosixPath(path).name
+        asset = "static" in PurePosixPath(path).relative_to(PurePosixPath(package).parent).parts[:-1]
+        self.tests |= {t.path for t in self.test_files if name in t.text or (asset and "static" in t.constants)}
+        if asset:
+            sources = {module: _read(self.root, module) for module in self.imports.paths if not self._test_side(module)}
+            servers = {module for module, text in sources.items() if _MOUNT.search(text)}
+            if servers:
+                self.readers |= servers | {module for module, text in sources.items() if name in text}
+                return
+        self.modules.add(package)
+
     def run(self) -> frozenset[str]:
         for change in self.changes.changes:
             self.classify(change.path, change.status)
-        affected = self.imports.importers(self.modules)
+        affected = self.imports.importers(self.modules, named=self.readers, follow=self._test_side)
         for conftest in sorted(path for path in affected if PurePosixPath(path).name == _CONFTEST):
             if not self._reach(conftest, affected):
                 break
         return affected
+
+    def _test_side(self, path: str) -> bool:
+        return PurePosixPath(path).name == _CONFTEST or _under(path, self.settings.tests)
 
     def _top(self, folder: PurePosixPath) -> bool:
         """Tell whether a conftest in ``folder`` covers a whole tests root: it is that root or one of its parents."""
