@@ -14,6 +14,7 @@ from bricksmith.portal.panels.bi import BI
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
+from tests.fixtures.portal_browser import fail_until_asked
 from tests.unit.portal.browser.harness import TOKEN, Harness, Point
 from tests.unit.portal.test_portal_bi import SEMANTIC, FakeProvider
 from tests.unit.portal.test_portal_bi_dashboards import Fake as FakeWorkspace
@@ -183,11 +184,13 @@ def test_a_refused_mode_read_is_shown_where_the_refresh_would_be(page: Page) -> 
 def test_a_later_read_that_fails_says_what_is_shown_is_behind(page: Page) -> None:
     page.sign_in("#/bi/models")
     page.page.wait_for_selector("[data-test=model]")
-    page.page.route("**/api/panels/bi/semantic", lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    release = fail_until_asked(
+        page.page, "**/api/panels/bi/semantic", lambda r: r.fulfill(status=503, json={"error": "source down"})
+    )
     page.page.click("[data-test=refresh]")
     behind = page.page.locator("[data-test=behind]")
     expect(behind).to_contain_text("out of date", use_inner_text=True)
-    page.page.unroute("**/api/panels/bi/semantic")
+    release()
     behind.locator("button").click()
     expect(behind).to_have_count(0)
 
@@ -203,7 +206,12 @@ def test_a_failed_or_empty_read_shows_no_figure(
     page: Page, view: str, read: str, empty: dict[str, object], text: str
 ) -> None:
     pattern = f"**/api/panels/bi/{read}"
-    page.page.route(pattern, lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    release = fail_until_asked(
+        page.page,
+        pattern,
+        lambda r: r.fulfill(status=503, json={"error": "source down"}),
+        then=lambda r: r.fulfill(json=empty),
+    )
     page.sign_in(view)
     screen = page.page.locator("[data-test=bi]")
     expect(screen.locator("[data-test=error]")).to_contain_text("source down", use_inner_text=True)
@@ -211,8 +219,7 @@ def test_a_failed_or_empty_read_shows_no_figure(
     expect(page.page.locator("[data-test=summary-text]")).to_have_count(0)
     tab = screen.locator(f"nav.tabs a[data-view={'models' if read == 'semantic' else 'dashboards'}]")
     expect(tab.locator(".tab-count")).to_have_count(0)
-    page.page.unroute(pattern)
-    page.page.route(pattern, lambda r: r.fulfill(json=empty))
+    release()
     screen.locator("[data-test=error] button").click()
     expect(screen).to_contain_text(text, use_inner_text=True)
     expect(screen.locator("[data-test=figures]")).to_have_count(0)
