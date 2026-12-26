@@ -423,6 +423,11 @@ summary = run_worker(plan, store, run_id=run_id, project_root=root, execution=ct
 report = queue_report(plan, store, run_id)
 ```
 
+A path on a local disk serves one process at a time. Delta Lake's
+[storage configuration](https://docs.delta.io/latest/delta-storage.html) says that a local file system may not
+support concurrent transactional writes. Several workers need storage that refuses a second commit of a version, or a
+catalog table (`catalog.schema.table`) that is not kept on that local disk.
+
 The queue holds one row per plan entry with its dependencies, plan position and priority (the longest remaining
 path when `durations` are given; see the section above). Each worker claims the ready task with the highest
 priority under a lease (default 300 seconds), runs it exactly as `run_plan` would (retries, input guard, events),
@@ -434,10 +439,10 @@ without redoing finished tasks; freezing another plan under that `run_id` is ref
 
 `DeltaQueueStore` keeps the rows in a Delta table and works over any runner with `run(statement, params)` that
 returns rows, such as a Spark session with Delta through `SparkStatements` or a SQL warehouse runner; it uses named
-parameters only. Claims are conditional updates confirmed by reading the row back, so two workers never both own a
-task. A conflicting concurrent update is retried up to 20 times, with a random wait of at most 10 seconds before
-each try, and then raises `QueueConflictError`. Any other error of the table, such as a file that cannot be read,
-is raised at once. `MemoryQueueStore` keeps the rows in process, for threads.
+parameters only. Claims are conditional updates confirmed by reading the row back: on storage that refuses a second
+commit of a version, two workers never both own a task. A conflicting concurrent update is retried up to 20 times,
+with a random wait of at most 10 seconds before each try, and then raises `QueueConflictError`. Any other error of the
+table, such as a file that cannot be read, is raised at once. `MemoryQueueStore` keeps the rows in process, for threads.
 
 ### The preflight before a queue opens
 
@@ -724,6 +729,11 @@ gate = MilestoneGate(ledger, "2026-11", ("inputs-ready", "reviewed"))
 freeze_plan(plan, store, run_id, milestones=gate)  # raises MilestonesMissingError, writes no row
 run_plan(plan, project_root=root, execution=ctx, table_io=io, milestones=gate)  # same refusal, no task runs
 ```
+
+A path on a local disk serves one process at a time. Delta Lake's
+[storage configuration](https://docs.delta.io/latest/delta-storage.html) says that a local file system may not
+support concurrent transactional writes. Writers in several processes need storage that refuses a second commit of a
+version, or a catalog table (`catalog.schema.table`) that is not kept on that local disk.
 
 `declare` and `undo` return the entry they would append and write it only with `apply=True`. Declaring a milestone
 that already stands, or undoing one that does not, is refused (`MilestoneError`, exit 4 on the command line). A

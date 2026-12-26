@@ -7,6 +7,8 @@ because the rebuilt write now lands as a merge into the table that exists.
 
 from __future__ import annotations
 
+from bricksmith._conflict import is_conflict
+
 _CREATION_CODES = ("TABLE_OR_VIEW_ALREADY_EXISTS", "DELTA_TABLE_ALREADY_EXISTS")
 
 
@@ -19,8 +21,8 @@ def is_creation_race(error: BaseException) -> bool:
 
 
 def is_concurrent(error: BaseException) -> bool:
-    """Tell whether ``error`` is a concurrency conflict (by class name or text)."""
-    return "concurrent" in type(error).__name__.lower() or "CONCURRENT" in str(error).upper()
+    """Tell whether ``error`` is a concurrency conflict, by the rule the task queue uses too."""
+    return is_conflict(error)
 
 
 def pause_before_retry(error: BaseException, attempt: int) -> float | None:
