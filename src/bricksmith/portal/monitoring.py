@@ -308,16 +308,14 @@ def _alerts(ops: Operations, kind: str, panel: str) -> list[InboxItem]:
 def _proposals(ctx: PortalContext, kind: str, panel: str) -> tuple[list[InboxItem], str]:
     """Return the limit proposals awaiting an approver (none without a settings table).
 
-    With them, the first ``created_at`` read when the table is longer than one read, else ``""``.
+    With them, the first ``created_at`` read when more of them wait than one read takes, else ``""``.
     """
-    from bricksmith.monitor.settings import pending  # noqa: PLC0415 - kept off the import path of the root
-
     table = build_settings(ctx.config, _need(ctx), ctx.token)
     items: list[InboxItem] = []
     if table is None:
         return items, ""
-    read = table.read()
-    for row in pending(read.points, kind):
+    read = table.open_proposals(kind)
+    for row in read.points:
         entity, change = str(row.get("entity") or ""), str(row.get("change_id") or "")
         title = f"{entity}: limit proposal {row.get('kind')} {row.get('key') or ''}".strip()
         href = f"#/{panel}/{_view(entity, 'settings')}"

@@ -491,9 +491,10 @@ yellow (or a model reports errors) or a limit proposal waits for an approver, `o
 word the portal does not know is `unknown`, and the text counts those beside the red and yellow ones. A model whose errors count is no number is `unknown` too. The
 inbox lists the critical open alerts and the limit proposals awaiting approval, each linking to the tab that settles it.
 When the alerts or the proposals cannot be read, the other one stays, one `unknown` item gives the reason, and a panel with
-nothing worse is `unknown`. When the settings table holds more than
-[one read takes](monitoring-app.md#changing-parameters-from-the-app), only the newest changes are read: each panel adds
-one `unknown` item saying from which date its limit proposals were read, and with nothing worse it is `unknown` too.
+nothing worse is `unknown`. The length of the settings table does not matter: the panels ask only for the proposals that
+wait. When more of them wait than
+[one read takes](monitoring-app.md#changing-parameters-from-the-app), only the newest are read: the panel adds one
+`unknown` item saying from which date they were read.
 Lakebase acceleration stays with `bricksmith app`.
 
 ## Models panel

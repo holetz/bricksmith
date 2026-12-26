@@ -7,6 +7,10 @@ against the value in effect, previewed over the entity's stored results and appe
 row is the forwarded identity, never a field of the body, and ``seen`` (the ``change_id`` of the latest row of the
 parameter the user saw) refuses a change over a newer one with ``409``.
 
+The value in effect, the open proposals and the latest row are each asked of the table, so their age does not matter.
+The reads of one request are not one snapshot: the preview reads ``seen`` before the value in effect and a proposal
+reads it after, so a change written between them is refused and never passes unseen.
+
 Nothing here imports FastAPI at import time; :func:`register` adds the routes to an app the server built. Like the
 server, the module defers no annotation, so FastAPI reads the ``Request`` class of each route.
 """
@@ -26,11 +30,10 @@ from bricksmith.monitor.settings import (
     SupersededError,
     body_of,
     classify,
+    day_of,
     decide,
     diff,
     effective,
-    latest,
-    pending,
     preview,
     propose,
     validate,
@@ -45,7 +48,7 @@ if TYPE_CHECKING:
     from bricksmith.monitor.settings_ops import SettingsOperations
 
 type SettingsFor = Callable[[str | None], SettingsOperations]
-_HISTORY = 200
+_HISTORY = 200  # the changes the history lists
 _UNREAD = (
     "The stored series could not be read: the operations of this monitor have no read_series. "
     "What this change would do to the colors and the alerts is not known."
@@ -70,6 +73,11 @@ def _body(data: "Mapping[str, str]") -> object:
         raise Refused(400, "body must be the parameter's value as JSON text") from None
 
 
+def _either(*reads: SeriesRead) -> dict[str, Any] | None:
+    """Return the cut that holds for all of ``reads`` together: the latest start among the ones that were cut."""
+    return max((r.cut for r in reads if r.cut), key=lambda cut: cut["since"], default=None)
+
+
 class SettingsDesk:
     """The settings routes' work: one settings table per caller, the workspace's identity, roles and clock."""
 
@@ -84,20 +92,26 @@ class SettingsDesk:
         return self.settings_for(token), who.email
 
     def read(self, request: "Request") -> dict[str, Any]:
-        """Return, for one monitor and entity, the settings in effect today, the open proposals and the history."""
+        """Return, for one monitor and entity, the settings in effect today, the open proposals and the history.
+
+        ``effective_cut``, ``pending_cut`` and ``history_cut`` say where each list starts when its read reached its
+        bound; ``cut`` is the one of the first two, which decide what applies and what waits.
+        """
         table, _who = self._table(request, "viewer")
         query = request.query_params
         monitor, name = query.get("monitor") or "", query.get("name") or ""
         if monitor not in KINDS or not name:
             raise Refused(400, f"monitor ({' or '.join(KINDS)}) and name are required")
-        read = table.read(monitor, name)
-        rows = read.points
         today = self.work.clock()[:10]
-        in_force = [_shown(r) for _, r in sorted(effective(rows, monitor, name, today).items())]
-        history = [_shown(r) for r in reversed(rows[-_HISTORY:])]
-        proposals = [_shown(r) for r in pending(rows, monitor, name)]
-        return {"settings": {"kinds": list(KINDS[monitor]), "effective": in_force, "pending": proposals,
-                             "history": history, "today": today, "cut": read.cut}}  # fmt: skip
+        waiting = table.open_proposals(monitor, name)
+        past = table.read(monitor, name, limit=_HISTORY)
+        held = table.in_force(monitor, name, today)
+        in_force = [_shown(r) for _, r in sorted(effective(held.points, monitor, name, today).items())]
+        return {"settings": {
+            "kinds": list(KINDS[monitor]), "effective": in_force, "pending": [_shown(r) for r in waiting.points],
+            "history": [_shown(r) for r in reversed(past.points)], "today": today, "cut": _either(held, waiting),
+            "effective_cut": held.cut, "pending_cut": waiting.cut, "history_cut": past.cut,
+        }}  # fmt: skip
 
     def _change(self, data: dict[str, str]) -> Change:
         _need(data, "monitor", "name", "kind")
@@ -117,10 +131,10 @@ class SettingsDesk:
         table, _who = self._table(request, role)
         change = self._change(data)
         stored = validate(change.monitor, change.kind, change.key, change.body)
-        read = table.read(change.monitor, change.entity)
-        rows = read.points
-        start = change.effective_from or self.work.clock()[:10]
-        found = effective(rows, change.monitor, change.entity, start)
+        newest = table.newest_of(change.monitor, change.entity, change.kind, change.key)  # before the value in effect
+        start = day_of(change.effective_from or self.work.clock(), "effective_from")
+        read = table.in_force(change.monitor, change.entity, start)
+        found = effective(read.points, change.monitor, change.entity, start)
         old = found.get((change.kind, change.key))
         before = body_of(old) if old is not None else None
         held = found.get((PERSISTENCE, ""))
@@ -138,9 +152,9 @@ class SettingsDesk:
             "diff": diff(before, stored),
             "preview": report,
             "cut": series.cut if series else None,  # the preview judged only the periods the read brought
-            "settings_cut": read.cut,  # the value in effect was looked for among these changes only
+            "settings_cut": read.cut,  # the value in effect is not known when it is not among these
             "persistence_found": held is not None,  # else the alerts were replayed with the default policy
-            "seen": (latest(rows, change.monitor, change.entity, change.kind, change.key) or {}).get("change_id", ""),
+            "seen": (newest or {}).get("change_id", ""),
         }
 
     def propose(self, request: "Request", data: dict[str, str]) -> dict[str, Any]:
@@ -148,11 +162,13 @@ class SettingsDesk:
         table, author = self._table(request, "operator")
         change = self._change(data)
         _need(data, "reason")
-        rows = table.rows(change.monitor, change.entity)
-        newest = latest(rows, change.monitor, change.entity, change.kind, change.key)
+        now = self.work.clock()
+        start = day_of(change.effective_from or now, "effective_from")
+        rows = table.in_force(change.monitor, change.entity, start).points
+        newest = table.newest_of(change.monitor, change.entity, change.kind, change.key)  # after the value in effect
         if "seen" in data and data["seen"] != (newest or {}).get("change_id", ""):
             raise Conflict(newest or {})
-        row = propose(rows, change, author=author, created_at=self.work.clock())
+        row = propose(rows, change, author=author, created_at=now)
         before = effective(rows, change.monitor, change.entity, row["effective_from"]).get((change.kind, change.key))
         table.append(row)
         return {"change": _shown(row), "diff": diff(body_of(before) if before else None, body_of(row))}
@@ -161,11 +177,12 @@ class SettingsDesk:
         """Approve or reject a pending proposal; the approver is never its author."""
         table, author = self._table(request, "approver")
         _need(data, "change_id", "reason")
-        read = table.read()
-        rows = read.points
-        if read.since and not any(r.get("change_id") == data["change_id"] for r in rows):
-            msg = f"the change is not among the newest ones that were read, written since {read.since}"
-            raise Refused(400, msg)
+        rows = table.open_proposals(change_id=data["change_id"]).points
+        for proposal in rows[:1]:  # with the latest row of its parameter, which tells a proposal that was superseded
+            newest = table.newest_of(
+                proposal["monitor"], proposal["entity"], proposal["kind"], str(proposal.get("key") or "")
+            )
+            rows = [*rows, *([newest] if newest else [])]
         try:
             row = decide(rows, data["change_id"], approve=approve, author=author, reason=data["reason"],
                          created_at=self.work.clock())  # fmt: skip
