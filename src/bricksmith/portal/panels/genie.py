@@ -282,15 +282,19 @@ class Genie(Panel):
         return str(done.spec_id or "")
 
     def propose(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
-        """Ask the configured provider for a class; the answer is a proposal, never saved."""
-        from bricksmith.ai.base import AIError  # noqa: PLC0415 - kept off the root import
+        """Ask the configured provider for a class; the answer is a proposal, never saved.
+
+        A provider that failed or cannot start is told in fixed words. The other errors name the key of a wrong
+        setting or the package that is missing.
+        """
+        from bricksmith.ai.base import AIError, AISettingError  # noqa: PLC0415 - kept off the root import
 
         parts = {name: _text(body, name, required=name == "question", limit=MAX_TEXT)
                  for name in ("question", "answer", "sql", "error")}  # fmt: skip
         text = "\n\n".join(f"{name.capitalize()}:\n{value}" for name, value in parts.items() if value)
         try:
             answer = (self._suggest or self._default_suggest)(ctx, text)
-        except AIError as error:
+        except (AIError, AISettingError) as error:
             raise Refused(503, provider_reason(error)) from None
         except BricksmithError as error:
             raise Refused(503, error.message) from None

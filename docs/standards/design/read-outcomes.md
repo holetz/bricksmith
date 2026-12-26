@@ -70,7 +70,7 @@ empty message says what the read behind it proved, and no more.
   | A read of the specs | the code of the refusal | `bricksmith.portal.work.refusals.refuse_read` |
   | A write of the specs | the code and the launcher's message, redacted: it says what to change | `refuse_write` in the same module |
   | A statement of the monitors | a mapped reason; `StatementError` marks the error whose text is the warehouse's | `bricksmith.monitor.operations.read_failure` |
-  | A call to an AI provider | a mapped reason, the type and the command that shows the cause | `bricksmith.portal.reasons.provider_reason` |
+  | A call to an AI provider | a mapped reason, the type, the key to check when a setting explains it (`error.setting`) and the command that shows the cause | `bricksmith.portal.reasons.provider_reason` |
 
 - **A text that leaves the server names the setting, never its value.** A password or a token lands in the wrong key by
   mistake, and a reason reaches Home, the bell, the tray and the assistant. Name the key and the form it expects:

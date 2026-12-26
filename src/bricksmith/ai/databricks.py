@@ -76,6 +76,7 @@ class DatabricksGatewayProvider(OpenAICompatibleProvider):
     ) -> None:
         """Configure the route; nothing is resolved or sent until the first call."""
         self.auth = WorkspaceAuth(profile, config_factory=config_factory)
+        self.address_key = "endpoint_base" if endpoint_base else "profile"
         super().__init__(
             endpoint_base or "",
             model=model,

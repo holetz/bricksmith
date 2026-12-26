@@ -45,6 +45,10 @@ client_id = "c"
 client_secret_env = "BI_TEST"
 """
 PROVIDER = '[ai.providers.a]\nkind = "openai"\nbase_url = "http://x"\nmodel = "m"\n'
+#: The program is one no machine has, so no test starts a real one.
+CLI = '[ai.providers.sub]\nkind = "claude-cli"\nexecutable = "no-such-program-here"\n'
+GATEWAY = '[ai.providers.gw]\nkind = "databricks"\nmodel = "m"\nprofile = "free"\n'
+MONITORED = '[portal.monitoring]\nscope = "cat.sch"\nsettings_table = "cat.sch.settings"\njob = "7"\n'
 
 
 def _set(text: str, key: str, value: str) -> str:
@@ -60,13 +64,16 @@ def _tries(text: str, key: str) -> list[tuple[str, str]]:
     return [(f"{where}-{kind}", _set(text, key, value)) for kind, value in values.items()]
 
 
+CHAT = "POST /api/assistant/chat"
+#: The answer to a save shows the lines around the change to the caller who may save the file.
+SAVE = "POST /api/panels/settings/save"
 GRID = ("quality/grid", "tool quality/grid")
 NAMED = ("index", "api/panels", "tool settings/current")
 #: What a screen shows on purpose. A bare word there looks like any other value, so only what looks like a secret goes.
 SHOWN = {
     "portal.warehouse": NAMED,
     "portal.brand.name": NAMED,
-    "ai.providers.a.model": (*NAMED, "api/assistant"),
+    **{f"ai.providers.{name}.model": (*NAMED, "api/assistant", CHAT) for name in ("a", "sub", "gw")},
     **{f"portal.quality.{key}": GRID for key in ("ledger", "revisions", "milestones")},
     **{f"portal.quality.evidence.{key}": GRID for key in ("id", "ref", "dataset")},
     **{f"portal.quality.deliveries.{key}": GRID for key in ("period", "milestone", "cause")},
@@ -84,7 +91,7 @@ MONITORED_PORTAL = (
 SETTINGS: list[tuple[str, tuple[str, ...]]] = [
     (MONITORED_PORTAL, ("profile", "warehouse", "panels", "refresh_seconds", "notifications")),
     ("[portal.brand]\n", ("name", "logo", "accent")),
-    ("[portal.monitoring]\n", ("scope", "stability_prefix", "model_prefix", "settings_table", "job", "serving")),
+    (MONITORED, ("scope", "stability_prefix", "model_prefix", "settings_table", "job", "serving")),
     ("[portal.models]\n", ("scopes",)),
     ("[portal.sessions]\n", ("claude_home", "opencode_db", "opencode_url", "active_seconds")),
     ("[portal.genie]\n", ("triage_path", "provider", "limit")),
@@ -99,15 +106,45 @@ SETTINGS: list[tuple[str, tuple[str, ...]]] = [
     ("[portal.assistant]\n", ("max_tokens", "budget_tokens", "timeout_seconds")),
     ("[ai]\n", ("default",)),
     (PROVIDER, ("kind", "base_url", "model", "api_key_env", "timeout")),
+    (CLI, ("executable", "model", "timeout", "max_budget_usd", "allowed_tools")),
+    (GATEWAY, ("profile", "model", "endpoint_base", "timeout")),
     ("[ops.budgets]\n", ("max_concurrency", "max_monthly_dbus", "max_monthly_cost", "max_run_cost")),
     ('[[ops.inputs]]\ntable = "a.b.c"\n', ("table", "slice", "min_rows")),
 ]  # fmt: skip
+#: One body per write of a panel that gets past the checks of its fields, so the write goes on to what it calls.
+BODIES: dict[str, dict[str, object]] = {
+    "bi/refresh": {"model": "entry 1 of [portal.bi.semantic] models"},
+    "genie/suggest": {"question": "revenue?"},
+    "genie/triage": {
+        "space": "s", "conversation": "c", "message": "m", "class": "grain-measure", "decision": "backlog",
+    },
+    "jobs/repair": {"run_id": 1},
+    "jobs/run-now": {"job_id": 1},
+    "models/review": {"name": "cat.sch.m"},
+    "quality/gap-spec": {"dimension": "on-time"},
+    "settings/save": {"refresh_seconds": 60, "dry_run": True},
+}  # fmt: skip
+#: The same for the writes of the monitoring API; each takes the fields it knows.
+MONITORING_BODY = {
+    "name": "d", "alert_id": "a", "action": "acknowledge", "reason": "r", "period": "2026-09", "mark": "expected",
+    "periods": "2026-09", "monitor": "stability", "kind": "persistence", "body": "{}", "change_id": "c",
+}  # fmt: skip
 CASES = [case for text, keys in SETTINGS for key in keys for case in _tries(text, key)]
 
 
 @pytest.fixture
 def secrets_machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A machine with one profile, no agent session and no network: every request is answered 404."""
+    """A machine with one profile, no agent session and no network.
+
+    A request of the workspace client is answered 404 and any other connection is refused. A relative path of a setting
+    lands in the test's own folder.
+    """
+
+    def refuse(*_args: object, **_options: object) -> None:
+        raise ConnectionRefusedError(111, "Connection refused")
+
+    monkeypatch.setattr("socket.create_connection", refuse)
+    monkeypatch.chdir(tmp_path)
     (tmp_path / "cfg").write_text("[free]\nhost = https://workspace.example\ntoken = t\n", encoding="utf-8")
     monkeypatch.setenv("DATABRICKS_CONFIG_FILE", str(tmp_path / "cfg"))
     monkeypatch.setenv("BRICKSMITH_STATE_DIR", str(tmp_path / "state"))
@@ -175,13 +212,15 @@ def test_a_secret_in_a_setting_leaves_the_server_nowhere(
             seen[f"{panel}/{read}"] = client.get(f"/api/panels/{panel}/{read}").text
         for method, path in _routes(app):
             seen[f"{method} {path}"] = client.request(method, path, json={}, headers=SAME).text
+        portal.local = Identity("bo@example.com", "approver")
+        seen |= {f"POST {path}": client.post(path, json=body, headers=SAME).text for path, body in _posts(app)}
     approver = portal.context(Identity("bo@example.com", "approver"))
     for panel, read in reads:
         seen[f"tool {panel}/{read}"] = chat.run_tool({"panel": panel, "read": read}, approver)
     assert "settings/current" in seen
-    shown: set[str] = set()
+    shown = {SAVE}
     if name.endswith("-word"):  # nothing tells it from the value the setting wants
-        shown = {"settings/current", *SHOWN.get(name.removesuffix("-word"), ())}
+        shown |= {"settings/current", *SHOWN.get(name.removesuffix("-word"), ())}
     assert {where for where, said in seen.items() if SECRET in said} <= shown
     assert SECRET not in caplog.text
 
@@ -197,6 +236,23 @@ def _routes(app: Any) -> list[tuple[str, str]]:  # noqa: ANN401
                 assert "{" not in path, f"a new parameter: spell {route.path} out here"
                 found += [(method, f"{API_PATH}{path}") for method in sorted(route.methods - {"HEAD"})]
     return found
+
+
+def _posts(app: Any) -> list[tuple[str, dict[str, object]]]:  # noqa: ANN401
+    """Return every POST of the portal, taken from the app and its panels, each with a body that passes its checks."""
+    portal = app.state.portal
+    writes = {f"{panel.id}/{name}" for panel in portal.registry.panels for name in panel.writes()}
+    assert writes == set(BODIES), "a new write: give it a body in BODIES"
+    own = {route.path for route in app.routes if "POST" in (getattr(route, "methods", None) or ())}
+    assert own == {"/api/panels/{panel_id}/{name}", "/api/assistant/chat", "/api/assistant/clear"}
+    found = [(f"/api/panels/{write}", BODIES[write]) for write in sorted(writes)]
+    found += [("/api/assistant/chat", {"message": "hi"}), ("/api/assistant/clear", {})]
+    targets = {"decision": MONITORING_BODY, "targets": [{"name": "d", "alert_id": "a"}]}
+    return found + [
+        (path, targets if path.endswith("/actions") else dict(MONITORING_BODY))
+        for method, path in _routes(app)
+        if method == "POST"
+    ]
 
 
 #: The routes that ask no workspace, so they answer whatever the profile is.
@@ -269,3 +325,46 @@ def test_the_monitoring_api_repeats_no_value_of_the_environment(
 ) -> None:
     monkeypatch.setenv(variable, SECRET)
     _all_say(_monitoring(secrets_monitored, "free"), said)
+
+
+@pytest.mark.parametrize("value", [SECRET, ADDRESS])
+@pytest.mark.parametrize(
+    ("text", "key", "said"),
+    [
+        (CLI, "executable", "the AI provider cannot start (AISettingError); check [ai.providers.sub] executable"),
+        (
+            PROVIDER,
+            "api_key_env",
+            "the AI provider has no credentials or refused them (AIAuthError); check [ai.providers.a] api_key_env",
+        ),
+        (PROVIDER, "base_url", "the AI provider failed (AIProviderError); check [ai.providers.a] base_url"),
+    ],
+)
+def test_a_wrong_setting_of_a_provider_is_told_by_the_provider_and_the_key(
+    secrets_machine: Path, text: str, key: str, said: str, value: str
+) -> None:
+    app = _portal(secrets_machine, _set(text, key, json.dumps(value)))
+    app.state.portal.local = Identity("bo@example.com", "approver")
+    with TestClient(app, base_url="http://testserver", cookies={COOKIE: TOKEN}) as client:
+        asked = client.post("/api/panels/genie/suggest", json=BODIES["genie/suggest"], headers=SAME)
+        chat = client.post("/api/assistant/chat", json={"message": "hi"}, headers=SAME)
+    said += ", or run `bricksmith ai check` to see why"
+    assert (asked.status_code, asked.json()["error"]) == (503, said)
+    assert json.dumps(said) in chat.text
+
+
+def test_a_provider_that_does_not_answer_is_told_by_the_provider_and_the_key(
+    secrets_machine: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def wait(*_args: object, **_options: object) -> None:
+        raise TimeoutError
+
+    monkeypatch.setattr("socket.create_connection", wait)
+    app = _portal(secrets_machine, _set(PROVIDER, "base_url", f'"http://{SECRET}.example/v1"'))
+    app.state.portal.local = Identity("bo@example.com", "approver")
+    with TestClient(app, base_url="http://testserver", cookies={COOKIE: TOKEN}) as client:
+        asked = client.post("/api/panels/genie/suggest", json=BODIES["genie/suggest"], headers=SAME)
+    assert asked.json()["error"] == (
+        "the AI provider did not answer in time (AITimeoutError); check [ai.providers.a] base_url, "
+        "or run `bricksmith ai check` to see why"
+    )

@@ -366,7 +366,7 @@ class Turn:
 
     def events(self) -> Iterator[str]:  # noqa: C901, PLR0912, PLR0915 - one loop: rounds, tool lines, caps, persistence
         """Yield the SSE events of the turn and keep the conversation."""
-        from bricksmith.ai.base import AIError, AITimeoutError, Message, TextDelta, Usage  # noqa: PLC0415
+        from bricksmith.ai.base import AITimeoutError, Message, TextDelta, Usage  # noqa: PLC0415
 
         limits, conv = self.a.limits, self.conversation
         deadline = self.a.clock() + limits.timeout_seconds
@@ -422,7 +422,7 @@ class Turn:
                 yield sse("tool", {"read": label})
                 result = self.a.run_tool(tool, self.ctx)
                 extra += [Message("assistant", text.strip()), Message("user", f"Tool result for {label}:\n{result}")]
-        except AIError as error:
+        except BricksmithError as error:  # a provider that cannot start raises one that is not an AIError
             failed = {"code": error.code, "message": provider_reason(error)}
         except Refused as refused:
             failed = {"code": "refused", "message": refused.message}
