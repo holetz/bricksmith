@@ -22,7 +22,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
     from pathlib import Path
 
 _INIT = "__init__"
@@ -37,10 +37,14 @@ def string_literals(source: str) -> frozenset[str]:
 
 
 def _statements(body: Iterable[ast.stmt]) -> Iterator[ast.stmt]:
-    """Yield every statement, nested blocks included, without visiting expressions."""
+    """Yield every statement that can run, nested blocks included, without visiting expressions.
+
+    The body of ``if TYPE_CHECKING:`` never runs, so its imports are not edges; its ``else`` does run.
+    """
     for node in body:
         yield node
-        for name in ("body", "orelse", "finalbody", "handlers", "cases"):
+        blocks = ("orelse",) if _type_checking(node) else ("body", "orelse", "finalbody", "handlers", "cases")
+        for name in blocks:
             value = getattr(node, name, None)
             if isinstance(value, list):
                 yield from _statements(cast("list[ast.stmt]", value))
@@ -53,24 +57,40 @@ class ImportGraph:
     names: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # path -> dotted names (one per root)
     modules: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # dotted name -> paths
     imports: Mapping[str, frozenset[str]] = field(default_factory=dict)  # path -> imported paths
+    by_name: Mapping[str, frozenset[str]] = field(default_factory=dict)  # path -> those only a quoted name reaches
 
     @property
     def paths(self) -> frozenset[str]:
         """Return every Python file of the graph."""
         return frozenset(self.imports)
 
-    def importers(self, paths: Iterable[str]) -> frozenset[str]:
-        """Return ``paths`` and every file that imports one of them, directly or through other files."""
+    def importers(
+        self, paths: Iterable[str], *, named: Iterable[str] = (), follow: Callable[[str], bool] | None = None
+    ) -> frozenset[str]:
+        """Return ``paths``, ``named`` and every file that imports one of them, directly or through other files.
+
+        A change follows one quoted-name edge (see ``by_name``), not a second one: a list of module names that loads
+        another list loads it on demand. ``named`` are files whose change is not an import already (a data file of
+        their package), so they start with that edge used. ``follow`` names the files whose quoted names are always
+        followed (tests and conftests).
+        """
         reverse: dict[str, set[str]] = {}
         for source, targets in self.imports.items():
             for target in targets:
                 reverse.setdefault(target, set()).add(source)
-        seen = {path for path in paths if path in self.imports}
+        # path -> whether the change got there through a quoted name; reached by imports alone wins
+        seen = {path: True for path in named if path in self.imports}
+        seen.update((path, False) for path in paths if path in self.imports)
         queue = deque(seen)
         while queue:
-            for source in reverse.get(queue.popleft(), ()):
-                if source not in seen:
-                    seen.add(source)
+            target = queue.popleft()
+            for source in reverse.get(target, ()):
+                quoted = target in self.by_name.get(source, ())
+                if quoted and seen[target] and not (follow and follow(source)):
+                    continue
+                state = seen[target] or quoted
+                if source not in seen or (seen[source] and not state):
+                    seen[source] = state
                     queue.append(source)
         return frozenset(seen)
 
@@ -96,8 +116,8 @@ def _with_parents(name: str) -> list[str]:
 
 
 def _type_checking(node: ast.stmt) -> bool:
-    """Return whether ``node`` is ``if TYPE_CHECKING:`` (or ``if typing.TYPE_CHECKING:``) with no ``else``."""
-    if not isinstance(node, ast.If) or node.orelse:
+    """Return whether ``node`` is ``if TYPE_CHECKING:`` (or ``if typing.TYPE_CHECKING:``)."""
+    if not isinstance(node, ast.If):
         return False
     test = node.test
     return (isinstance(test, ast.Name) and test.id == _TYPE_CHECKING) or (
@@ -112,7 +132,7 @@ def _reexport_statements(path: str, tree: ast.Module) -> list[ast.ImportFrom]:
     return [
         statement
         for node in tree.body
-        if _type_checking(node)
+        if _type_checking(node) and not cast("ast.If", node).orelse
         for statement in cast("ast.If", node).body
         if isinstance(statement, ast.ImportFrom)
     ]
@@ -189,9 +209,10 @@ class _Reader:
                 found |= {path for init in inits for path in self._exported(init, alias.name)}
         return found
 
-    def read(self, path: str, tree: ast.Module | None, source: str) -> frozenset[str]:
+    def read(self, path: str, tree: ast.Module | None, source: str) -> tuple[frozenset[str], frozenset[str]]:
+        """Return the files ``path`` imports, and those of them that only a quoted name reaches."""
         if tree is None:
-            return frozenset()
+            return frozenset(), frozenset()
         skipped = {id(node) for node in self.declared.get(path, ())}
         found: set[str] = set()
         for node in _statements(tree.body):
@@ -202,11 +223,15 @@ class _Reader:
                     found |= self.targets(alias.name)
             elif isinstance(node, ast.ImportFrom):
                 found |= self._from(path, node)
+        quoted: set[str] = set()
         for literal in string_literals(source):
             if literal in self.modules:
-                found |= self.targets(literal)
+                quoted |= self.targets(literal)
+        quoted -= found
+        found |= quoted
         found.discard(path)
-        return frozenset(found)
+        quoted.discard(path)
+        return frozenset(found), frozenset(quoted)
 
 
 def _parse(path: str, source: str) -> ast.Module | None:
@@ -237,8 +262,10 @@ def build_import_graph(root: Path, files: Iterable[str], python_roots: Sequence[
         trees[path] = _parse(path, sources[path])
     declared = {path: found for path, tree in trees.items() if tree and (found := _reexport_statements(path, tree))}
     reader = _Reader(names, frozen, declared)
-    imports = {path: reader.read(path, trees[path], sources[path]) for path in paths}
-    return ImportGraph(names=names, modules=frozen, imports=imports)
+    read = {path: reader.read(path, trees[path], sources[path]) for path in paths}
+    imports = {path: found for path, (found, _) in read.items()}
+    by_name = {path: quoted for path, (_, quoted) in read.items() if quoted}
+    return ImportGraph(names=names, modules=frozen, imports=imports, by_name=by_name)
 
 
 __all__ = ["ImportGraph", "build_import_graph", "string_literals"]
