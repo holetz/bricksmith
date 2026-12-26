@@ -83,7 +83,10 @@ dev = [
 # Heavy integrations for tests/remote; deliberately not a default group (see docs/project/specifications.md).
 remote = [
   "databricks-bundles>=1.28",
-  "databricks-connect>=17.3,<20",
+  # Floor for the lock only (the `spark` extra keeps its range): 18.3.9 declares `pandas<3` and `pyarrow<25`, and
+  # 18.0.0 declares no ceiling, so without it an update takes pandas 3 by downgrading Connect. Drop the floor once the
+  # newest Databricks Connect release allows pandas 3 and pyarrow 25 or newer.
+  "databricks-connect>=18.3.9,<20",
   "databricks-sdk>=0.171",
   "mlflow>=3.18",
   "scikit-learn>=1.9",

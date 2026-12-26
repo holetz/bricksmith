@@ -39,9 +39,10 @@ def test_every_extra_requirement_carries_a_lower_bound() -> None:
     assert unbounded == []
 
 
-def test_spark_extra_and_remote_group_agree_on_the_connect_range() -> None:
+def test_remote_group_floors_connect_above_the_spark_extra() -> None:
     root = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text(encoding="utf-8"))
     remote = [r for r in root["dependency-groups"]["remote"] if r.startswith("databricks-connect")]
     spark = [r for r in _extras()["spark"] if r.startswith("databricks-connect")]
-    assert spark == remote
-    assert len(spark) == 1
+    # Users keep the wider range; the lock's floor stops an update from downgrading Connect to reach pandas 3.
+    assert spark == ["databricks-connect>=17.3,<20"]
+    assert remote == ["databricks-connect>=18.3.9,<20"]
