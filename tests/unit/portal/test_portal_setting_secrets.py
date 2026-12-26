@@ -6,6 +6,7 @@ take any text show it (``SHOWN``). The network is faked under the real SDK clien
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -14,8 +15,10 @@ from starlette.testclient import TestClient
 
 from bricksmith.app.access import Identity
 from bricksmith.app.cache import ReadCache
+from bricksmith.app.server import _READS, _WHOLE, MONITORS
 from bricksmith.errors import ConfigError
 from bricksmith.portal.config import load
+from bricksmith.portal.monitoring import API_PATH
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import COOKIE, Session
@@ -26,6 +29,7 @@ if TYPE_CHECKING:
 SECRET = "hunter2-invented"  # noqa: S105 - an invented value
 ADDRESS = f"https://someone:{SECRET}@files.example/x"
 TOKEN = "e" * 40
+SAME = {"origin": "http://testserver"}
 QUALITY = '[portal.quality]\ndimensions = ["on-time"]\n'
 EVIDENCE = QUALITY + '[[portal.quality.evidence]]\ndimension = "on-time"\nkind = "check"\nref = "r"\n'
 DELIVERY = QUALITY + '[[portal.quality.deliveries]]\nperiod = "2026-09"\nmilestone = "m"\ndeadline = "2026-10-05"\n'
@@ -70,16 +74,10 @@ PANELS = [
     "costs", "settings", "help",
 ]  # fmt: skip
 
-#: The reads of the monitoring API that the portal mounts.
-MONITORING = (
-    "overview", "cache", "lakebase", "policy", "settings?monitor=stability&name=x",
-    "stability/status", "stability/alerts", "stability/behind", "stability/actions", "stability/runs",
-    "model/status", "model/alerts", "model/behind", "model/actions", "model/runs",
-    "stability/series?name=x", "stability/marks",
-)  # fmt: skip
-
 #: The monitoring settings are all there, so a wrong ``[portal]`` value reaches the monitors' own factories.
-MONITORED_PORTAL = '[portal.monitoring]\nscope = "cat.sch"\n[portal]\nwarehouse = "w"\n'
+MONITORED_PORTAL = (
+    '[portal.monitoring]\nscope = "cat.sch"\nsettings_table = "cat.sch.settings"\n[portal]\nwarehouse = "w"\n'
+)
 SETTINGS: list[tuple[str, tuple[str, ...]]] = [
     (MONITORED_PORTAL, ("profile", "warehouse", "panels", "refresh_seconds", "notifications")),
     ("[portal.brand]\n", ("name", "logo", "accent")),
@@ -172,8 +170,8 @@ def test_a_secret_in_a_setting_leaves_the_server_nowhere(
             seen[path or "index"] = answer.text
         for panel, read in reads:
             seen[f"{panel}/{read}"] = client.get(f"/api/panels/{panel}/{read}").text
-        for path in MONITORING:
-            seen[f"monitoring/{path}"] = client.get(f"/api/monitoring/{path}").text
+        for method, path in _routes(app):
+            seen[f"{method} {path}"] = client.request(method, path, json={}, headers=SAME).text
     approver = portal.context(Identity("bo@example.com", "approver"))
     for panel, read in reads:
         seen[f"tool {panel}/{read}"] = chat.run_tool({"panel": panel, "read": read}, approver)
@@ -185,29 +183,59 @@ def test_a_secret_in_a_setting_leaves_the_server_nowhere(
     assert SECRET not in caplog.text
 
 
-def _monitoring(project: Path, profile: str, *paths: str) -> list[tuple[int, str]]:
-    """Return the status and the words of each path of the monitoring API, as a viewer, with every setting there."""
-    text = f'[portal]\nprofile = "{profile}"\nwarehouse = "w"\n[portal.monitoring]\nscope = "cat.sch"\n'
-    app = _portal(project, text + 'settings_table = "cat.sch.settings"\n')
-    app.state.portal.local = Identity("ana@example.com", "viewer")
+def _routes(app: Any) -> list[tuple[str, str]]:  # noqa: ANN401
+    """Return every route of the monitoring API as the portal mounts it, each monitor and each read spelled out."""
+    mounted = app.state.portal.shared.get("monitoring")
+    found: list[tuple[str, str]] = []
+    for route in mounted.routes if mounted else ():
+        for kind in MONITORS if "{kind}" in route.path else ("",):
+            for name in _READS if "{name}" in route.path else ("",):
+                path = route.path.replace("{kind}", kind).replace("{name}", name)
+                assert "{" not in path, f"a new parameter: spell {route.path} out here"
+                found += [(method, f"{API_PATH}{path}") for method in sorted(route.methods - {"HEAD"})]
+    return found
+
+
+#: The routes that ask no workspace, so they answer whatever the profile is.
+LOCAL = {f"GET {API_PATH}/{name}" for name in ("app.css", "cache", "lakebase", "policy")}
+
+
+def _monitoring(project: Path, profile: str) -> dict[str, tuple[int, str]]:
+    """Return the status and the body of every monitoring route, for an approver, with a profile and a warehouse set."""
+    app = _portal(project, f'{MONITORED_PORTAL}profile = "{profile}"\n')
+    app.state.portal.local = Identity("ana@example.com", "approver")
+    routes = _routes(app)
+    assert {method for method, _ in routes} == {"GET", "POST"}
     with TestClient(app, base_url="http://testserver", cookies={COOKIE: TOKEN}) as client:
-        answers = [client.get(f"/api/monitoring/{path}") for path in paths]
-    return [(answer.status_code, answer.json()["error"]) for answer in answers]
+        answers = {f"{m} {path}": client.request(m, path, json={}, headers=SAME) for m, path in routes}
+    assert f"POST {API_PATH}/stability/mark" in answers
+    return {route: (answer.status_code, answer.text) for route, answer in answers.items()}
 
 
-MONITORED = ("overview", "stability/status", "model/status", "settings?monitor=stability&name=x")
+def _all_say(answers: dict[str, tuple[int, str]], said: str) -> None:
+    """Check that every route that needs the workspace says exactly ``said``, and the others answer."""
+    wrong = {route: (400, json.dumps({"error": said})) for route in answers if route not in LOCAL}
+    for read, what in _WHOLE.items():  # a read of a whole monitor has fixed words of its own for any failure
+        failed = (502, json.dumps({"error": f"{what} could not be read: the statement failed"}))
+        wrong |= {f"GET {API_PATH}/{kind}/{read}": failed for kind in MONITORS}
+    assert {route: answers[route] for route in wrong if answers[route] != wrong[route]} == {}
+    assert {answers[route][0] for route in LOCAL} == {200}
 
 
 @pytest.mark.parametrize("profile", [SECRET, ADDRESS])
 def test_the_monitoring_api_tells_a_wrong_profile_by_its_key(secrets_machine: Path, profile: str) -> None:
     said = "[portal] profile must name a profile of this machine's Databricks configuration file"
-    assert _monitoring(secrets_machine, profile, *MONITORED) == [(400, said)] * len(MONITORED)
+    answers = _monitoring(secrets_machine, profile)
+    assert [
+        route for route, (_, text) in answers.items() if SECRET in text or str(secrets_machine.parent) in text
+    ] == []
+    _all_say(answers, said)
 
 
 def test_the_monitoring_api_names_no_path_of_a_configuration_file_it_cannot_read(secrets_machine: Path) -> None:
     (secrets_machine.parent / "cfg").write_text("no section\n", encoding="utf-8")
     said = "[portal] profile could not be checked: the Databricks configuration file could not be read"
-    assert _monitoring(secrets_machine, "free", *MONITORED) == [(400, said)] * len(MONITORED)
+    _all_say(_monitoring(secrets_machine, "free"), said)
 
 
 @pytest.mark.parametrize(
@@ -222,4 +250,4 @@ def test_the_monitoring_api_repeats_no_value_of_the_environment(
     secrets_machine: Path, monkeypatch: pytest.MonkeyPatch, variable: str, said: str
 ) -> None:
     monkeypatch.setenv(variable, SECRET)
-    assert _monitoring(secrets_machine, "free", *MONITORED) == [(400, said)] * len(MONITORED)
+    _all_say(_monitoring(secrets_machine, "free"), said)
