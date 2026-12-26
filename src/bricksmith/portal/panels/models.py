@@ -151,8 +151,12 @@ class Models(Panel):
 
     def list(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
         """Return the models with aliases, version counts and the monitoring state; ``truncated`` when capped."""
+        from bricksmith.portal.work.refusals import writes_off  # noqa: PLC0415 - loaded where used
+
         rows, cut = self._listing(ctx)
+        off = writes_off(ctx)
         return {
+            **({"writes_off": off} if off else {}),
             "models": rows,
             "truncated": cut,
             "scopes": clean(self._scopes(ctx)),
@@ -171,12 +175,24 @@ class Models(Panel):
         states = self._states(ctx)
         return {**found, "monitoring": models.monitoring_for(name, states)}
 
+    def describe(self, ctx: PortalContext) -> dict[str, Any]:
+        """Return the declaration; in a Databricks App this panel offers no write."""
+        from bricksmith.portal.work.refusals import writes_off  # noqa: PLC0415 - loaded where used
+
+        found = super().describe(ctx)
+        if writes_off(ctx):
+            found["writes"] = []
+        return found
+
     def writes(self) -> Mapping[str, Action]:
         """``review`` needs an operator."""
         return {"review": Action(self.review)}
 
     def review(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
         """Capture a spec asking for a review of ``name``; nothing in the registry changes."""
+        from bricksmith.portal.work.refusals import refuse_in_app, refuse_write  # noqa: PLC0415 - loaded where used
+
+        refuse_in_app(ctx)
         name = body.get("name")
         reason = body.get("reason", "")
         if not isinstance(name, str) or not name.strip():
@@ -188,8 +204,6 @@ class Models(Panel):
         name = name.strip()
         found = self.detail(ctx, {"name": name})
         title, problem = models.review_text(name, found, " ".join(reason.split()))
-        from bricksmith.portal.work.refusals import refuse_write  # noqa: PLC0415 - loaded where used
-
         try:
             done = self.work(ctx).capture(title, problem)
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows

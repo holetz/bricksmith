@@ -32,7 +32,7 @@ const share = (dim) => {
 };
 
 // The button that captures a spec for one gap; what it answered is kept by the screen, so it survives another row.
-function GapSpec({ gap, id, note, setNote }) {
+function GapSpec({ gap, id, note, setNote, off }) {
   const send = async () => {
     setNote(id, { busy: true });
     try {
@@ -43,11 +43,12 @@ function GapSpec({ gap, id, note, setNote }) {
       setNote(id, { ok: false, text: error.message });
     }
   };
+  if (off) return null; // the card says why, once
   return html`<button type="button" class="btn strong wide" disabled=${Boolean(note && note.busy)} data-test="gap-spec" onClick=${send}>Turn gap into spec</button>
     ${note && note.text ? html`<p role=${note.ok ? "status" : "alert"} data-test="gap-note">${note.text}</p>` : null}`;
 }
 
-function Evidence({ item, note, setNote }) {
+function Evidence({ item, note, setNote, off }) {
   return html`<article class="evidence" data-test="evidence" data-id=${item.id} data-state=${item.state}>
     <p class="evidence-head"><${Tag} kind>${item.kind}<//> <code>${item.ref}</code>
       ${item.dataset ? html` <span class="chip">${item.dataset}</span>` : null}</p>
@@ -60,18 +61,21 @@ function Evidence({ item, note, setNote }) {
     ]} />
     ${item.state === "proven" || item.state === "unread" ? null : html`<div class="gap" data-test="gap" data-kind="evidence" data-id=${item.id}>
       <p><strong>Gap.</strong> The ${item.kind} evidence is ${item.state}${item.overdue ? " and overdue" : ""}.</p>
-      <${GapSpec} gap=${{ evidence: item.id }} id=${"evidence:" + item.id} note=${note} setNote=${setNote} />
+      <${GapSpec} gap=${{ evidence: item.id }} id=${"evidence:" + item.id} note=${note} setNote=${setNote} off=${off} />
     </div>`}
   </article>`;
 }
 
-function Detail({ dim, notes, setNote }) {
+function Detail({ dim, notes, setNote, off }) {
+  // A gap is what offers a spec: with none, there is nothing to explain.
+  const offers = !dim.evidence.length || dim.evidence.some((e) => e.state !== "proven" && e.state !== "unread");
   return html`<${Card} data-test="dimension" data-name=${dim.name} data-state=${dim.state}>
     <header><span class="kicker">Dimension</span><h2>${dim.name}</h2><p><${Word} state=${dim.state} /></p></header>
-    ${dim.evidence.map((e) => html`<${Evidence} key=${e.id} item=${e} note=${notes["evidence:" + e.id]} setNote=${setNote} />`)}
+    ${off && offers ? html`<p class="note" data-test="writes-off">${off[0].toUpperCase() + off.slice(1)}</p>` : null}
+    ${dim.evidence.map((e) => html`<${Evidence} key=${e.id} item=${e} note=${notes["evidence:" + e.id]} setNote=${setNote} off=${off} />`)}
     ${dim.evidence.length ? null : html`<div class="gap" data-test="gap" data-kind="uncovered">
       <p data-test="uncovered"><strong>Gap.</strong> No evidence is declared for this dimension.</p>
-      <${GapSpec} key=${dim.name} gap=${{ dimension: dim.name }} id=${"dimension:" + dim.name} note=${notes["dimension:" + dim.name]} setNote=${setNote} />
+      <${GapSpec} key=${dim.name} gap=${{ dimension: dim.name }} id=${"dimension:" + dim.name} note=${notes["dimension:" + dim.name]} setNote=${setNote} off=${off} />
     </div>`}
   <//>`;
 }
@@ -189,7 +193,7 @@ export default function Quality({ panel, view, tick }) {
       const dim = shown.find((x) => x.name === chosen) || shown.find((x) => x.state !== "proven") || shown[0];
       return html`
         <${Figures} data=${d} />
-        <${Split} label="Dimension detail" detail=${dim ? html`<${Detail} dim=${dim} notes=${notes} setNote=${setNote} />` : null}>
+        <${Split} label="Dimension detail" detail=${dim ? html`<${Detail} dim=${dim} notes=${notes} setNote=${setNote} off=${d.writes_off} />` : null}>
           <${Grid} data=${d} filter=${filter} selected=${dim && dim.name} pick=${choose} />
         <//>
         ${d.deliveries.items.length ? html`<${Deliveries} data=${d.deliveries} />` : null}

@@ -210,7 +210,20 @@ class Quality(Panel):
                 "unmeasured": unmeasured,
             },
         }
-        return clean(found)  # the grid shows what is declared: a secret pasted in it stays out
+        from bricksmith.portal.work.refusals import writes_off  # noqa: PLC0415 - loaded where used
+
+        off = writes_off(ctx)
+        # the grid shows what is declared: a secret pasted in it stays out
+        return {**clean(found), **({"writes_off": off} if off else {})}
+
+    def describe(self, ctx: PortalContext) -> dict[str, Any]:
+        """Return the declaration; in a Databricks App this panel offers no write."""
+        from bricksmith.portal.work.refusals import writes_off  # noqa: PLC0415 - loaded where used
+
+        found = super().describe(ctx)
+        if writes_off(ctx):
+            found["writes"] = []
+        return found
 
     def writes(self) -> Mapping[str, Action]:
         """``gap-spec`` needs an operator."""
@@ -218,6 +231,9 @@ class Quality(Panel):
 
     def gap_spec(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
         """Capture a spec that closes one gap: an evidence ``id``, or a ``dimension`` with no evidence."""
+        from bricksmith.portal.work.refusals import refuse_in_app, refuse_write  # noqa: PLC0415 - loaded where used
+
+        refuse_in_app(ctx)
         if ctx.extras.get("read_only") or ctx.role == "viewer":
             raise Refused(403, "writes are unavailable here")
         evidence, dimension = body.get("evidence"), body.get("dimension")
@@ -234,8 +250,6 @@ class Quality(Panel):
             title, problem = dimensions.gap_text(row.name, None)
         else:
             raise Refused(422, "evidence or dimension is required")
-        from bricksmith.portal.work.refusals import refuse_write  # noqa: PLC0415 - loaded where used
-
         try:
             done = self.work(ctx).capture(clean(title), clean(problem))
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
