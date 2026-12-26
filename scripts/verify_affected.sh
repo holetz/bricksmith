@@ -1,11 +1,24 @@
 #!/bin/sh
 # The worker gate: ruff, format and pyright in full, then pytest only on the test files the branch affects.
 # It sits beside verify_repo.sh and never replaces it: the full suite stays the merge evidence (CI and verify_repo.sh).
-# Every uncertain case runs the full suite and says why; the decision is printed on a "verify_affected:" line.
+# A selection this machine cannot finish in time runs only the tests of the changed files and exits CI_ONLY_EXIT:
+# that is not a pass, the rest of the suite belongs to the pull request's CI.
+# Every uncertain case asks for the full suite and says why; the decision is printed on a "verify_affected:" line.
 # BRICKSMITH_VERIFY_BASE picks the base ref (default origin/main); BRICKSMITH_VERIFY_FULL=1 forces the full suite.
 set -eu
 cd "$(dirname "$0")/.."
 BASE="${BRICKSMITH_VERIFY_BASE:-origin/main}"
+
+# The most test files one run takes, a browser test file (a "browser" folder) counted as BROWSER_FILE_WEIGHT of them.
+# An agent's command is stopped at 600 s, so the tests have to end in under 8 minutes. Measured on this machine, one
+# browser file takes about 18 s and another about 1 s, and the 10 slowest files took 425 s: 240 admits at most 12
+# browser files. See "Measured" in docs/project/worker-gate.md before raising either.
+MAX_TEST_FILES=240
+BROWSER_FILE_WEIGHT=20
+# The exit status of "only CI can run this": lint, types and the changed files' tests passed, the rest did not run.
+# pytest ends with 0 to 5 and the shell with 126 and above, so 20 is none of theirs.
+CI_ONLY_EXIT=20
+
 if [ "${BRICKSMITH_SKIP_BROWSER_TESTS:-}" = "1" ]; then
   echo "verify_affected: browser tests opted out (BRICKSMITH_SKIP_BROWSER_TESTS=1); they skip without Chromium." >&2
 else
@@ -17,9 +30,24 @@ uv run ruff check
 uv run ruff format --check
 uv run pyright
 
-# Decide what pytest runs: line 1 is the mode (affected, full or none), line 2 the reason, then one test file per line.
+# Decide what pytest runs. Arguments: the file limit, a browser file's weight, the base ref and why there is no report
+# ("" when there is one).
+# Line 1 is the mode (affected, ci, full or none), line 2 the reason, then one test file per line.
 DECIDE='
-import json, sys
+import json, re, subprocess, sys
+from pathlib import Path, PurePosixPath
+
+limit, weight, base, failed = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
+
+def size(tests):
+    return sum(weight if "browser" in PurePosixPath(path).parts[:-1] else 1 for path in tests)
+
+def within(tests):
+    kept = []
+    for path in tests:
+        if size([*kept, path]) <= limit:
+            kept.append(path)
+    return kept
 
 def done(mode, reason, tests=()):
     print(mode)
@@ -27,6 +55,45 @@ def done(mode, reason, tests=()):
     print("\n".join(tests))
     raise SystemExit
 
+def is_test(path):
+    name = PurePosixPath(path).name
+    named = name.startswith("test_") or name.endswith("_test.py")
+    return path.startswith("tests/") and path.endswith(".py") and named and Path(path).is_file()
+
+def git(*args):
+    found = subprocess.run(["git", *args, "-z"], capture_output=True, text=True, check=False)
+    return [path for path in found.stdout.split("\0") if path]
+
+def too_much(why, tests, changed):
+    # The tests of the changed files: the changed test files, and the selected tests that name a changed module.
+    own = {path for path in changed if is_test(path)}
+    patterns = []
+    for path in changed:
+        if not path.endswith(".py") or path.startswith("tests/"):
+            continue
+        parts = list(PurePosixPath(path.removeprefix("src/")).with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts.pop()
+        if len(parts) > 1:
+            parent, leaf = re.escape(".".join(parts[:-1])), re.escape(parts[-1])
+            patterns.append(rf"\b{parent}\.{leaf}\b|\bfrom {parent} import [^\n]*\b{leaf}\b")
+    near = set(own)
+    if patterns:
+        wanted = re.compile("|".join(patterns))
+        near |= {path for path in tests if is_test(path) and wanted.search(Path(path).read_text("utf-8", "replace"))}
+    if size(near) > limit:
+        near = own
+    kept = within(sorted(near))
+    ran = f"running {len(kept)} of {len(near)} test file(s) of the changed files" if near else "no test of the changed files"
+    done("ci", f"{why}: {ran}; the rest of the suite belongs to the pull request CI", kept)
+
+def without_report(why):
+    changed = git("diff", "--name-only", "--no-renames", "--merge-base", base)
+    changed += git("ls-files", "--others", "--exclude-standard")
+    too_much(why, [], changed)
+
+if failed:
+    without_report(failed)
 try:
     report = json.load(sys.stdin)
     tests = list(report["tests"])
@@ -34,42 +101,64 @@ try:
     everything = bool(report["everything"])
     reasons = list(report.get("reasons") or [])
 except (ValueError, KeyError, TypeError):
-    done("full", "the selector output could not be read")
+    without_report("the selector output could not be read")
 if everything:
-    done("full", "the selector selected everything" + (" (" + str(reasons[0]) + ")" if reasons else ""))
+    why = "the selector selected everything" + (" (" + str(reasons[0]) + ")" if reasons else "")
+    too_much(why, tests, changed)
 if not tests and any(str(path).endswith(".py") for path in changed):
-    done("full", "the selector returned no test for a changed Python file")
+    too_much("the selector returned no test for a changed Python file", tests, changed)
 if not tests:
     done("none", "the diff changes no Python file and selects no test")
+if size(tests) > limit:
+    too_much(f"{len(tests)} affected test files count as {size(tests)}, more than {limit}", tests, changed)
 done("affected", str(len(tests)) + " affected test files", tests)
 '
 if [ "${BRICKSMITH_VERIFY_FULL:-}" = "1" ]; then
-  mode=full
-  reason="forced by BRICKSMITH_VERIFY_FULL=1"
-  tests=""
+  decision="full
+forced by BRICKSMITH_VERIFY_FULL=1"
 elif report=$(uv run bricksmith tasks affected --base "$BASE" --json); then
-  decision=$(printf '%s\n' "$report" | python3 -c "$DECIDE")
-  mode=$(printf '%s\n' "$decision" | sed -n 1p)
-  reason=$(printf '%s\n' "$decision" | sed -n 2p)
-  tests=$(printf '%s\n' "$decision" | sed '1,2d')
+  decision=$(printf '%s\n' "$report" | python3 -c "$DECIDE" "$MAX_TEST_FILES" "$BROWSER_FILE_WEIGHT" "$BASE" "")
 else
-  mode=full
-  reason="the selector failed against $BASE"
-  tests=""
+  decision=$(python3 -c "$DECIDE" "$MAX_TEST_FILES" "$BROWSER_FILE_WEIGHT" "$BASE" "the selector failed against $BASE")
 fi
+mode=$(printf '%s\n' "$decision" | sed -n 1p)
+reason=$(printf '%s\n' "$decision" | sed -n 2p)
+tests=$(printf '%s\n' "$decision" | sed '1,2d')
+
+# One test path per line: split on newlines only, with no globbing, so a path with a space stays one argument.
+run_tests() {
+  set -f
+  IFS='
+'
+  # shellcheck disable=SC2086
+  uv run pytest $tests
+  unset IFS
+  set +f
+}
 
 echo "verify_affected: pytest mode=$mode against $BASE — $reason" >&2
 case "$mode" in
   affected)
-    # shellcheck disable=SC2086 # one test path per line, none holds a space
-    uv run pytest $tests
+    run_tests
     echo "verify_affected: pytest ran the affected test files only; this is not the merge evidence (CI and scripts/verify_repo.sh run the whole suite)." >&2
+    ;;
+  ci)
+    # With no file, pytest would run the whole suite: the very thing this mode does not do.
+    if [ -n "$tests" ]; then
+      run_tests
+    fi
+    echo "verify_affected: not a pass (exit $CI_ONLY_EXIT): push and read the pull request CI." >&2
+    exit "$CI_ONLY_EXIT"
     ;;
   none)
     echo "verify_affected: pytest skipped; lint and types ran in full. Not the merge evidence (CI and scripts/verify_repo.sh run the whole suite)." >&2
     ;;
-  *)
+  full)
     uv run pytest
     echo "verify_affected: pytest ran the full suite." >&2
+    ;;
+  *)
+    echo "verify_affected: the decision could not be read; no test ran." >&2
+    exit 1
     ;;
 esac

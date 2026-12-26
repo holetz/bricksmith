@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -15,10 +16,19 @@ import pytest
 pytestmark = pytest.mark.skipif(shutil.which("sh") is None or shutil.which("python3") is None, reason="needs sh")
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "verify_affected.sh"
+#: The script's own limit and exit status, read from it so the tests follow the named constants.
+CONSTANTS = dict(
+    re.findall(
+        r"^(MAX_TEST_FILES|BROWSER_FILE_WEIGHT|CI_ONLY_EXIT)=(\d+)$", SCRIPT.read_text(encoding="utf-8"), re.MULTILINE
+    )
+)
+MAX, CI_ONLY = int(CONSTANTS["MAX_TEST_FILES"]), int(CONSTANTS["CI_ONLY_EXIT"])
+BROWSER = int(CONSTANTS["BROWSER_FILE_WEIGHT"])
 
 #: A stand-in ``uv`` that logs its arguments and answers the selector call from the environment.
 FAKE_UV = """#!/bin/sh
 echo "$*" >> "$FAKE_UV_LOG"
+for argument in "$@"; do echo "[$argument]"; done >> "$FAKE_UV_LOG.args"
 if [ "$1 $2 $3" = "run bricksmith tasks" ]; then
   cat "$FAKE_REPORT"
   exit "${FAKE_SELECTOR_EXIT:-0}"
@@ -37,9 +47,15 @@ class Run:
     stderr: str
 
 
+def _write(root: Path, path: str, text: str = "") -> None:
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+
+
 def _run(tmp_path: Path, report: object, *, selector_exit: int = 0, env: dict[str, str] | None = None) -> Run:
     scripts = tmp_path / "scripts"
-    scripts.mkdir()
+    scripts.mkdir(exist_ok=True)
     gate = scripts / "verify_affected.sh"
     shutil.copy(SCRIPT, gate)
     bin_dir = tmp_path / "bin"
@@ -96,34 +112,102 @@ def test_the_base_ref_is_overridable(tmp_path: Path) -> None:
     assert "against origin/release" in run.stderr
 
 
-def test_everything_selected_runs_the_full_suite_and_names_why(tmp_path: Path) -> None:
-    run = _run(
-        tmp_path,
-        _report(tests=["tests/unit/a.py"], changed=["pyproject.toml"], everything=True, reasons=["pyproject.toml"]),
-    )
-    assert run.commands[4:] == ["run pytest"]
-    assert "mode=full" in run.stderr
-    assert "selected everything (pyproject.toml)" in run.stderr
-    assert "ran the full suite" in run.stderr
+def _runs(run: Run) -> list[str]:
+    return [command for command in run.commands if command.startswith("run pytest")]
 
 
-def test_selector_failure_runs_the_full_suite(tmp_path: Path) -> None:
-    run = _run(tmp_path, "", selector_exit=2)
-    assert run.commands[4:] == ["run pytest"]
-    assert "the selector failed against origin/main" in run.stderr
+def _project(tmp_path: Path) -> list[str]:
+    """A changed module, a test naming it, a changed test and enough unrelated tests to pass the limit."""
+    _write(tmp_path, "src/pkg/sub/mod.py")
+    _write(tmp_path, "tests/test_near.py", "from pkg.sub import mod\n")
+    _write(tmp_path, "tests/test_changed.py")
+    others = [f"tests/test_far_{number}.py" for number in range(MAX)]
+    for path in others:
+        _write(tmp_path, path, "import pkg.sub.module_two\n")
+    return ["tests/test_near.py", "tests/test_changed.py", *others]
 
 
-@pytest.mark.parametrize("output", ["not json", "{}", "[]"])
-def test_unreadable_selector_output_runs_the_full_suite(tmp_path: Path, output: str) -> None:
-    run = _run(tmp_path, output)
-    assert run.commands[4:] == ["run pytest"]
-    assert "the selector output could not be read" in run.stderr
+CHANGED = ["src/pkg/sub/mod.py", "tests/test_changed.py", "tests/test_deleted.py"]
 
 
-def test_no_test_for_a_changed_python_file_runs_the_full_suite(tmp_path: Path) -> None:
+def test_more_files_than_the_limit_runs_the_changed_files_tests_and_exits_apart(tmp_path: Path) -> None:
+    tests = _project(tmp_path)
+    run = _run(tmp_path, _report(tests=tests, changed=CHANGED))
+    assert run.code == CI_ONLY
+    assert _runs(run) == ["run pytest tests/test_changed.py tests/test_near.py"]
+    lines = [line for line in run.stderr.splitlines() if "mode=ci" in line]
+    assert f"{len(tests)} affected test files count as {len(tests)}, more than {MAX}" in lines[0]
+    assert "belongs to the pull request CI" in lines[0]
+    assert "not the merge evidence" not in run.stderr
+
+
+def test_the_limit_itself_still_runs_every_selected_file(tmp_path: Path) -> None:
+    tests = _project(tmp_path)[:MAX]
+    run = _run(tmp_path, _report(tests=tests, changed=CHANGED))
+    assert run.code == 0
+    assert _runs(run) == ["run pytest " + " ".join(tests)]
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_a_browser_file_counts_for_more_than_one(tmp_path: Path, extra: int) -> None:
+    tests = [f"tests/browser/test_{number}.py" for number in range(MAX // BROWSER + extra)]
+    run = _run(tmp_path, _report(tests=tests, changed=["docs/a.md"]))
+    assert run.code == (CI_ONLY if extra else 0)
+    assert bool(_runs(run)) is not bool(extra)
+
+
+@pytest.mark.parametrize("over", [False, True])
+def test_a_failing_test_keeps_pytests_own_status(tmp_path: Path, *, over: bool) -> None:
+    tests = _project(tmp_path) if over else ["tests/test_near.py"]
+    if not over:
+        _write(tmp_path, "tests/test_near.py")
+    run = _run(tmp_path, _report(tests=tests, changed=CHANGED), env={"FAKE_PYTEST_EXIT": "1"})
+    assert run.code == 1
+
+
+def test_everything_selected_is_left_to_ci_and_names_why(tmp_path: Path) -> None:
+    tests = _project(tmp_path)
+    run = _run(tmp_path, _report(tests=tests, changed=["conftest.py"], everything=True, reasons=["conftest.py"]))
+    assert run.code == CI_ONLY
+    assert _runs(run) == []
+    assert "selected everything (conftest.py)" in run.stderr
+    assert "no test of the changed files" in run.stderr
+
+
+@pytest.mark.parametrize(
+    ("output", "exit_code", "why"),
+    [
+        ("", 2, "the selector failed against origin/main"),
+        ("not json", 0, "the selector output could not be read"),
+        ("{}", 0, "the selector output could not be read"),
+        ("[]", 0, "the selector output could not be read"),
+    ],
+)
+def test_no_readable_selection_runs_the_changed_tests_git_names(
+    tmp_path: Path, output: str, exit_code: int, why: str
+) -> None:
+    for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "base"], ["branch", "base"]):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=tmp_path, check=True)
+    _write(tmp_path, "tests/test_a b.py")
+    run = _run(tmp_path, output, selector_exit=exit_code, env={"BRICKSMITH_VERIFY_BASE": "base"})
+    assert run.code == CI_ONLY
+    assert _runs(run) == ["run pytest tests/test_a b.py"]
+    assert why.replace("origin/main", "base") in run.stderr
+
+
+def test_no_test_for_a_changed_python_file_is_left_to_ci(tmp_path: Path) -> None:
     run = _run(tmp_path, _report(tests=[], changed=["docs/a.md", "src/bricksmith/x.py"]))
-    assert run.commands[4:] == ["run pytest"]
+    assert run.code == CI_ONLY
+    assert _runs(run) == []
     assert "returned no test for a changed Python file" in run.stderr
+
+
+def test_a_test_path_with_a_space_stays_one_argument(tmp_path: Path) -> None:
+    run = _run(tmp_path, _report(tests=["tests/test_a b.py"], changed=["tests/test_a b.py"]))
+    assert run.code == 0
+    log = tmp_path / "uv.log"
+    assert "run pytest tests/test_a b.py" in log.read_text(encoding="utf-8")
+    assert "[tests/test_a b.py]" in (tmp_path / "uv.log.args").read_text(encoding="utf-8")
 
 
 def test_no_python_change_and_no_test_skips_pytest_but_keeps_lint_and_types(tmp_path: Path) -> None:

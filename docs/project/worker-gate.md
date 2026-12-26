@@ -19,18 +19,29 @@ evidence. CI runs that full suite over pytest-xdist workers (see [The CI suite u
 
 1. The browser gate, exactly as `verify_repo.sh` (`BRICKSMITH_SKIP_BROWSER_TESTS=1` is the same opt-out).
 2. `ruff check`, `ruff format --check` and `pyright`, always in full.
-3. `bricksmith tasks affected --base origin/main --json`, then pytest on the test files it selects.
+3. `bricksmith tasks affected --base origin/main --json`, then pytest on the test files it selects, up to
+   `MAX_TEST_FILES` (240) of them, a browser test file (one in a `browser` folder) counted as `BROWSER_FILE_WEIGHT` (20).
+
+A selection this machine cannot finish in time is not run. The script runs the tests of the changed files only, says in
+one line that the rest of the suite belongs to the pull request's CI, and exits **20** (`CI_ONLY_EXIT`). Exit 20 is not
+a pass: push and read CI. It never stands for a failure: a failing test ends the script with pytest's own status, and
+a failing lint or type check with its tool's.
 
 It prints one line, `verify_affected: pytest mode=<mode> against <base> — <reason>`, saying what it chose and why.
 
-| Situation | Mode | Pytest runs |
-| --- | --- | --- |
-| The selector lists tests | `affected` | those files only |
-| The selector selects everything (a `pyproject.toml`, `conftest.py` or unknown path changed, or a changed module reaches the root conftest or a conftest with a hook; a conftest below a tests root selects only its own directory) | `full` | the whole suite |
-| The selector fails, the base ref is missing, or its output is unreadable | `full` | the whole suite |
-| No test selected although a `.py` file changed | `full` | the whole suite |
-| No test selected and no `.py` file changed (documentation only) | `none` | nothing; lint and types still ran |
-| `BRICKSMITH_VERIFY_FULL=1` | `full` | the whole suite, without asking the selector |
+| Situation | Mode | Pytest runs | Exit |
+| --- | --- | --- | --- |
+| The selector lists test files that count up to 240 | `affected` | those files only | pytest's |
+| The selector lists files that count more than 240 | `ci` | the tests of the changed files | 20 |
+| The selector selects everything (a `pyproject.toml`, `conftest.py` or unknown path changed, a module was deleted or renamed, or a changed module reaches the root conftest or a conftest with a hook; a conftest below a tests root selects only its own directory) | `ci` | the tests of the changed files | 20 |
+| The selector fails, the base ref is missing, or its output is unreadable | `ci` | the changed test files `git` names | 20 |
+| No test selected although a `.py` file changed | `ci` | the tests of the changed files | 20 |
+| No test selected and no `.py` file changed (documentation only, or nothing) | `none` | nothing; lint and types still ran | 0 |
+| `BRICKSMITH_VERIFY_FULL=1` | `full` | the whole suite, without asking the selector, however long it takes | pytest's |
+
+The tests of the changed files are the changed test files and the selected test files that name a changed module
+(`pkg.module`, or `from pkg import module`). When those count more than 240, only the changed test files run, and of them only as many as fit. With none,
+pytest does not run at all.
 
 `BRICKSMITH_VERIFY_BASE` changes the base ref (default `origin/main`). The decision is pinned by
 `tests/contract/test_verify_affected.py`, which runs the script against a stand-in `uv`.
@@ -39,6 +50,11 @@ The JSON form of the selector is read, not `--only tests`: it carries `everythin
 fallback rules and the printed reason need.
 
 ## Measured
+
+The limit comes from one run of 94 affected test files (the diff of spec 672), serial, on the 12-core worker host with
+its load falling from 16 to 5, so not fully at rest: 2102 tests passed in 712 s. Its 36 browser files took 644 s (about
+18 s each), the other 58 took 61 s, and the 10 slowest files took 425 s. A limit of 240, a browser file counted as 20,
+admits at most 12 browser files or 240 others.
 
 - On this spec's own branch (three changed files), `scripts/verify_affected.sh` selected 6 test files, ran 73 tests and took 2m15s wall clock (`/usr/bin/time -v scripts/verify_affected.sh`, exit 0). The full suite takes 8–22 minutes on the same host.
 - The selection depends on the change: a one-line change in `src/bricksmith/tasks/sqltext.py` selects 263 of 564 test files, one in `src/bricksmith/monitor/cli.py` selects 141, and one in `src/bricksmith/runner/milestones.py` selects everything because a test conftest imports it (`bricksmith tasks affected --base origin/main --json`, keys `everything` and `tests`).
@@ -67,6 +83,11 @@ the whole suite when their names differ. Give a `parametrize` over such values f
 suite, where one collection alone took 39.6 s (12733 tests).
 
 ### Measured
+
+The limit comes from one run of 94 affected test files (the diff of spec 672), serial, on the 12-core worker host with
+its load falling from 16 to 5, so not fully at rest: 2102 tests passed in 712 s. Its 36 browser files took 644 s (about
+18 s each), the other 58 took 61 s, and the 10 slowest files took 425 s. A limit of 240, a browser file counted as 20,
+admits at most 12 browser files or 240 others.
 
 CI times come from `gh run view <id> --json jobs`.
 
