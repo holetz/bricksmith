@@ -458,7 +458,7 @@ dev = [
 ]
 remote = [
     { name = "databricks-bundles", specifier = ">=1.28" },
-    { name = "databricks-connect", specifier = ">=17.3,<20" },
+    { name = "databricks-connect", specifier = ">=18.3.9,<20" },
     { name = "databricks-sdk", specifier = ">=0.171" },
     { name = "mlflow", specifier = ">=3.18" },
     { name = "scikit-learn", specifier = ">=1.9" },

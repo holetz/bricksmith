@@ -3,12 +3,15 @@
 Usage: ``python scripts/lowest_check.py [pytest args...]``. It resolves every extra and the ``remote`` group as
 direct requirements, at the lowest version their ranges admit (``uv --resolution lowest-direct``), in an isolated
 environment with the test tools at floors of their own, and runs ``tests/unit`` there, so a floor that the code no
-longer supports fails here. ``docs/project/compatibility.md`` quotes the result.
+longer supports fails here. Where an extra and the ``remote`` group declare the same package, the extra's range is the
+one resolved: the group may ask a higher floor for the lock, and users install the extra.
+``docs/project/compatibility.md`` quotes the result.
 """
 
 from __future__ import annotations
 
 import itertools
+import re
 import subprocess
 import sys
 import tomllib
@@ -35,12 +38,17 @@ TEST_TOOLS = (
 )
 
 
+def _package(requirement: str) -> str:
+    return re.split(r"[^A-Za-z0-9._-]", requirement, maxsplit=1)[0]
+
+
 def declared_requirements() -> list[str]:
-    """Return every requirement the extras and the ``remote`` group declare, once each, in declaration order."""
+    """Return the extras' requirements and those of packages only the ``remote`` group declares, once each, in order."""
     data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    requirements = [*itertools.chain.from_iterable(data["project"]["optional-dependencies"].values())]
-    requirements += data["dependency-groups"]["remote"]
-    return list(dict.fromkeys(requirements))
+    extras = [*itertools.chain.from_iterable(data["project"]["optional-dependencies"].values())]
+    declared = {_package(requirement) for requirement in extras}
+    remote = [r for r in data["dependency-groups"]["remote"] if _package(r) not in declared]
+    return list(dict.fromkeys([*extras, *remote]))
 
 
 def command(argv: list[str]) -> list[str]:
