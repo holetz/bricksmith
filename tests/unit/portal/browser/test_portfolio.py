@@ -4,15 +4,12 @@ from __future__ import annotations
 
 import os
 import re
-import socket
-import threading
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-import uvicorn
 from playwright.sync_api import Route, expect
 
 from bricksmith.portal.config import PortalConfig
@@ -50,18 +47,13 @@ class PortfolioHarness(Harness):
         project.mkdir()
         panel = Portfolio(cast("Any", work or FakeWork()), today=(lambda: today) if today else None)
         registry = Registry.load(builtins=(), plugins=[Point(panel)])  # type: ignore[arg-type]
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.hold_port()
         self.session = Session(TOKEN)
         hosts = (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
         self.app = create_portal(
             registry, project=project, config=PortalConfig(refresh_seconds=600), allowed_hosts=hosts,
             session=self.session, read_only=True,
         )  # fmt: skip
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
 PORTAL_FIXTURE = "portfolio_portal"  # the portal the shared ``page`` fixture signs in to

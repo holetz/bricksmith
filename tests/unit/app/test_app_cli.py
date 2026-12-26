@@ -5,16 +5,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import socket
-import threading
-import time
 import urllib.error
 import urllib.request
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
-import uvicorn
 
 from bricksmith.app import cli
 from bricksmith.app.lakebase import Accelerated, Pools
@@ -23,6 +19,7 @@ from bricksmith.errors import UsageError
 from bricksmith.monitor.model.ops import ModelOperations
 from bricksmith.monitor.settings_ops import SettingsOperations
 from bricksmith.monitor.stability.ops import Operations
+from tests.fixtures.local_server import LocalServer
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -118,21 +115,12 @@ def test_on_behalf_of_listens_for_the_proxy(monkeypatch: pytest.MonkeyPatch) -> 
 
 @pytest.fixture
 def app_cli_served(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
+    local = LocalServer()
     monkeypatch.setattr(cli, "monitors_for", lambda _a: lambda _t: {"stability": Operations(_Sql(), "main.mon")})
-    app, _, _ = cli.build_app(_args(port=port))
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
-    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started and time.monotonic() < deadline:
-        time.sleep(0.02)
-    yield f"http://127.0.0.1:{port}"
-    server.should_exit = True
-    thread.join(timeout=10)
-    sock.close()
+    app, _, _ = cli.build_app(_args(port=local.port))
+    local.start(app)
+    yield local.url
+    local.stop()
 
 
 def test_a_real_request_round_trip(app_cli_served: str) -> None:

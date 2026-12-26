@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-pytest_plugins = ["tests.fixtures.jvm", "tests.fixtures.remote", "tests.fixtures.unit"]
+pytest_plugins = ["tests.fixtures.jvm", "tests.fixtures.local_server", "tests.fixtures.remote", "tests.fixtures.unit"]
 
 
 STALE_SESSION_SECONDS = 24 * 60 * 60

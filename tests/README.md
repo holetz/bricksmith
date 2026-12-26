@@ -15,6 +15,11 @@ indexes, the tutorials, the code standards and the changelog fragments) with the
 `uv run pytest tests/unit -q -m docs`. A new test of the repository's docs carries `pytestmark = pytest.mark.docs`.
 Avoid `-k "doc..."` substrings for this: they also match unrelated tests, such as the Docker PostgreSQL one.
 
+A test that serves an app uses `tests/fixtures/local_server.py`: a harness inherits `Served` and calls `hold_port()`
+before it builds the app; any other test uses `LocalServer`. The port is held from its choice to the end of the server,
+so a parallel test cannot take it. `tests/contract/test_local_ports.py` refuses any other way to choose a port and names
+the exceptions with their reasons.
+
 CI runs the suite in random order under coverage; the floor is `[tool.coverage.report] fail_under` in
 `pyproject.toml`, and `.coverage-floor.json` records the per-root ratchet.
 

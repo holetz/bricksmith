@@ -8,18 +8,16 @@ they receive and count the reads in flight, so a test can assert that the page l
 
 from __future__ import annotations
 
-import socket
 import threading
 import time
 from typing import TYPE_CHECKING, Any
-
-import uvicorn
 
 from bricksmith.app.server import create_app
 from bricksmith.monitor.actions import RESOLUTIONS, action_row
 from bricksmith.monitor.operations import Response, SeriesRead
 from bricksmith.monitor.settings_ops import SettingsOperations
 from bricksmith.monitor.stability.ops import Behind
+from tests.fixtures.local_server import Served
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -319,40 +317,20 @@ class FakeSettings(SettingsOperations):
         return dict(row)
 
 
-class Harness:
+class Harness(Served):
     """The app served on a free local port, with the fakes behind it."""
 
     def __init__(self, *, delay: float = READ_DELAY, job: str | None = "42") -> None:
         """Build the fakes and the app, bound to a free port."""
         self.probe = Probe(delay)
         self.stability, self.model, self.settings = FakeStability(self.probe), FakeModel(self.probe), FakeSettings()
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.hold_port()
         hosts = (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
         ops = {"stability": self.stability, "model": self.model}
         self.app = create_app(
             lambda _token: ops, allowed_hosts=hosts, job_id=job, clock=lambda: NOW,
             settings_for=lambda _token: self.settings,
         )  # fmt: skip
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self._thread = threading.Thread(target=self.server.run, daemon=True)
-
-    def start(self) -> Harness:
-        """Serve in a thread and wait until the server accepts connections."""
-        self._thread.start()
-        for _ in range(200):
-            if self.server.started:
-                return self
-            time.sleep(0.05)
-        msg = "the app did not start"
-        raise RuntimeError(msg)
-
-    def stop(self) -> None:
-        """Stop serving."""
-        self.server.should_exit = True
-        self._thread.join(timeout=10)
 
 
 def wait_for(check: Callable[[], bool], seconds: float = 5.0) -> bool:
