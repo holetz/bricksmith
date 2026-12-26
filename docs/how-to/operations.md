@@ -57,7 +57,7 @@ A last pass takes more away from the text that these rules have masked:
   `--token TOKEN` loses the word in capitals;
 - the block of a private key, of any kind, from its begin line to its end line, or to the end of the text when the end
   line is missing. A certificate and a public key stay;
-- the value of `authKey`, in any spelling;
+- the value of `authKey`, its plural, and both with `_`, `-`, `.` or one space between the words, in any case;
 - the rest of an unquoted value past a `"` or a `)` that a letter or a digit follows directly (`password=ab"cd`);
 - a value in `()` or `{}`, up to its closing mark, on a later line too; with no closing mark, up to the end of the line
   and the lines indented deeper. A call is no bracket: `password=get(url, 30)` keeps its `, 30)`;
@@ -72,8 +72,10 @@ A last pass takes more away from the text that these rules have masked:
 - the rest of an unquoted value past a `'` (`password=ab'cd`, `token=get('cd')`), or past a `"` or a `)` that another
   mark follows;
 - a value that goes on after a space and a backslash, or in quotes on the line after the backslash;
-- after a flag: one ordinary word (`--password hunter`), a value in brackets, one that goes on after a backslash, a flag
-  whose name goes on after the secret word (`--token-file <value>`), and a list of arguments (`['--token', '<value>']`);
+- `authKey` with an index (`authKeys[0]=<value>`) or with two spaces between the words;
+- after a flag: one ordinary word (`--password hunter`), a value that starts with `-` or `<`, a value in brackets, one
+  that goes on after a backslash, a flag whose name goes on after the secret word (`--token-file <value>`), and a list
+  of arguments (`['--token', '<value>']`);
 - a cookie that is one ordinary word, holds a `,` or is written over several lines;
 - the lines of a private key whose begin line is not in the text;
 - a token in an address that holds `;`, `,`, `?` or `#` before the `@`: nothing tells it from an ordinary address.
