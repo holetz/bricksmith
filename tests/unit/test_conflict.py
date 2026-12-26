@@ -21,8 +21,8 @@ TRACE = (
     "\nCaused by: java.util.concurrent.ExecutionException: org.apache.hadoop.fs.ChecksumException: Checksum error"
     "\n\tat java.base/java.util.concurrent.FutureTask.run(FutureTask.java:317)"
 )
-# The first sentence of each conflict in delta-error-classes.json of delta-spark 4.0.0, and the other texts of the
-# queue's and the monitor's tests.
+# The conflict codes of delta-error-classes.json in delta-spark 4.0.0, each with a shortened message, and texts like
+# those of the queue's and the monitor's tests.
 CONFLICTS = [
     "[DELTA_CONCURRENT_APPEND] ConcurrentAppendException: Files were added to the root by a concurrent update.",
     (
