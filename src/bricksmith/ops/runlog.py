@@ -265,15 +265,19 @@ def _hold(task: TaskRecord, process: str, time: str, *, afresh: bool) -> None:
         task.stints.append(Stint(process, time))
 
 
-def _release(task: TaskRecord, time: str, *, settled: bool) -> None:
-    """End the last stint of a task that finished.
+def _end(task: TaskRecord, state: str, time: str, *, settled: bool) -> None:
+    """Record how a task finished, and end its last stint.
 
-    A task the queue ``settled`` ran no attempt then: a stint that ended keeps its own end, and an open one is a worker
-    that was lost.
+    A task the queue ``settled`` ran no attempt then: one whose last stint ended keeps that end, and an open stint is a
+    worker that was lost.
     """
-    if not task.stints or (settled and task.stints[-1].finished):
+    task.state = state
+    last = task.stints[-1] if task.stints else None
+    if settled and last is not None and last.finished:
         return
-    task.stints[-1].finished, task.stints[-1].state = time, GIVEN_UP if settled else task.state
+    task.finished = time
+    if last is not None:
+        last.finished, last.state = time, GIVEN_UP if settled else state
 
 
 def _start(task: TaskRecord, data: Mapping[str, Any], fields: Mapping[str, Any], time: str) -> None:
@@ -346,8 +350,7 @@ def _apply(run: RunRecord, data: Mapping[str, Any]) -> None:
         _start(_task(run, data), data, fields, time)
     elif kind == TASK_FINISHED and data.get("task_id"):
         task = _task(run, data)
-        task.state, task.finished = str(data.get("state") or "finished"), time
-        _release(task, time, settled=bool(fields.get("settled_by")))
+        _end(task, str(data.get("state") or "finished"), time, settled=bool(fields.get("settled_by")))
         task.count(int(data.get("attempt") or 0))
         task.seconds = data.get("seconds")
         task.error = dict(data["error"]) if data.get("error") else None

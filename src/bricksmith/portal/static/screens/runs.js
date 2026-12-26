@@ -45,6 +45,10 @@ const seconds = (value) => {
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 };
 
+// The label of a tick on an axis of this many seconds: one decimal while the ticks may be under a second apart, so that
+// no two of them read the same.
+const tick = (value, length) => (length < 6 ? `${value.toFixed(1)}s` : seconds(value));
+
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 // The option of the timeline: one row per task, the planned interval outlined and the actual one filled.
@@ -61,6 +65,7 @@ function timelineOption(run) {
   const planned = tasks.map((t, i) => [i, from(t), from(t) + t.planned_seconds, t.id]).filter((row) => row[1] !== null);
   const actual = tasks.filter((t) => t.actual_start !== null)
     .map((t) => [tasks.indexOf(t), t.actual_start, t.actual_end ?? Math.max(now, t.actual_start), t.id, t.state]);
+  const length = Math.max(0, ...planned.map((row) => row[2]), ...actual.map((row) => row[2]));
   const bar = (inset, filled) => (params, api) => {
     const row = api.value(0);
     const from = api.coord([api.value(1), row]);
@@ -80,7 +85,7 @@ function timelineOption(run) {
     tooltip: { formatter: (p) => `${p.seriesName} · ${p.value[3]}<br>${seconds(p.value[1])} → ${seconds(p.value[2])}` +
       (p.value[4] ? ` · ${p.value[4]}` : "") },
     xAxis: { type: "value", name: "time from start", nameLocation: "middle", nameGap: 26, nameTextStyle: { color: css("--muted") }, min: 0,
-      axisLabel: { color: css("--muted"), formatter: (v) => seconds(v) }, splitLine: { lineStyle: { color: css("--border") } } },
+      minInterval: 0.1, axisLabel: { color: css("--muted"), formatter: (v) => tick(v, length) }, splitLine: { lineStyle: { color: css("--border") } } },
     yAxis: { type: "category", data: names, inverse: true, axisLabel: { color: css("--text"), width: 220, overflow: "truncate" } },
     series: [
       { name: "Planned", type: "custom", renderItem: bar(0.1, false), encode: { x: [1, 2], y: 0 }, data: planned,
@@ -128,7 +133,7 @@ function Lanes({ run }) {
   const said = (t) => `${t.id} ${t.state.replace("-", " ")}, ${seconds(t.start)} to ${t.state === "running" ? "now" : seconds(t.end)}`;
   return html`<div class="lanes" data-test="lanes">
     <div class="lane-row lane-axis" aria-hidden="true"><span></span>
-      <span class="lane-ticks">${TICKS.map((n) => html`<span>${n === 6 && run.state === "running" ? "now" : seconds((end * n) / 6)}</span>`)}</span>
+      <span class="lane-ticks">${TICKS.map((n) => html`<span>${n === 6 && run.state === "running" ? "now" : tick((end * n) / 6, end)}</span>`)}</span>
       <span class="lane-idle">Idle between tasks</span></div>
     ${rows.map((lane) => html`<div class="lane-row" key=${lane.process} data-lane=${lane.process}>
       <span class="lane-name"><strong title=${lane.process}>${lane.process}</strong><span class="note" data-test="lane-class">${lane.worker_class || "class not recorded"}</span></span>
@@ -183,6 +188,13 @@ function ran(task, run) {
   if (task.actual_start === null) return null;
   if (task.actual_end !== null) return task.actual_end - task.actual_start;
   return task.state === "running" && run.elapsed !== null ? Math.max(0, run.elapsed - task.actual_start) : null;
+}
+
+// How long a task ran, in words: at most that long when the queue gave it up, since its worker may have stopped before.
+function ranWords(task, run) {
+  const lost = run.lanes.rows.some((lane) => lane.tasks.some((t) => t.id === task.id && t.state === "given-up"));
+  const took = ran(task, run);
+  return lost && took !== null ? `at most ${seconds(took)}` : seconds(took);
 }
 
 const delay = (task) => {
@@ -241,9 +253,21 @@ function leftWords(run) {
   return `critical path left: ${left.at_least ? "at least " : ""}${seconds(left.seconds)}${guessed}${stopped}`;
 }
 
-// A task's attempts over all its claims; a floor when the log may have lost one.
-function attempts(run, task) {
-  return atLeast(task.attempts, (run.attempts_at_least || []).includes(task.id)) ?? "not known";
+// Whether the log may have lost a line about the task.
+const lossy = (run, task) => (run.attempts_at_least || []).includes(task.id);
+
+// A task's attempts over all its claims: a floor when the log may have lost one, null when it then holds none.
+const attempts = (run, task) => atLeast(task.attempts, lossy(run, task));
+
+// A figure that is not known: a dash and why.
+const gap = (why) => html`— <span class="note">${why}</span>`;
+const LOST = "the log may be missing lines";
+
+// When the task started, or why the log does not say; a dash alone is a task that never started.
+function startOf(run, task) {
+  if (task.actual_start !== null) return `${seconds(task.actual_start)} after the run`;
+  if (lossy(run, task)) return gap(LOST);
+  return run.origin === "run log" && task.attempts ? gap("a time in the log cannot be read") : "—";
 }
 
 // Task ids from the plan's edges; without the plan the log only shows the ones a failure left behind.
@@ -269,7 +293,6 @@ function sizeCell(run, task) {
 }
 
 function TaskDetail({ run, task }) {
-  const took = ran(task, run);
   const releases = run.trace.tasks.filter((t) => t.depends_on.includes(task.id)).map((t) => t.id);
   const stopped = run.blocks[task.id];
   return html`<${Card} data-test="task-detail">
@@ -277,15 +300,15 @@ function TaskDetail({ run, task }) {
     <${Facts} tiles items=${[
       ["Planned start", task.planned_start === null ? "not known" : `${seconds(task.planned_start)} after the run`],
       ["Planned duration", seconds(task.planned_seconds)],
-      ["Actual start", task.actual_start === null ? "—" : `${seconds(task.actual_start)} after the run`],
-      ["Actual duration", took === null ? "—" : task.actual_end === null ? `${seconds(took)} so far` : seconds(took)],
+      ["Actual start", startOf(run, task), { "data-test": "actual-start" }],
+      ["Actual duration", `${ranWords(task, run)}${ran(task, run) !== null && task.actual_end === null ? " so far" : ""}`],
     ]} />
     <${Facts} items=${[
       ["Planned from", ORIGIN[task.planned_from] || "not recorded", { "data-test": "planned-from" }],
       ["Weight", sizeOf(run, task, "weight"), { "data-test": "weight" }],
       ["Worker class", sizeOf(run, task, "worker_class"), { "data-test": "worker-class" }],
       ["Ran on class", ranOn(run, task), { "data-test": "ran-on" }],
-      ["Attempts", attempts(run, task), { "data-test": "attempts" }],
+      ["Attempts", attempts(run, task) ?? gap(LOST), { "data-test": "attempts" }],
       ["Depends on", fromEdges(run, task.depends_on), { "data-test": "depends" }],
       ["Releases", fromEdges(run, releases), { "data-test": "releases" }],
       stopped ? ["Stopped downstream", atLeast(stopped.join(", "), run.incomplete), { "data-test": "stopped" }] : null,
@@ -313,9 +336,9 @@ function Tasks({ run }) {
     // a task's weight and class are known only with the plan, and a trace file has neither
     ...(run.origin === "run log" && run.critical_path
       ? [{ key: "size", label: "Class · weight", className: "col-size", render: (t) => sizeCell(run, t) }] : []),
-    { key: "attempts", label: "Attempts", className: "num", render: (t) => attempts(run, t) },
+    { key: "attempts", label: "Attempts", className: "num", render: (t) => attempts(run, t) ?? "—" },
     { key: "duration", label: "Actual · planned", className: "num", render: (t) =>
-      `${seconds(ran(t, run))} · ${seconds(t.planned_seconds)}` },
+      `${ranWords(t, run)} · ${seconds(t.planned_seconds)}` },
     { key: "late", label: "Start vs plan", className: "col-late", render: delay },
   ];
   return html`<${Split} label="Selected task" detail=${task ? html`<${TaskDetail} run=${run} task=${task} />` : null}>
@@ -330,7 +353,8 @@ function Tasks({ run }) {
         selected=${task && task.id} onPick=${setPicked} empty="No task matches these filters."
         foot=${run.origin === "run log"
           ? `Planned duration: the task's last earlier success, else its duration in this run, else one minute.${
-            run.unlogged ? ` The log does not name ${plural(run.unlogged, "task")} still to start.` : ""}`
+            run.unlogged ? ` The log does not name ${plural(run.unlogged, "task")} still to start.` : ""}${
+            tasks.some((t) => attempts(run, t) === null) ? ` A dash under Attempts: ${LOST}.` : ""}`
           : "Planned duration: the trace file's, else one minute."}
         rowProps=${(t) => ({ "data-task": t.id })} />
     <//>

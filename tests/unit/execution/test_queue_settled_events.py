@@ -271,6 +271,7 @@ def test_a_claim_past_the_last_attempt_keeps_the_end_the_last_one_had(tmp_path: 
     task = logged(root).tasks[tid("a")]
     assert (task.state, (task.error or {})["code"]) == (FAILED, TASK_TIMEOUT)
     assert [(s.state, s.finished) for s in task.stints] == [(SUCCEEDED, own["time"])]
+    assert task.finished == own["time"]  # the attempt's end, not the moment the queue gave the task up
 
 
 def test_a_worker_with_no_sink_settles_as_before(tmp_path: Path) -> None:
