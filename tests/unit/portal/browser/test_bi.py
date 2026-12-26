@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import socket
-import threading
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
-import uvicorn
 from playwright.sync_api import expect
 
 from bricksmith.portal.bi.semantic import AlreadyRunning, Model, Refresh, SemanticError
@@ -49,16 +46,11 @@ class BIHarness(Harness):
         self.provider.models = lambda: [Model("m1", "Sales"), Model("m2", "Costs")]  # type: ignore[method-assign]
         panel = BI(lambda _ctx: workspace, lambda _ctx, _settings: self.provider)
         registry = Registry.load(builtins=(), plugins=[Point(panel)])
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.hold_port()
         self.session = Session(TOKEN)
         hosts = (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
         config = PortalConfig(profile="bricksmith-free", refresh_seconds=600, tables={"bi": TABLES})
         self.app = create_portal(registry, project=project, config=config, allowed_hosts=hosts, session=self.session)
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
 PORTAL_FIXTURE = "bi_portal"  # the portal the shared ``page`` fixture signs in to

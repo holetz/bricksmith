@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import re
-import socket
-import threading
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -18,11 +16,9 @@ from bricksmith.portal.panels.costs import Costs
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session, link
-from tests.unit.portal.browser.harness import serve
+from tests.fixtures.local_server import Served
 from tests.unit.portal.test_portal_costs import DAILY, FAILED, FakeSql
 from tests.unit.portal.test_portal_costs_panel import Jobs
-
-uvicorn = pytest.importorskip("uvicorn")
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -46,7 +42,7 @@ class Point:
         return self.value
 
 
-class Portal:
+class Portal(Served):
     """The portal with the costs panel, on a free port, over the fakes."""
 
     def __init__(self, root: Path, budget: str) -> None:
@@ -61,32 +57,17 @@ class Portal:
             lambda _profile: SimpleNamespace(jobs=Jobs()), sdk=True, now=lambda: NOW, runner=lambda _c, _w: self.sql
         )
         registry = Registry.load(builtins=(), plugins=[Point(costs)])
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.hold_port()
         self.session = Session(TOKEN)
         self.app = create_portal(
             registry, project=project, config=PortalConfig(profile="free", warehouse="wh1", refresh_seconds=30),
             allowed_hosts=(f"127.0.0.1:{self.port}",), session=self.session,
             access=Access(local_author="ana@example.com"),
         )  # fmt: skip
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self._thread = threading.Thread(target=self.server.run, daemon=True)
 
     def link(self) -> str:
         """Return a fresh one-use link."""
         return link(self.session, "127.0.0.1", self.port)
-
-    def start(self) -> Portal:
-        """Serve in a thread and wait until the server accepts connections."""
-        serve(self.server, self._thread)
-        return self
-
-    def stop(self) -> None:
-        """Stop serving."""
-        self.server.should_exit = True
-        self._thread.join(timeout=10)
 
 
 @pytest.fixture

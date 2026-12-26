@@ -5,9 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import socket
-import threading
-import time
 import urllib.error
 import urllib.request
 from importlib.resources import files
@@ -15,7 +12,6 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
-import uvicorn
 from starlette.testclient import TestClient
 
 from bricksmith.app import cli
@@ -24,6 +20,7 @@ from bricksmith.app.server import create_app
 from bricksmith.cli.main import main
 from bricksmith.errors import UsageError
 from bricksmith.monitor.stability.ops import Operations
+from tests.fixtures.local_server import LocalServer
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -179,22 +176,13 @@ def _args(**overrides: Any) -> argparse.Namespace:  # noqa: ANN401
 @pytest.fixture
 def stability_console_served(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, _Sql]]:
     sql, jobs = _Sql(), _Jobs()
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
+    local = LocalServer()
     monitors: Mapping[str, Operations] = {"stability": Operations(sql, "main.mon", jobs=jobs)}
     monkeypatch.setattr(cli, "monitors_for", lambda _a: lambda _t: monitors)
-    app, _, _ = cli.build_app(_args(port=port, no_cache=True))
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
-    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started and time.monotonic() < deadline:
-        time.sleep(0.02)
-    yield f"http://127.0.0.1:{port}", sql
-    server.should_exit = True
-    thread.join(timeout=10)
-    sock.close()
+    app, _, _ = cli.build_app(_args(port=local.port, no_cache=True))
+    local.start(app)
+    yield local.url, sql
+    local.stop()
 
 
 def test_a_real_request_round_trip(stability_console_served: tuple[str, _Sql]) -> None:

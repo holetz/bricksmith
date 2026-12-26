@@ -4,12 +4,9 @@
 
 from __future__ import annotations
 
-import socket
-import threading
 from typing import TYPE_CHECKING, Any
 
 import pytest
-import uvicorn
 from playwright.sync_api import expect
 
 from bricksmith.app.cache import ReadCache
@@ -72,17 +69,12 @@ class CountedHarness(Harness):
         screen.write_text(SCREEN, encoding="utf-8")
         self.first, self.second = Counted("first", screen), Counted("second", screen)
         registry = Registry.load(builtins=(), plugins=[Point(self.first), Point(self.second)])
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.hold_port()
         self.session = Session(TOKEN)
         self.app = create_portal(
             registry, project=project, config=PortalConfig(refresh_seconds=600),
             allowed_hosts=(f"127.0.0.1:{self.port}",), session=self.session, cache=ReadCache(),
         )  # fmt: skip
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
 @pytest.fixture

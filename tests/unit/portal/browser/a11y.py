@@ -29,11 +29,7 @@ shows only under the pointer is measured as it looks when shown.
 
 from __future__ import annotations
 
-import socket
-import threading
 from typing import TYPE_CHECKING, Any
-
-import uvicorn
 
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.registry import Registry
@@ -212,10 +208,7 @@ class AllPanels(Harness):
         project.mkdir()
         (project / "bricksmith.toml").write_text('[portal]\nprofile = "free"\n', encoding="utf-8")
         registry = Registry.load(plugins=[])
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.hold_port()
         self.session = Session(TOKEN)
         hosts = (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
         self.registry = registry
@@ -223,5 +216,3 @@ class AllPanels(Harness):
             registry, project=project, config=PortalConfig(profile="free", refresh_seconds=600), allowed_hosts=hosts,
             session=self.session,
         )  # fmt: skip
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self._thread = threading.Thread(target=self.server.run, daemon=True)

@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import socket
-import threading
 from typing import TYPE_CHECKING, Any
 
 import pytest
-import uvicorn
 from playwright.sync_api import expect
 
 from bricksmith.portal.config import load
@@ -46,17 +43,12 @@ class Branded(Harness):
         (project / "bricksmith.toml").write_text(
             f'[portal.brand]\nlogo = "logo.svg"\nname = "Acme data"\naccent = "{ACCENT}"\n', encoding="utf-8"
         )
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.hold_port()
         self.session = Session(TOKEN)
         hosts = (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
         self.app = create_portal(
             Registry.load(), project=project, config=load(project), allowed_hosts=hosts, session=self.session
         )  # fmt: skip
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
 @pytest.fixture

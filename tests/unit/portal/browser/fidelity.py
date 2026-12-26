@@ -12,14 +12,10 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import socket
-import threading
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
-
-import uvicorn
 
 from bricksmith.app.access import Access
 from bricksmith.mlops.store import ModelStore
@@ -330,10 +326,7 @@ class Everything(Harness):
         }  # fmt: skip
         untouched = tuple(name for name in BUILTINS if name.rsplit(".", 1)[-1] not in filled)
         self.registry = Registry.load(builtins=untouched, plugins=[Point(panel) for panel in filled.values()])
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.hold_port()
         self.session = Session(TOKEN)
         tables = {
             "quality": quality, "models": {"scopes": [SCOPE]},
@@ -350,8 +343,6 @@ class Everything(Harness):
                 make=lambda _name: Fake(), providers=lambda: PROVIDERS,
             ),
         )  # fmt: skip
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
 #: What the page may not do on any route: grow sideways, keep its scroll or change the height of its top bar.

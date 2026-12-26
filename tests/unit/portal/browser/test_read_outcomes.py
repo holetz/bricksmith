@@ -5,12 +5,10 @@
 from __future__ import annotations
 
 import re
-import socket
 import threading
 from typing import TYPE_CHECKING
 
 import pytest
-import uvicorn
 from playwright.sync_api import expect
 
 from bricksmith.portal.agent_sessions import claude, opencode
@@ -99,17 +97,12 @@ class Greenhouse(Harness):
         project = root / "greenhouse"
         project.mkdir()
         registry = Registry.load(builtins=(), plugins=[Point(HOME), *(Point(p) for p in panels)])
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.hold_port()
         self.session = Session(TOKEN)
         self.app = create_portal(
             registry, project=project, config=PortalConfig(refresh_seconds=600),
             allowed_hosts=(f"127.0.0.1:{self.port}",), session=self.session,
         )  # fmt: skip
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
 @pytest.fixture

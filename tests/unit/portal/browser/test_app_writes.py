@@ -5,14 +5,11 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
-import socket
-import threading
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-import uvicorn
 from playwright.sync_api import expect
 
 from bricksmith.app.access import Access
@@ -27,8 +24,8 @@ from bricksmith.portal.panels.tasks import Tasks
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import EMAIL_HEADER, TOKEN_HEADER, create_portal
 from bricksmith.portal.work.refusals import APP_WRITES
+from tests.fixtures.local_server import LocalServer
 from tests.fixtures.portal_browser import Page, new_context
-from tests.unit.portal.browser.harness import serve
 from tests.unit.portal.browser.test_quality import ENTRY, REVISIONS, TABLE
 from tests.unit.portal.test_portal_genie import FakeApi
 from tests.unit.portal.test_portal_genie import FakeWork as CaptureWork
@@ -58,20 +55,15 @@ class PlainWork(FakeWork):
 
 def _serve_app(registry: Registry, project: Path, tables: dict[str, Any]) -> Iterator[str]:
     """Serve an app-mode portal over ``registry`` on a free local port."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    local = LocalServer()
     access = Access({"approver": ("leads",)}, groups_for=lambda _token: ["leads"])
     app = create_portal(
         registry, project=project, config=PortalConfig(refresh_seconds=600, tables=tables),
-        allowed_hosts=(f"127.0.0.1:{port}",), on_behalf_of=True, access=access,
+        allowed_hosts=(f"127.0.0.1:{local.port}",), on_behalf_of=True, access=access,
     )  # fmt: skip
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
-    thread = threading.Thread(target=server.run, daemon=True)
-    serve(server, thread)
-    yield f"http://127.0.0.1:{port}"
-    server.should_exit = True
-    thread.join(timeout=10)
+    local.start(app)
+    yield local.url
+    local.stop()
 
 
 @pytest.fixture
