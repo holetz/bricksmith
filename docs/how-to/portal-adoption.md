@@ -86,7 +86,7 @@ of redefining it:
 | --- | --- |
 | `.agents/quenching/bin/cq`, or `QUENCHING_CQ` | the Tasks panel's primary source (`--json` verbs); without either it reads the `quenching` store branch, read-only |
 | `shared.git` (protected branches, branch and subject patterns) | untouched: the portal writes only through the store's own verbs, which apply the same patterns and hooks, and it never pushes |
-| dispatch bodies and who may decide | stay the project's: the portal only asks the store; approve needs `approver`; rank, capture and notes need `operator` (under a Databricks App the Tasks panel only reads) |
+| dispatch bodies and who may decide | stay the project's: the portal only asks the store; approve needs `approver`; rank, capture and notes need `operator` (under a Databricks App no panel writes to the specs) |
 
 Rank, capture, note and approve stay pending in the store exactly as the command line leaves them. Keep the hooks
 installed (`cq deploy --write` after a quenching upgrade) so the portal's writes obey the same gates as anyone's.
@@ -100,6 +100,6 @@ installed (`cq deploy --write` after a quenching upgrade) so the portal's writes
 5. Give the team the [desktop app](desktop.md) for warnings in the tray.
 6. To let the team reach the portal without running it, move to a shared
    [Databricks App](portal.md#run-it-as-a-databricks-app) with role groups. Keep approvals on a local portal or `cq specs`:
-   the Tasks panel only reads there.
+   no panel writes to the specs there.
 
 Each step is reversible by removing its line from `bricksmith.toml` or its entry point from the package.
