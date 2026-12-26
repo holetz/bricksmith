@@ -14,6 +14,8 @@ import threading
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from bricksmith._jsonl import new_line
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -55,7 +57,7 @@ class TriageStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         line = json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n"
         with _LOCK, self.path.open("a", encoding="utf-8") as handle:
-            handle.write(line)
+            handle.write(new_line(self.path) + line)
             handle.flush()
             os.fsync(handle.fileno())
         return row

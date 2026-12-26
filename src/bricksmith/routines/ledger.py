@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+from bricksmith._jsonl import lines, new_line
 from bricksmith.errors import ValidationError
 
 if TYPE_CHECKING:
@@ -88,13 +89,13 @@ class JsonlLedgerStore:
         """Append one line."""
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with self._path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(entry.to_dict(), sort_keys=True) + "\n")
+            handle.write(new_line(self._path) + json.dumps(entry.to_dict(), sort_keys=True) + "\n")
 
     def _all(self) -> list[LedgerEntry]:
         if not self._path.is_file():
             return []
         out: list[LedgerEntry] = []
-        for number, line in enumerate(self._path.read_text(encoding="utf-8").splitlines(), start=1):
+        for number, line in enumerate(lines(self._path), start=1):
             if not line.strip():
                 continue
             try:

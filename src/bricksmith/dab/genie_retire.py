@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
+from bricksmith._jsonl import new_line
 from bricksmith.dab import genie_import
 from bricksmith.dab.genie_import import SdkAgentReader
 from bricksmith.dab.genie_quality import RemoteSpace, SdkGenieQuality
@@ -179,7 +180,7 @@ def retire(
     }
     record.parent.mkdir(parents=True, exist_ok=True)
     with record.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(line, sort_keys=True) + "\n")
+        handle.write(new_line(record) + json.dumps(line, sort_keys=True) + "\n")
     return record
 
 

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from bricksmith._jsonl import lines
 from bricksmith.errors import ValidationError
 from bricksmith.platformkb.model import Record
 
@@ -59,7 +60,7 @@ class Store:
         for path in sorted(root.glob("*/*.jsonl")):
             if not _FILE.match(path.relative_to(root).as_posix()):
                 continue
-            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            for number, line in enumerate(lines(path), start=1):
                 if not line.strip():
                     continue
                 try:
@@ -85,13 +86,7 @@ class Store:
         for month, added in sorted(months.items()):
             path = self._path(month)
             existing = (
-                [
-                    Record.from_dict(json.loads(line))
-                    for line in path.read_text(encoding="utf-8").splitlines()
-                    if line.strip()
-                ]
-                if path.is_file()
-                else []
+                [Record.from_dict(json.loads(line)) for line in lines(path) if line.strip()] if path.is_file() else []
             )
             ordered = sorted([*existing, *added], key=lambda record: record.sort_key)
             _write(path, "".join(_line(record) + "\n" for record in ordered))
