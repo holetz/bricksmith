@@ -521,6 +521,31 @@ def test_a_job_that_is_not_among_the_first_listed_is_not_said_to_be_gone(
     assert page.console == []
 
 
+@pytest.mark.parametrize("part", ["1", "999"])
+def test_an_address_under_a_read_that_failed_or_found_nothing_claims_only_what_was_read(
+    page: Page, jobs_runs_served: Portal, part: str
+) -> None:
+    fake, listed = jobs_runs_served.fake, jobs_runs_served.fake.list
+
+    def refused(**_: object) -> None:
+        msg = "not today"
+        raise RuntimeError(msg)
+
+    fake.list = refused  # pyright: ignore[reportAttributeAccessIssue]
+    page.sign_in(f"#/jobs/{part}")
+    said = page.page.locator("[data-test=no-such-job]")
+    expect(page.page.locator("[data-test=screen]")).to_contain_text("RuntimeError")
+    expect(said).to_have_count(0)  # nothing was read: the job is not said to be missing
+    fake.list, fake.jobs = listed, []
+    page.page.locator("[data-test=refresh]").click()
+    expect(page.page.locator("[data-test=no-jobs]")).to_be_visible()
+    expect(said).to_contain_text(f"Job {part} is not in the list of jobs that was read.")
+    fake.list = refused  # pyright: ignore[reportAttributeAccessIssue]
+    page.page.locator("[data-test=refresh]").click()
+    expect(page.page.locator("[data-test=jobs]")).to_contain_text("out of date")
+    expect(said).to_contain_text(f"Job {part} is not in the list of jobs that was read.")
+
+
 def test_a_job_with_no_run_kept_does_not_claim_it_never_ran(page: Page, jobs_runs_served: Portal) -> None:
     jobs_runs_served.fake.runs = {1: [], 2: []}
     page.sign_in("#/jobs")
