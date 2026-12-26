@@ -34,6 +34,8 @@ from bricksmith.portal.genie.triage import (
 )
 from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Summary, WrongSetting
 from bricksmith.portal.reasons import provider_reason
+from bricksmith.portal.work.forms import Forms
+from bricksmith.portal.work.source import WorkRefusedError, WorkUnknownError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -140,6 +142,18 @@ def _more(found: object) -> bool:
     return bool(getattr(found, "more", False))
 
 
+class _UnloggedError(WorkUnknownError):
+    """A ``fix`` whose spec was captured and whose triage row was not: kept, so the same form captures nothing more."""
+
+    def __init__(self, spec: str) -> None:
+        """Say what was written and what was not; the log's path is not repeated."""
+        text = (
+            f"Spec #{spec} was captured, but the triage log could not be written, so this message still waits. "
+            "Sending this form again writes nothing; a changed one with the decision fix captures another spec."
+        )
+        WorkRefusedError.__init__(self, "work-triage-unlogged", text, 500)
+
+
 class Genie(Panel):
     """Genie spaces of the workspace with message triage."""
 
@@ -164,6 +178,7 @@ class Genie(Panel):
         #: The profile's client alone: one built from a caller's token is never kept.
         self._of_profile: GenieApi | None = None
         self._lock = threading.Lock()
+        self._forms = Forms()
 
     # -- plumbing -----------------------------------------------------------------------
 
@@ -278,8 +293,8 @@ class Genie(Panel):
     # -- writes -------------------------------------------------------------------------
 
     def writes(self) -> Mapping[str, Action]:
-        """Triage and suggest need an operator."""
-        return {"triage": Action(self.record), "suggest": Action(self.propose)}
+        """Triage and suggest need an operator; a triage sent twice is written once."""
+        return {"triage": Action(self._forms.keyed("triage", self.record)), "suggest": Action(self.propose)}
 
     def record(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
         """Append one triage row; ``fix`` first captures a spec and stores its id in the row."""
@@ -299,7 +314,14 @@ class Genie(Panel):
             raise Refused(422, str(error)) from None
         spec = self._capture(ctx, fields, cls) if decision == "fix" else ""
         row = make_row(**fields, cls=cls, decision=decision, spec=spec, by=ctx.identity or "local")
-        triage_store(ctx).append(row)
+        try:
+            triage_store(ctx).append(row)
+        except (OSError, ValueError):
+            if not spec:
+                raise
+            from bricksmith.portal.work.refusals import refuse_write  # noqa: PLC0415 - loaded where used
+
+            refuse_write(_UnloggedError(spec))
         return {"ok": True, "row": row}
 
     def _capture(self, ctx: PortalContext, fields: Mapping[str, str], cls: str) -> str:

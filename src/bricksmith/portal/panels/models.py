@@ -15,6 +15,7 @@ from bricksmith.app.guards import Refused
 from bricksmith.portal import models
 from bricksmith.portal.panel import Action, Panel, Summary, WrongSetting
 from bricksmith.portal.shown import clean
+from bricksmith.portal.work.forms import Forms
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -85,6 +86,7 @@ class Models(Panel):
         self._registry = registry
         self._states = states
         self._work = work
+        self._forms = Forms()
 
     def registry(self, ctx: PortalContext) -> Registry:
         """Return the registry: the caller's own SDK reads on behalf of a user, else the profile's, built once."""
@@ -185,8 +187,8 @@ class Models(Panel):
         return found
 
     def writes(self) -> Mapping[str, Action]:
-        """``review`` needs an operator."""
-        return {"review": Action(self.review)}
+        """``review`` needs an operator; a form sent twice is written once."""
+        return {"review": Action(self._forms.keyed("review", self.review))}
 
     def review(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
         """Capture a spec asking for a review of ``name``; nothing in the registry changes."""
