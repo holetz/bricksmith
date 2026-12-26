@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from bricksmith.portal.config import wrong_profile
+from bricksmith.portal.config import profile_state
 from bricksmith.portal.panel import WrongSetting
 from bricksmith.portal.registry import Broken
 
@@ -82,11 +82,9 @@ def search(registry: Registry, ctx: PortalContext) -> dict[str, Any]:
 
 def account(who: Identity, config: PortalConfig, *, on_behalf_of: bool) -> dict[str, Any]:
     """Return the caller's name and login, the CLI profile (a wrong one without its value) and how the portal reads."""
-    profile: dict[str, str] = {"state": "unset"}
-    if wrong_profile(config):
-        profile = {"state": "wrong"}
-    elif config.profile:
-        profile = {"state": "set", "name": config.profile}
+    profile = {"state": profile_state(config)}
+    if profile["state"] == "set" and config.profile:
+        profile["name"] = config.profile
     return {"name": who.name, "login": who.email, "profile": profile, "on_behalf_of": on_behalf_of}
 
 

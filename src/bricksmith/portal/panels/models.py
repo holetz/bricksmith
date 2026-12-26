@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.app.guards import Refused
 from bricksmith.portal import models
 from bricksmith.portal.panel import Action, Panel, Summary, WrongSetting
+from bricksmith.portal.shown import clean
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -154,7 +155,7 @@ class Models(Panel):
         return {
             "models": rows,
             "truncated": cut,
-            "scopes": list(self._scopes(ctx)),
+            "scopes": clean(self._scopes(ctx)),
             "monitoring": any(r["monitoring"] != models.NOT_CONFIGURED for r in rows),
         }
 

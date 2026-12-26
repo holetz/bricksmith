@@ -22,7 +22,7 @@ import os
 import re
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.app.guards import Refused
 from bricksmith.errors import BricksmithError, ConfigError
 from bricksmith.portal.reasons import provider_reason
+from bricksmith.portal.shown import clean
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -238,7 +239,7 @@ class Assistant:
             {
                 "name": p.name,
                 "kind": p.kind,
-                "model": p.settings.get("model") or "",
+                "model": clean(p.settings.get("model")) or "",
                 "default": p.name == config.default,
             }
             for p in config.providers.values()
@@ -248,12 +249,15 @@ class Assistant:
         """Build the provider ``name`` (the only place a provider is built)."""
         if self._make:
             return self._make(name)
+        from bricksmith.ai.base import AISettingError  # noqa: PLC0415
         from bricksmith.ai.config import make_provider  # noqa: PLC0415
 
         try:
             config = self._config().select(name)
             own = "profile" in config.settings
             return make_provider(config, profile=None if own else self.portal.config.profile)
+        except AISettingError as error:
+            raise Refused(400, provider_reason(error)) from None
         except BricksmithError as error:
             raise Refused(400, error.message) from None
 
@@ -296,6 +300,8 @@ class Assistant:
         if panel is None or not isinstance(name, str) or name not in panel.reads() or not isinstance(query, dict):
             return f"no such read: {panel_id}/{name}. Available:\n{self._reads(ctx)}"
         from bricksmith.portal.registry import Unavailable  # noqa: PLC0415
+
+        ctx = replace(ctx, extras={**ctx.extras, "for_model": True})
 
         try:
             value = self.portal.registry.read(panel, name, ctx, {str(k): str(v) for k, v in query.items()})
@@ -363,7 +369,7 @@ class Turn:
 
     def events(self) -> Iterator[str]:  # noqa: C901, PLR0912, PLR0915 - one loop: rounds, tool lines, caps, persistence
         """Yield the SSE events of the turn and keep the conversation."""
-        from bricksmith.ai.base import AIError, AITimeoutError, Message, TextDelta, Usage  # noqa: PLC0415
+        from bricksmith.ai.base import AITimeoutError, Message, TextDelta, Usage  # noqa: PLC0415
 
         limits, conv = self.a.limits, self.conversation
         deadline = self.a.clock() + limits.timeout_seconds
@@ -419,7 +425,7 @@ class Turn:
                 yield sse("tool", {"read": label})
                 result = self.a.run_tool(tool, self.ctx)
                 extra += [Message("assistant", text.strip()), Message("user", f"Tool result for {label}:\n{result}")]
-        except AIError as error:
+        except BricksmithError as error:  # a provider that cannot start raises one that is not an AIError
             failed = {"code": error.code, "message": provider_reason(error)}
         except Refused as refused:
             failed = {"code": "refused", "message": refused.message}

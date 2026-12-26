@@ -50,7 +50,7 @@ def settings_of(config: PortalConfig) -> Settings | str:
             isinstance(s, str) and s.count(".") == 1 and all(part.strip() for part in s.split(".")) for s in scopes
         )
     ):
-        return WrongSetting(f"[portal.models] scopes must be a list of catalog.schema names, not {scopes!r}")
+        return WrongSetting("[portal.models] scopes must be a list of catalog.schema names")
     return Settings(tuple(s.strip() for s in scopes))
 
 

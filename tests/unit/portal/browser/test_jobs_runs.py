@@ -127,6 +127,13 @@ def jobs_runs_frozen_now(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(jobsource.JobsSource, "__init__", init)
 
 
+@pytest.fixture(autouse=True)
+def _jobs_runs_profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """One profile, ``free``, on this machine."""
+    (tmp_path / "databrickscfg").write_text("[free]\n", encoding="utf-8")
+    monkeypatch.setenv("DATABRICKS_CONFIG_FILE", str(tmp_path / "databrickscfg"))
+
+
 @pytest.fixture
 def jobs_runs_served(tmp_path: Path) -> Iterator[Portal]:
     """The portal over the fakes."""

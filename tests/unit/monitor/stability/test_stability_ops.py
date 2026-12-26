@@ -101,8 +101,9 @@ def test_reprocess_starts_the_job_with_the_periods() -> None:
     for bad in ("", "a;b", "x' OR 1"):
         with pytest.raises(MonitorError, match="periods"):
             _ops(FakeSql(), jobs).reprocess("42", bad)
-    with pytest.raises(MonitorError, match="job id"):
-        _ops(FakeSql(), jobs).reprocess("abc", "2026-01")
+    with pytest.raises(MonitorError, match="job id") as refused:
+        _ops(FakeSql(), jobs).reprocess("s3cr3t", "2026-01")
+    assert "s3cr3t" not in refused.value.message  # it may come from a setting, and the portal answers with this text
     with pytest.raises(MonitorError, match="jobs client"):
         _ops(FakeSql()).reprocess("42", "2026-01")
     assert len(jobs.calls) == 1

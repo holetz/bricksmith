@@ -137,7 +137,7 @@ def _date(value: object, where: str) -> dt.date:
     try:
         return dt.date.fromisoformat(str(value))
     except ValueError:
-        raise _fail(f"{where} must be a YYYY-MM-DD date, not {value!r}") from None
+        raise _fail(f"{where} must be a YYYY-MM-DD date") from None
 
 
 def _evidence(row: object, index: int, dimensions: tuple[str, ...]) -> Evidence:
@@ -149,10 +149,10 @@ def _evidence(row: object, index: int, dimensions: tuple[str, ...]) -> Evidence:
         raise _fail(f"{where} has unknown keys: {', '.join(unknown)} (known: {', '.join(sorted(_EVIDENCE_KEYS))})")
     dimension = _text(row, "dimension", where)
     if dimension not in dimensions:
-        raise _fail(f"{where} names the undeclared dimension {dimension!r} (declared: {', '.join(dimensions)})")
+        raise _fail(f"{where} names an undeclared dimension: write one of the dimensions list")
     kind = _text(row, "kind", where)
     if kind not in KINDS:
-        raise _fail(f"{where} kind must be one of {', '.join(KINDS)}, not {kind!r}")
+        raise _fail(f"{where} kind must be one of {', '.join(KINDS)}")
     ref = _text(row, "ref", where)
     age = row.get("max_age_days")
     if age is not None and (not isinstance(age, int) or isinstance(age, bool) or age < 0):
@@ -183,9 +183,9 @@ def parse(table: Mapping[str, Any]) -> Declaration:
         raise _fail("evidence must be an array of tables")
     evidence = tuple(_evidence(row, n, dimensions) for n, row in enumerate(rows, 1))
     ids = [e.id for e in evidence]
-    repeated = sorted({i for i in ids if ids.count(i) > 1})
+    repeated = [f"#{n}" for n, i in enumerate(ids, 1) if ids.count(i) > 1]
     if repeated:
-        raise _fail(f"evidence ids must be unique, repeated: {', '.join(repeated)}")
+        raise _fail(f"evidence ids must be unique, repeated: evidence {', '.join(repeated)}")
     deadlines = table.get("deadlines", {})
     if not isinstance(deadlines, dict):
         raise _fail("deadlines must be a table of dataset = YYYY-MM-DD")

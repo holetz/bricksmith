@@ -110,7 +110,7 @@ def test_panels_list_declarations_with_summaries_sections_and_settings(
     assert body["sections"] == list(SECTIONS)
     assert body["refresh_seconds"] == 30
     assert body["read_only"] is False
-    assert body["connection"] == {"profile": None, "warehouse": None}
+    assert body["connection"] == {"profile": None, "profile_state": "unset", "warehouse": None}
     by_id = {p["id"]: p for p in body["panels"]}
     assert list(by_id) == ["queue", "warehouse", "about"]
     assert by_id["queue"]["cli"] == f"bricksmith queue --project {tmp_path}"

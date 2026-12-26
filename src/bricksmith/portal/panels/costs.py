@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.errors import BricksmithError
 from bricksmith.monitor.stability.sql import SqlRunner
 from bricksmith.ops.budgets import load_ops_config
-from bricksmith.portal.config import wrong_profile
+from bricksmith.portal.config import shown_profile, wrong_profile
 from bricksmith.portal.costs import DEFAULT_DAYS, MAX_DAYS, CostSource
 from bricksmith.portal.jobsource import JOB_CAP, bundle_name
 from bricksmith.portal.panel import InboxItem, Panel, Partial, Summary, WrongSetting
@@ -123,7 +123,7 @@ class Costs(Panel):
     def describe(self, ctx: PortalContext) -> dict[str, Any]:
         """Add the profile to the equivalent command."""
         found = super().describe(ctx)
-        found["cli"] = f"{found['cli']} --profile {ctx.config.profile or '<profile>'}"
+        found["cli"] = f"{found['cli']} --profile {shown_profile(ctx.config) or '<profile>'}"
         return found
 
     def overview(self, ctx: PortalContext, days: int = DEFAULT_DAYS, *, fresh: bool = False) -> dict[str, Any]:
