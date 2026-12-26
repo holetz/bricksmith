@@ -617,8 +617,9 @@ for a task the queue ends itself:
 | it was a suspect and its claim was lost again | `failed` | `suspect_lost` |
 | it exceeded its ceiling on the last attempt | `failed` | `task_timeout` |
 
-The worker writes the row first, reads it back and emits the event only when the store holds its own write. So two workers
-that settle one task log it once, and a write that is not confirmed is not logged. A worker that dies between the two
+The worker writes the row first, reads it back and emits the event only when the store holds its own write. So on storage
+that refuses a second commit of a version, or a catalog table (see [above](#sharing-a-run-between-workers)), two
+workers that settle one task log it once. A write that is not confirmed is not logged. A worker that dies between the two
 leaves the task without its event. `settled_by` names the worker when no attempt ran in it, and the event then has no
 `seconds`. A task that ends during the grace of its ceiling has logged an end of its own; the queue's comes after it, and
 the last one counts. The reaper has no event sink: a suspect it fails is not in the log.

@@ -12,6 +12,9 @@ from bricksmith.env import load_dotenv
 from bricksmith.errors import BricksmithError, UsageError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
     from bricksmith.context import ExecutionContext
 
 
@@ -44,6 +47,21 @@ def context_from_args(args: argparse.Namespace) -> ExecutionContext:
     """Resolve the context from global options, the process environment and an explicit dotenv."""
     dotenv = load_dotenv(args.env_file) if args.env_file else None
     return resolve_context(environment=args.env, profile=args.profile, target=args.target, dotenv=dotenv)
+
+
+def read_input[T](path: str | Path, read: Callable[[str], T]) -> T:
+    """Return ``read(path)`` of a file the command line named; one that cannot be read is a wrong input.
+
+    The message holds the path and the reason, never anything of the file.
+    """
+    try:
+        return read(str(path))
+    except OSError as error:
+        msg = f"cannot read {path}: {error.strerror or type(error).__name__}"
+        raise UsageError(msg) from None
+    except UnicodeDecodeError:
+        msg = f"cannot read {path}: it is not UTF-8 text"
+        raise UsageError(msg) from None
 
 
 def emit(args: argparse.Namespace, payload: dict[str, object], text: str) -> None:
