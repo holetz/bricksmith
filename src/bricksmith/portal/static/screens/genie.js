@@ -150,7 +150,9 @@ function Kind({ message }) {
 }
 
 function TriageForm({ space, message, classes, off, onDone }) {
-  const current = message.triage || {};
+  // The words that stand for a hidden text are no text: the form starts empty, or saving would record them.
+  const hidden = Boolean(message.triage && message.triage.hidden);
+  const current = hidden ? { class: message.triage.class, decision: message.triage.decision } : message.triage || {};
   const [cls, setCls] = useState(current.class || "");
   const [decision, setDecision] = useState((off && current.decision === "fix" ? "" : current.decision) || "backlog");
   const [note, setNote] = useState(current.note || "");
@@ -189,6 +191,7 @@ function TriageForm({ space, message, classes, off, onDone }) {
     <label>Note <textarea rows="2" value=${note} data-test="triage-note" onInput=${(e) => setNote(e.target.value)} /></label>
     <label>Corrected SQL <textarea rows="3" value=${sql} data-test="triage-sql" onInput=${(e) => setSql(e.target.value)} /></label>
     <label>Instruction line <input value=${instruction} data-test="triage-instruction" onInput=${(e) => setInstruction(e.target.value)} /></label>
+    ${hidden ? html`<p class="note" data-test="hidden-form">Saving records a new triage under your name, which becomes the current one; that one stays in the log.</p>` : null}
     <div class="page-actions">
       <button type="submit" class="btn strong" disabled=${busy || !cls} data-test="triage-save">Save triage</button>
       <button type="button" class="btn" disabled=${busy} data-test="triage-suggest" onClick=${suggest}>Suggest class</button>
@@ -204,7 +207,8 @@ function MessageDetail({ space, title, message, classes, off, readOnly, refused,
       <p>${message.answer || "No answer."}</p>
       ${message.failed ? html`<p class="ink-critical" data-test="failed">Failed${message.error ? `: ${message.error}` : ""}</p>` : null}
       ${message.rating === "none" ? null : html`<p data-test="rating">${message.rating === "negative" ? "Negative" : "Positive"} feedback</p>`}
-      ${message.triage ? html`<p data-test="triaged">Triaged: ${message.triage.class} → ${message.triage.decision}${message.triage.spec ? ` (spec #${message.triage.spec})` : ""}</p>` : null}</div>
+      ${message.triage ? html`<p data-test="triaged">Triaged: ${message.triage.class} → ${message.triage.decision}${message.triage.spec ? ` (spec #${message.triage.spec})` : ""}</p>` : null}
+      ${message.triage && message.triage.hidden ? html`<p class="note" data-test="hidden-text">${message.triage.note}</p>` : null}</div>
     ${message.sql ? html`<${CodeBlock} text=${message.sql} />` : null}
     <div><h3>What to do with it</h3>
       ${readOnly ? html`<p class="note">This portal is read-only.</p>`
