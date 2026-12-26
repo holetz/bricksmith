@@ -172,7 +172,7 @@ export function EditorFields({ kinds, state, change, current, cut, gone, keys, e
     <p class="current" data-test="editor-current">${current
       ? html`In effect: <code>${JSON.stringify(current.body)}</code> from ${show("effective_from", current.effective_from)}`
       : cut ? `Nothing in effect was found for this value${AMONG_READ}.` : "Nothing in effect for this value: the defaults apply."}</p>
-    ${!current && cut && (!keyed || state.key.trim()) ? html`<p class="hint" data-test="editor-unknown">The value in effect is not known, so
+    ${!current && cut && (!keyed || state.key.trim()) ? html`<p class="current" data-test="editor-unknown">The value in effect is not known, so
       this form does not start from it: what you leave empty is left out of the proposal.${gone.length ? html` If that value has any of
       these keys, the proposal drops them unless you write them in Advanced (JSON): <${Keys} names=${gone} />.` : ""}</p>` : null}
     <button type="button" class="btn" aria-pressed=${state.advanced} data-test="editor-advanced"

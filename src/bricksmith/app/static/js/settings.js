@@ -32,7 +32,7 @@ function Card({ row, current, cut, mine, decide, error }) {
 function HistoryCut({ cut }) {
   if (!cut) return null;
   const since = html`<time datetime=${cut.since} title=${cut.since}>${show("created_at", cut.since)}</time>`;
-  return html`<p class="hint" data-test="history-cut">${cut.partial
+  return html`<p class="hint entries-note" data-test="history-cut">${cut.partial
     ? html`More changes were written on ${since} than are listed here: only a part of them is, and no older one.`
     : html`Only the changes written since ${since} are listed: there are older ones.`}</p>`;
 }

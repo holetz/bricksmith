@@ -551,7 +551,13 @@ def test_a_limits_value_a_read_did_not_reach_is_told_unknown_with_the_real_bound
     form.locator("[name=kind]").select_option("limits")
     expect(form.locator("[data-test=editor-unknown]")).to_have_count(0)  # no metric was chosen yet
     form.locator("[name=key]").fill("psi")
-    expect(form.locator("[data-test=editor-unknown]")).to_be_visible()
+    told = form.locator("[data-test=editor-unknown]")
+    expect(told).to_be_visible()
+    form.locator("[name=kind]").select_option("persistence")  # a kind with no hidden key: a short text, on its own line
+    expect(told).to_contain_text("what you leave empty is left out of the proposal.")
+    expect(told).not_to_contain_text("(JSON)")
+    text, button = told.bounding_box(), form.locator("[data-test=editor-advanced]").bounding_box()
+    assert text and button and button["y"] >= text["y"] + text["height"]
     monkeypatch.setattr(settings_ops, "_LIMIT", 2)
     session.page.reload()
     form.locator("[name=kind]").select_option("limits")
