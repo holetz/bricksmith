@@ -6,7 +6,7 @@ import pytest
 
 from bricksmith.portal.work.approval import text_version
 from bricksmith.portal.work.cli import QuenchingCliSource
-from bricksmith.portal.work.source import WorkConflictError, WorkError, WorkRefusedError
+from bricksmith.portal.work.source import WorkConflictError, WorkError, WorkRefusedError, WorkUnknownError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -35,14 +35,62 @@ def rank_reply(fake: FakeCq, levels: dict[int, int]) -> None:
     )
 
 
-def test_capture_creates_then_writes_the_problem(fake_cq: FakeCq, tmp_path: Path) -> None:
-    fake_cq.reply("new read-the-store --title Read the store", {"ok": True, "id": 42})
-    fake_cq.reply("section 42 Problem --write", {"ok": True, "id": 42})
-    result = source(fake_cq, tmp_path).capture("Read the store", "It is slow.")
-    assert result.ok
-    assert result.spec_id == "42"
-    calls = fake_cq.calls()
-    assert calls[1]["stdin"] == "It is slow.\n"
+def test_capture_is_one_write_that_carries_the_problem(fake_cq: FakeCq, tmp_path: Path) -> None:
+    fake_cq.reply("new read-the-store --title=Read the store", {"ok": True, "id": 42})
+    result = source(fake_cq, tmp_path).capture("Read the store", "\n    indented first line\nIt is slow.\n\n")
+    assert (result.ok, result.spec_id) == (True, "42")
+    assert [c["stdin"] for c in fake_cq.calls()] == ["## Problem\n\n    indented first line\nIt is slow.\n"]
+
+
+SECRET = "hunter2-tide-of-larks"  # noqa: S105 - looked for in what is shown
+
+
+@pytest.mark.parametrize(
+    ("code", "said"),
+    [
+        ("sp-bad-title", "The title has a line break or a control character. Nothing was written."),
+        ("sp-write-unclosed-fence", "The problem opens a code block and does not close it. Nothing was written."),
+        ("sp-leak", ("The title or the problem has what looks like a secret or a private name, which the store does "
+                    "not keep: take it out. Nothing was written.")),
+        ("sp-something-new", ""),
+        ("sp-role-forbidden", f"the launcher quotes {SECRET}"),
+    ],
+)  # fmt: skip
+def test_a_refused_capture_names_the_field_and_not_its_text(
+    fake_cq: FakeCq, tmp_path: Path, code: str, said: str
+) -> None:
+    fake_cq.reply("new", {"ok": False, "code": code, "message": f"the launcher quotes {SECRET}"}, code=2)
+    fake_cq.reply("new check --title=x --check", {"ok": False, "code": "fake-other"}, code=2)
+    fake_cq.reply("new check --title=Seeds --check", {"ok": False, "code": "fake-other"}, code=2)
+    with pytest.raises(WorkError) as refused:
+        source(fake_cq, tmp_path).capture("Seeds", SECRET)
+    assert (refused.value.code, refused.value.message) == (code, said)
+
+
+@pytest.mark.parametrize("text", ["## Design\nmine", "a\n\n##  Tasks\n- [ ] 1", "~~~\n## in\n~~~\n## out"])
+def test_a_problem_that_opens_a_section_is_refused_before_any_write(fake_cq: FakeCq, tmp_path: Path, text: str) -> None:
+    with pytest.raises(WorkRefusedError, match="starts with ##"):
+        source(fake_cq, tmp_path).capture("Seeds", text)
+    assert fake_cq.calls() == []
+
+
+@pytest.mark.parametrize(("title", "problem", "field"), [(" ", "x", "title"), ("x", " \n", "problem"),
+                                                         ("x", "<!-- later -->", "problem")])  # fmt: skip
+def test_an_empty_field_is_named_before_any_write(
+    fake_cq: FakeCq, tmp_path: Path, title: str, problem: str, field: str
+) -> None:
+    with pytest.raises(WorkRefusedError, match=f"The {field} is empty"):
+        source(fake_cq, tmp_path).capture(title, problem)
+    assert fake_cq.calls() == []
+
+
+@pytest.mark.parametrize("body", ["", "Traceback of something", {"ok": True}])
+def test_a_capture_whose_answer_is_lost_is_not_said_to_be_refused(
+    fake_cq: FakeCq, tmp_path: Path, body: object
+) -> None:
+    fake_cq.reply("new", body)
+    with pytest.raises(WorkUnknownError, match="not known whether this was written"):
+        source(fake_cq, tmp_path).capture("Seeds", "Wet.")
 
 
 def ready_reply(fake: FakeCq, *, ok: bool = True) -> None:

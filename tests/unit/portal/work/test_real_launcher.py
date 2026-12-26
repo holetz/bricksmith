@@ -112,3 +112,43 @@ def test_an_old_launcher_that_says_nothing_of_agents_still_refuses_one_in_words(
     assert work.agent_run() is None
     with pytest.raises(WorkRefusedError, match="an agent does not approve for a person"):
         work.approve(spec, text_version(work.spec(spec)))
+
+
+TOKEN = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+@pytest.mark.parametrize(
+    ("title", "problem", "who"),
+    [("Seeds", f"use {TOKEN}", "The problem has"), (f"Seeds {TOKEN}", "Wet.", "The title has"),
+     (f"--{TOKEN}", f"use {TOKEN}", "The title and the problem have")],
+)  # fmt: skip
+def test_a_refused_capture_leaves_the_store_as_it_was_and_names_the_field(
+    made_store: MadeStore, title: str, problem: str, who: str
+) -> None:
+    with pytest.raises(WorkRefusedError) as refused:
+        source(made_store).capture(title, problem)
+    assert refused.value.message.startswith(f"{who} what looks like a secret")
+    assert TOKEN not in str(refused.value)
+    assert made_store.titles() == ["Sort the seeds"]
+
+
+def test_an_old_launcher_refuses_the_secret_without_the_field(made_store: MadeStore) -> None:
+    with pytest.raises(WorkRefusedError, match=r"^sp-leak: The title or the problem has"):
+        source(made_store, old=True).capture("Seeds", f"use {TOKEN}")
+    assert made_store.titles() == ["Sort the seeds"]
+
+
+@pytest.mark.parametrize("problem", ["", "<!-- later -->", "```\nnot closed", "Wet.\n\n## Design\n\nMine."])
+def test_a_problem_the_store_cannot_hold_creates_nothing(made_store: MadeStore, problem: str) -> None:
+    with pytest.raises(WorkRefusedError, match=r"The problem .*Nothing was written"):
+        source(made_store).capture("Seeds", problem)
+    assert made_store.titles() == ["Sort the seeds"]
+
+
+@BOTH
+def test_a_capture_is_born_with_its_problem(made_store: MadeStore, old: bool) -> None:  # noqa: FBT001
+    text = "    first: line\n\n```\n## not a heading\n```\n\n### A smaller one\n\nWet."
+    done = source(made_store, old=old).capture("--Seeds: 'quoted' & more", text)
+    held = made_store.cq("section", str(done.spec_id), "Problem")["sections"][0]
+    assert held["body"].strip("\n") == text
+    assert made_store.titles() == ["Sort the seeds", "--Seeds: 'quoted' & more"]

@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 
     from bricksmith.portal.work.models import WaitingItem
 
-from bricksmith.portal.work.source import WorkConflictError, WorkError, WorkRefusedError, code_of
+from bricksmith.portal.work.source import WorkConflictError, WorkError, WorkRefusedError, WorkUnknownError, code_of
 
 CONTRACT = "management/v1"
 CONFLICT_MARKERS = ("stale", "conflict", "write-once", "changed")
@@ -58,6 +58,20 @@ STATUS_BATCH = 20
 #: The code of a verb or an option that this project's launcher does not have, and how its parser says so.
 LACKS = "work-launcher-lacks"
 _LACKS = re.compile(r"unrecognized arguments|invalid choice|unknown verb")
+#: The ends of a launcher whose answer was lost: a write may have been done.
+CUT_OFF = ("work-timeout", "work-bad-json", "work-output-too-large")
+#: What is wrong with a problem by the code of its refusal: the launcher's own words quote the text.
+HEADING = "has a line that starts with ##, which would open another section: write ### there"
+PROBLEM_FAULTS = {
+    "sp-stray-heading": HEADING,
+    "sp-write-nested-heading": HEADING,
+    "sp-write-duplicate-heading": HEADING,
+    "sp-write-unclosed-fence": "opens a code block and does not close it",
+    "sp-write-mojibake": "has garbled letters: paste it again as UTF-8",
+    "sp-write-omitted-notice": "has the notice of a text that was cut: paste the whole text",
+}
+#: The refusals of a capture whose text speaks of the store and never of what was typed.
+STORE_CODES = ("sp-role-forbidden", "sp-no-subject")
 NOT_COUNTED = "the launcher did not count its tasks"
 NO_COMMITS = "the launcher does not send the commits of the tasks"
 
@@ -111,6 +125,24 @@ def _age(row: Mapping[str, Any], service: object) -> int | None:
 def _slug(title: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
     return slug[:60] or "spec"
+
+
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def _opens_a_section(text: str) -> bool:
+    """Tell whether a line outside a code block starts a ``##`` heading: in the store it ends the problem."""
+    fence = ""
+    for line in text.splitlines():
+        if mark := _FENCE.match(line):
+            if not fence:
+                fence = mark[1]
+            elif mark[1].startswith(fence):
+                fence = ""
+        elif not fence and re.match(r"##(?!#)\s", line):
+            return True
+    return False
 
 
 class QuenchingCliSource:
@@ -223,10 +255,24 @@ class QuenchingCliSource:
         cls = WorkConflictError if any(m in refusal for m in CONFLICT_MARKERS) else WorkError
         return cls(refusal, text)
 
+    def _change(self, args: Sequence[str], stdin: str | None = None) -> tuple[int, dict[str, Any]]:
+        """Run a write and return its exit code and its answer; one that gave no answer may have been written."""
+        try:
+            code, payload = self._run([*args, "--json"], stdin)
+        except WorkError as error:
+            if error.code in CUT_OFF:
+                raise WorkUnknownError(error.code) from None
+            raise
+        finally:
+            self.forget()
+        if not isinstance(payload, dict):
+            lost = f"work-exit-{code}"
+            raise WorkUnknownError(lost)
+        return code, payload
+
     def _write(self, args: Sequence[str], stdin: str | None = None) -> dict[str, Any]:
-        code, payload = self._run([*args, "--json"], stdin)
-        self.forget()
-        if code != 0 or payload is None or payload.get("ok") is False:
+        code, payload = self._change(args, stdin)
+        if code != 0 or payload.get("ok") is False:
             raise self._refusal(code, payload)
         return payload
 
@@ -528,11 +574,50 @@ class QuenchingCliSource:
     # -- writes -------------------------------------------------------------------------
 
     def capture(self, title: str, problem: str) -> WriteResult:
-        """Create a spec holding a problem."""
-        created = self._write(["new", _slug(title), "--title", title])
-        spec_id = str(created["id"])
-        self._write(["section", spec_id, "Problem", "--write"], stdin=problem.rstrip() + "\n")
-        return WriteResult(ok=True, spec_id=spec_id, detail=created)
+        """Create a spec holding a problem, in one write: it is born with its text or not at all."""
+        text = problem.strip("\r\n").rstrip()
+        if not title.strip():
+            _say("work-empty-title", "The title is empty. Nothing was written.")
+        if not _COMMENT.sub("", text).strip():
+            _say("work-empty-problem", "The problem is empty. Nothing was written.")
+        if _opens_a_section(text):
+            _say("sp-write-nested-heading", f"The problem {HEADING}. Nothing was written.")
+        try:
+            created = self._write(["new", _slug(title), f"--title={title}"], stdin=f"## Problem\n\n{text}\n")
+        except WorkRefusedError:
+            raise
+        except WorkError as error:
+            raise self._not_captured(error, title, text) from None
+        if created.get("id") is None:
+            raise WorkUnknownError(CUT_OFF[1])
+        return WriteResult(ok=True, spec_id=str(created["id"]), detail=created)
+
+    def _not_captured(self, error: WorkError, title: str, text: str) -> WorkError:
+        """Say which field a refused capture is about, never what the field holds."""
+        fault = PROBLEM_FAULTS.get(error.code)
+        if error.code == "sp-bad-title":
+            said = "The title has a line break or a control character."
+        elif error.code == "sp-leak":
+            fields = [name for name, found in (("title", self._leaks(title, "x")), ("problem", self._leaks("x", text)))
+                      if found]  # fmt: skip
+            who = " and the ".join(fields) if fields else "title or the problem"
+            said = (f"The {who} {'have' if len(fields) > 1 else 'has'} what looks like a secret or a private name, "
+                    "which the store does not keep: take it out.")  # fmt: skip
+        elif fault:
+            said = f"The problem {fault}."
+        elif error.code in STORE_CODES:
+            return error
+        else:
+            return type(error)(error.code)
+        return WorkRefusedError(error.code, f"{said} Nothing was written.")
+
+    def _leaks(self, title: str, text: str) -> bool:
+        """Ask the launcher, which writes nothing for it, whether its check of secrets refuses these two."""
+        try:
+            _, answer = self._run(["new", "check", f"--title={title}", "--check", "--json"], f"## Problem\n\n{text}\n")
+        except WorkError:
+            return False  # an older launcher does not check without writing: the field is not known
+        return isinstance(answer, dict) and answer.get("code") == "sp-leak"
 
     def agent_run(self) -> bool | None:
         """Ask the launcher whether an agent runs this process; an answer holds for the life of the portal."""
@@ -617,14 +702,12 @@ class QuenchingCliSource:
 
     def _stamp(self, sid: str, args: Sequence[str]) -> dict[str, Any]:
         """Run the approval, and say the launcher's refusals of it in words."""
-        code, payload = self._run([*args, "--json"])
-        self.forget()
-        if code == 0 and isinstance(payload, dict) and payload.get("ok") is not False:
+        code, payload = self._change(args)
+        if code == 0 and payload.get("ok") is not False:
             return payload
         refusal = self._refusal(code, payload)
         if refusal.code == "sp-approve-changed":
-            sent = payload.get("changed") if isinstance(payload, dict) else None
-            raise self._changed(sid, [c for c in sent or () if c in APPROVED_PARTS])
+            raise self._changed(sid, [c for c in payload.get("changed") or () if c in APPROVED_PARTS])
         if refusal.code == "sp-approved-agent-human":
             raise self._not_a_person(sid)
         if refusal.code == "sp-record-write-once":
