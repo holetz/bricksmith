@@ -89,11 +89,6 @@ suite, where one collection alone took 39.6 s (12733 tests).
 
 ### Measured
 
-The limit comes from one run of 94 affected test files (the diff of spec 672), serial, on the 12-core worker host with
-its load falling from 16 to 5, so not fully at rest: 2102 tests passed in 712 s. Its 36 browser files took 644 s (about
-18 s each), the other 58 took 61 s, and the 10 slowest files took 425 s. A limit of 240, a browser file counted as 20,
-admits at most 12 browser files or 240 others.
-
 CI times come from `gh run view <id> --json jobs`.
 
 | Run | `kernel` | `checks` | Test step | Wall clock | Passed / skipped |
