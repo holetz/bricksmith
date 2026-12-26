@@ -3,7 +3,7 @@ type: project
 title: "The worker gate and pytest-xdist"
 description: "The affected-tests gate a worker runs before opening a pull request, and the CI suite split over pytest-xdist workers with its measured proof."
 resource: "scripts/verify_affected.sh, tests/contract/test_verify_affected.py"
-timestamp: "2026-12-09T16:00:00-03:00"
+timestamp: "2026-12-26T17:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -20,7 +20,8 @@ evidence. CI runs that full suite over pytest-xdist workers (see [The CI suite u
 1. The browser gate, exactly as `verify_repo.sh` (`BRICKSMITH_SKIP_BROWSER_TESTS=1` is the same opt-out).
 2. `ruff check`, `ruff format --check` and `pyright`, always in full.
 3. `bricksmith tasks affected --base origin/main --json`, then pytest on the test files it selects, up to
-   `MAX_TEST_FILES` (150) of them, a browser test file (one in a `browser` folder) counted as `BROWSER_FILE_WEIGHT` (12).
+   `MAX_TEST_FILES` (150) of them, a browser test file (one in a `browser` folder) counted as `BROWSER_FILE_WEIGHT` (12)
+   and a file that starts the project's real launcher as `LAUNCHER_FILE_WEIGHT` (50).
 
 A selection this machine cannot finish in time is not run. The script runs the tests of the changed files only, says in
 one line that the rest of the suite belongs to the pull request's CI, and exits **20** (`CI_ONLY_EXIT`). Exit 20 is not
@@ -49,6 +50,24 @@ pytest does not run at all.
 The JSON form of the selector is read, not `--only tests`: it carries `everything`, `changed` and `reasons`, which the
 fallback rules and the printed reason need.
 
+## Which files start the launcher
+
+`scripts/launcher_tests.py` reads the code under `tests/` (it imports none of it). A test file takes the launcher when
+one of its tests, or an autouse fixture, builds a path from `__file__` through `quenching` and `bin`, or reaches such a
+path: through a name of its own module, one imported from `tests`, or a fixture it asks for, followed through the
+`conftest.py` files above it and their `pytest_plugins`. There is no list of names to keep.
+Reading all 715 test files, of which 8 take it, took 2.4 s at a load of 7 to 19:
+
+```sh
+python3 -c 'import sys,time,pathlib; sys.path.insert(0,"scripts"); import launcher_tests
+f = launcher_tests.Launchers(pathlib.Path(".")); p = [str(x) for x in pathlib.Path("tests").rglob("test_*.py")]
+t = time.time(); n = sum(map(f.starts, p)); print(len(p), n, round(time.time() - t, 1))'
+```
+
+A comment, a text, an annotation and an import that nothing uses count for nothing. So does `with helper():` that binds
+nothing of a context manager, as the tests that only set the clock do with `clock_at`. A launcher reached another way
+(a relative path text, the `QUENCHING_CQ` variable) is not seen, and such a file counts as before.
+
 ## Measured
 
 The limit comes from serial runs on the 12-core worker host, none at rest:
@@ -59,8 +78,33 @@ The limit comes from serial runs on the 12-core worker host, none at rest:
 - 177 affected files, one of them a browser file that took 6 s (the diff of spec 691), load 24 to 28: 5009 tests passed in 528 s,
   about 3 s each.
 
-A limit of 150, a browser file counted as 12, admits at most 12 browser files or 150 others. Lint and types run before
-the tests, inside the same command ceiling.
+A limit of 150, a browser file counted as 12 and a launcher file as 50, admits at most 12 browser files, 3 launcher
+files or 150 others. Lint, types and the selector run before the tests, inside the same command ceiling.
+
+### The files that start the launcher
+
+Each of the 8 files run alone and serially with `uv run pytest -q -p no:cacheprovider <file>`, `QUENCHING_CQ` unset,
+twice, on the same host with other work running. The load is the 1-minute average at the start and at the end.
+
+| File under `tests/unit/portal/` | First run (load) | Second run (load) |
+| --- | --- | --- |
+| `work/test_progress.py` | 215 s (28 to 12) | 166 s (8 to 14) |
+| `work/test_real_launcher.py` | 130 s (29 to 20) | 69 s (14 to 10) |
+| `work/test_member_states.py` | 35 s (12 to 10) | 80 s (12 to 21) |
+| `test_portal_forms_sent.py` | 48 s (20 to 14) | 53 s (10 to 11) |
+| `work/test_local_day.py` | 44 s (14 to 12) | 50 s (11 to 12) |
+| `work/test_delivery_edges.py` | 25 s (9 to 8) | 36 s (21 to 19) |
+| `test_portal_tasks_writes.py` | 20 s (10 to 9) | 32 s (21 to 21) |
+| `work/test_deliveries.py` | 17 s (8 to 8) | 16 s (19 to 17) |
+
+- The 3 slowest in one command: 60 tests in 237 s (load 37 to 17).
+- Before the tests, at a load of 22 to 37: `uv run pyright` took 184 s, `uv run bricksmith tasks affected --base
+  origin/main --json` 83 s, and the browser gate and ruff about 1 s together.
+- `scripts/verify_affected.sh` with a line added to each of the 3 slowest files, beside this change's own diff: exit 20
+  in 146 s (load 14 to 10), 4 of 5 changed test files run, 87 tests in 81 s.
+
+So a selection at the limit ends inside 600 s on these figures (237 s of tests after 268 s of the rest), but not on any
+machine: the slowest runs of the 3 slowest files alone add to 425 s. A command cut by the ceiling gives no verdict.
 
 Measured when the gate was first written, before there was a limit:
 
