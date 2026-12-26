@@ -117,7 +117,7 @@ def test_an_invalid_value_shows_the_servers_message_by_its_field(session: Sessio
     _fill(form, red="0.2")  # no green
     form.get_by_role("button", name="Preview").click()
     message = session.page.locator("[data-test=error-green]")
-    expect(message).to_contain_text("must be numbers")
+    expect(message).to_contain_text("limits need green and red")
     assert session.sent("/api/settings/preview")[0]["kind"] == "limits"
     assert session.page.locator("[data-test=settings-preview]").count() == 0
 
@@ -486,11 +486,11 @@ def test_keys_typed_as_json_stay_after_going_back_to_the_fields(session: Session
     form.locator("[data-test=editor-advanced]").click()
     form.locator("[data-field=red]").fill("-0.4")
     assert _sent_body(session, form) == {**SCALED, "red": -0.4}
-    form.locator("[name=key]").fill("auc")  # another parameter starts again from its own value
-    form.locator("[data-field=green]").fill("0.8")
-    form.locator("[data-field=red]").fill("0.7")
-    form.locator("[data-field=direction]").select_option("lower")
-    assert _sent_body(session, form) == {"green": 0.8, "red": 0.7, "direction": "lower"}
+    form.locator("[name=key]").fill("auc")  # what was written and typed stays with another id
+    expect(form.locator("[data-field=green]")).to_have_value("-0.1")
+    assert _sent_body(session, form) == {**SCALED, "red": -0.4}
+    form.locator("[name=kind]").select_option("persistence")  # another kind starts clean
+    expect(form.locator("[data-field=red]")).to_have_value("")
 
 
 def test_turning_a_notification_off_names_the_keys_that_go_with_it(session: Session, harness: Harness) -> None:
@@ -590,3 +590,134 @@ def test_a_null_value_says_what_it_does_in_the_preview_and_on_the_card(session: 
         form.get_by_role("button", name="Preview").click()
         expect(sides.first).to_have_text("In effect" + held)
         expect(sides.last).to_have_text("Proposed" + proposed)
+
+
+# ---- what is sent, and what stays while the id is typed -------------------------------------------------------------
+
+
+def _preview_sent(session: Session, form: Any) -> str:  # noqa: ANN401 - a locator
+    """Preview the form, accepted or refused, and return the text of the value it sent."""
+    form.locator("[name=reason]").fill("review")
+    with session.page.expect_response(lambda r: r.url.endswith("/api/settings/preview")):
+        form.get_by_role("button", name="Preview").click()
+    return session.sent("/api/settings/preview")[-1]["body"]
+
+
+@pytest.mark.parametrize(
+    ("entity", "kinds"),
+    [
+        (
+            "stability/orders",
+            [
+                ("rule", "red", "3", {"id": "r", "limits": {"red": 3}}, {"id": "r"}),
+                ("persistence", "red", "3", {"red": 3}, {}),
+                ("owner", "owner", "ana", {"owner": "ana"}, {}),
+            ],
+        ),
+        (
+            "model/churn",
+            [
+                ("limits", "red", "3", {"red": 3}, {}),
+                ("rule", "metric", "psi", {"id": "r", "metric": "psi"}, {"id": "r"}),
+                ("persistence", "close_after", "2", {"close_after": 2}, {}),
+            ],
+        ),
+    ],
+    ids=["stability", "model"],
+)
+def test_a_field_never_filled_or_emptied_is_not_sent(
+    session: Session, harness: Harness, entity: str, kinds: list[tuple[str, str, str, object, object]]
+) -> None:
+    form = _open(session, harness, entity)
+    for kind, field, value, filled, emptied in kinds:
+        form.locator("[name=kind]").select_option(kind)
+        if kind in {"rule", "limits"}:
+            form.locator("[name=key]").fill("r")
+        form.locator(f"[data-field={field}]").fill(value)
+        assert json.loads(_preview_sent(session, form)) == filled
+        form.locator(f"[data-field={field}]").fill("")
+        assert json.loads(_preview_sent(session, form)) == emptied
+
+
+def test_a_box_ticked_and_unticked_says_false_only_over_a_value_in_effect(session: Session, harness: Harness) -> None:
+    form = _open(session, harness)
+    form.locator("[name=kind]").select_option("persistence")
+    box = form.locator("[data-field=immediate_red]")
+    box.check()
+    assert json.loads(_preview_sent(session, form)) == {"immediate_red": True}
+    box.uncheck()
+    assert json.loads(_preview_sent(session, form)) == {}
+    _seed(harness, "stability", "orders", ("persistence", "", {"immediate_red": True, "red": 2}))
+    session.page.reload()
+    form.locator("[name=kind]").select_option("persistence")
+    box.uncheck()
+    assert json.loads(_preview_sent(session, form)) == {"immediate_red": False, "red": 2}
+
+
+def test_a_null_written_in_the_json_goes_as_written_and_a_number_too_large_is_refused(
+    session: Session, harness: Harness
+) -> None:
+    form = _open(session, harness, "model/churn")
+    form.locator("[name=kind]").select_option("limits")
+    form.locator("[name=key]").fill("psi")
+    toggle, text = form.locator("[data-test=editor-advanced]"), form.locator("[name=body]")
+    toggle.click()
+    text.fill('{"green": null, "red": 0.2}')
+    assert json.loads(_preview_sent(session, form)) == {"green": None, "red": 0.2}
+    toggle.click()
+    form.locator("[data-field=red]").fill("0.3")  # the fields change their own value and keep the written null
+    assert json.loads(_preview_sent(session, form)) == {"green": None, "red": 0.3}
+    toggle.click()
+    before = len(session.sent("/api/settings/preview"))
+    text.fill('{"green": 1e999, "red": 0.2}')
+    form.get_by_role("button", name="Preview").click()
+    expect(form.locator("[data-test=error-body]")).to_have_text("the value is not valid JSON")
+    assert len(session.sent("/api/settings/preview")) == before
+
+
+@pytest.mark.parametrize("held", [True, False], ids=["a value in effect", "nothing in effect"])
+def test_typing_the_id_keeps_the_typed_fields_and_the_json(session: Session, harness: Harness, *, held: bool) -> None:
+    if held:
+        _seed(harness, "model", "churn", ("limits", "psi", SCALED))
+    form = _open(session, harness, "model/churn")
+    form.locator("[name=kind]").select_option("limits")
+    key, red = form.locator("[name=key]"), form.locator("[data-field=red]")
+    red.fill("-0.4")
+    key.press_sequentially("psi")
+    expect(red).to_have_value("-0.4")
+    expect(form.locator("[data-field=green]")).to_have_value("-0.1" if held else "")  # untouched: from the value
+    assert json.loads(_preview_sent(session, form)) == ({**SCALED, "red": -0.4} if held else {"red": -0.4})
+
+    form.locator("[name=kind]").select_option("persistence")
+    form.locator("[name=kind]").select_option("limits")
+    expect(red).to_have_value("")
+    toggle, text = form.locator("[data-test=editor-advanced]"), form.locator("[name=body]")
+    toggle.click()
+    key.press_sequentially("p")  # a text nobody typed in follows the fields
+    expect(text).to_have_value("{}")
+    text.fill('{"green": 0.5}')
+    key.press("End")
+    key.press_sequentially("si")
+    expect(text).to_have_value('{"green": 0.5}')
+    toggle.click()  # for the fields: what was written stays over the value of the id
+    expect(form.locator("[data-field=green]")).to_have_value("0.5")
+    expect(red).to_have_value("-0.2" if held else "")
+    key.fill("")
+    key.press_sequentially("psi")
+    assert json.loads(_preview_sent(session, form)) == ({**SCALED, "green": 0.5} if held else {"green": 0.5})
+
+
+def test_what_was_left_as_the_form_filled_it_in_the_json_starts_from_the_new_id(
+    session: Session, harness: Harness
+) -> None:
+    _seed(harness, "model", "churn", ("limits", "psi", {"green": 0.1, "red": 0.25}))
+    _seed(harness, "model", "churn", ("limits", "ks", {"green": 0.3, "red": 0.4}))
+    form = _open(session, harness, "model/churn")
+    form.locator("[name=kind]").select_option("limits")
+    form.locator("[name=key]").fill("psi")
+    toggle, text = form.locator("[data-test=editor-advanced]"), form.locator("[name=body]")
+    toggle.click()
+    text.fill('{"green": 0.1, "red": 0.5}')  # only red was changed
+    toggle.click()
+    form.locator("[name=key]").fill("ks")
+    assert json.loads(_preview_sent(session, form)) == {"green": 0.3, "red": 0.5}

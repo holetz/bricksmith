@@ -105,33 +105,87 @@ export function valuesOf(kind, body) {
   return {};
 }
 
-const num = (v) => (v === "" ? undefined : Number(v));
-const given = (object) => Object.fromEntries(Object.entries(object).filter(([, v]) => v !== undefined && v !== ""));
+// An emptied or never filled number has no value: nothing here turns it into NaN, which JSON writes as null.
+const num = (v) => (v === undefined || v === "" || !Number.isFinite(Number(v)) ? undefined : Number(v));
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
-// The body a form describes, starting from the value in effect so keys the form does not show are kept.
-export function bodyOf(kind, key, values, base) {
-  const old = base && typeof base === "object" ? base : {};
-  if (kind === "rule") {
-    const { green, red, direction, metric, column } = values;
-    const limits = given({ ...(old.limits || {}), green: num(green), red: num(red), direction });
-    return given({ ...old, id: key, metric, column, limits: Object.keys(limits).length ? limits : undefined });
-  }
-  if (kind === "limits") return given({ ...old, green: num(values.green), red: num(values.red), direction: values.direction });
-  if (kind === "persistence") {
-    const body = { ...old };
-    for (const name of ["yellow", "red", "close_after", "recurrence"]) {
-      const n = num(values[name]);
-      if (n === undefined) delete body[name]; else body[name] = n;
+// The JSON a person wrote. A number too large to hold is refused: it would be sent as null.
+export const parseValue = (json) => JSON.parse(json, (_, v) => {
+  if (typeof v === "number" && !Number.isFinite(v)) throw new SyntaxError("the number is too large");
+  return v;
+});
+
+// What the person wrote in the JSON: each `[path, value]` in which `to` differs from the text the form had filled,
+// `from`; an undefined value is a key they took out.
+function differences(from, to, path = []) {
+  return [...new Set([...Object.keys(from), ...Object.keys(to)])].flatMap((k) => {
+    const at = [...path, k];
+    if (!Object.hasOwn(to, k)) return [[at, undefined]];
+    const a = Object.hasOwn(from, k) ? from[k] : undefined, b = to[k];
+    if (isObject(b) && Object.keys(b).length && (a === undefined || isObject(a))) return differences(a || {}, b, at);
+    return same(a, b) ? [] : [[at, b]];
+  });
+}
+
+// `body`, the value in effect, with what the person wrote in the JSON laid over it.
+export function writtenOver(body, written) {
+  if (!written.length) return body;
+  const out = isObject(body) ? structuredClone(body) : {};
+  for (const [path, value] of written) {
+    let at = out;
+    for (const step of path.slice(0, -1)) {
+      if (!isObject(at[step])) at[step] = {};
+      at = at[step];
     }
-    body.immediate_red = values.immediate_red === "true";
-    return body;
+    if (value === undefined) delete at[path.at(-1)]; else at[path.at(-1)] = structuredClone(value);
   }
-  if (kind === "owner") return given({ ...old, owner: values.owner, domain: values.domain, criticality: values.criticality });
+  return out;
+}
+
+const UNDER_LIMITS = ["green", "red", "direction"]; // the fields of a rule that sit under its `limits`
+const NUMBERS = new Set(["green", "red", "yellow", "close_after", "recurrence"]);
+
+// The form's state after the JSON was left for the fields: what was written there, and the typed fields it did not change.
+export function fromJson(kind, { edits, written, raw, from }) {
+  let typed;
+  try { typed = parseValue(raw); } catch { return {}; } // not JSON: the fields stay as they were
+  if (!isObject(typed)) return kind === "notify" && typed !== null ? { edits: { ...edits, enabled: String(notifies(typed)) } } : {};
+  const added = differences(isObject(from) ? from : {}, typed);
+  const rewritten = (name) => {
+    const field = kind === "rule" && UNDER_LIMITS.includes(name) ? ["limits", name] : [name];
+    return added.some(([path]) => path.every((step, i) => step === field[i]));
+  };
+  const kept = Object.entries(edits).filter(([name]) => !rewritten(name) && !(kind === "notify" && added.length));
+  return { edits: Object.fromEntries(kept), written: [...written, ...added] };
+}
+
+// The body a form describes: the value in effect, so keys the form does not show are kept, with each field the person
+// changed. A field that was emptied is left out, and one nobody filled is not added.
+export function bodyOf(kind, key, edits, base) {
   if (kind === "notify") {
-    const wanted = values.enabled !== "false";
-    return base && typeof base === "object" && notifies(base) === wanted ? base : wanted;
+    if (edits.enabled === undefined) return base ?? true;
+    const wanted = edits.enabled !== "false";
+    return isObject(base) && notifies(base) === wanted ? base : wanted;
   }
-  return old;
+  const body = isObject(base) ? { ...base } : {};
+  if (kind === "rule") {
+    if (key) body.id = key; else delete body.id;
+  }
+  let limits = null;
+  for (const [name, typed] of Object.entries(edits)) {
+    if (name === "immediate_red") { // unticked says false only over a value that says something
+      if (typed === "true" || Object.hasOwn(body, name)) body[name] = typed === "true";
+      continue;
+    }
+    const target = kind === "rule" && UNDER_LIMITS.includes(name)
+      ? (limits ??= isObject(body.limits) ? { ...body.limits } : {}) : body;
+    const value = NUMBERS.has(name) ? num(typed) : typed;
+    if (value === undefined || value === "") delete target[name]; else target[name] = value;
+  }
+  if (limits) {
+    if (Object.keys(limits).length) body.limits = limits; else delete body.limits;
+  }
+  return body;
 }
 
 // Which field a refusal is about: the first field whose name the server's message mentions; "body" otherwise.
@@ -163,16 +217,16 @@ function Input({ spec, value, onChange, error, empty }) {
 
 // The form: `state` is `{ kind, key, edits, advanced, raw }`; `current` the row in effect for the kind and key;
 // `cut` says that older changes were not read; `gone` the hidden keys this form would drop when that hides the value.
-export function EditorFields({ kinds, state, change, current, cut, gone, keys, errors, values }) {
+export function EditorFields({ kinds, state, change, current, cut, gone, keys, errors, values, raw }) {
   const fields = FIELDS[state.kind] || [];
   const keyed = KEYED[state.kind];
   return html`
     <label class="field"><span>${label("kind")}</span><select name="kind" value=${state.kind}
-      onChange=${(e) => change({ kind: e.target.value, key: "", edits: {}, raw: "" })} data-test="editor-kind">
+      onChange=${(e) => change({ kind: e.target.value, key: "", edits: {}, written: [], raw: null })} data-test="editor-kind">
       ${kinds.map((v) => html`<option value=${v}>${v}</option>`)}</select></label>
     ${keyed ? html`<label class="field"><span>${label("key")} (${keyed})</span>
       <input name="key" list="editor-keys" value=${state.key} placeholder=${keyed}
-        onInput=${(e) => change({ key: e.target.value, edits: {}, raw: "" })} aria-invalid=${Boolean(errors.key)} />
+        onInput=${(e) => change({ key: e.target.value })} aria-invalid=${Boolean(errors.key)} />
       <datalist id="editor-keys">${keys.map((k) => html`<option value=${k}></option>`)}</datalist>
       ${errors.key ? html`<span class="field-error" role="alert" data-test="error-key">${errors.key}</span>` : null}</label>` : null}
     <p class="current" data-test="editor-current">${current
@@ -185,7 +239,7 @@ export function EditorFields({ kinds, state, change, current, cut, gone, keys, e
       onClick=${() => change({ advanced: !state.advanced })}>Advanced (JSON)</button>
     ${state.advanced
       ? html`<label class="field wide"><span>${label("body")}</span>
-        <textarea name="body" rows="5" value=${state.raw} placeholder="value as JSON"
+        <textarea name="body" rows="5" value=${raw} placeholder="value as JSON"
           onInput=${(e) => change({ raw: e.target.value })} aria-invalid=${Boolean(errors.body)}></textarea>
         ${errors.body ? html`<span class="field-error" role="alert" data-test="error-body">${errors.body}</span>` : null}</label>`
       : html`<div class="fields" data-test="editor-fields">${fields.map((spec) => html`<${Input} spec=${spec}
