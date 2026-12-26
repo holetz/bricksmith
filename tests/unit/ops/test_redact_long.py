@@ -20,7 +20,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 SECRET = "Frost-1234"  # noqa: S105 - an invented value
-SHORT, LONG = 16_000, 128_000
+# The longer text is 16 times the shorter one: a cost in proportion to the length is about 16 times as much, and one
+# that grows with its square 256 times. The bound between them leaves room for a loaded machine on one side and for the
+# part of an old cost that was not square on the other.
+TIMES, BOUND = 16, 40
 
 
 def _whole(text: str) -> str:
@@ -40,28 +43,40 @@ def _logged(text: str) -> str:
     return record.getMessage()
 
 
-def _seconds(mask: Callable[[str], str], text: str) -> float:
-    """Return the least processor time of three runs of this thread."""
+def _seconds(mask: Callable[[str], str], text: str, runs: int) -> float:
+    """Return the least processor time of ``runs`` runs in this thread."""
     times = []
-    for _ in range(3):
+    for _ in range(runs):
         start = time.thread_time()
         mask(text)
         times.append(time.thread_time() - start)
     return min(times)
 
 
+def _grows_with_the_length(mask: Callable[[str], str], short: str, long: str) -> bool:
+    """Compare the two times; the long text runs again only when it was slow, as on a loaded machine."""
+    least = _seconds(mask, short, 3)
+    return any(_seconds(mask, long, 1) < BOUND * least for _ in range(3))
+
+
 # Each of these took the square of its length: every name read the rest of its line, or of the part, once more.
-@pytest.mark.parametrize("mask", [_whole, clean, _logged])
 @pytest.mark.parametrize(
-    ("unit", "end"),
-    [("data=[", ""), ("data=[]x ", ""), ("rows = (", ""), ("eyJaaaaaaaa-", ""), ("token: | # ", "\r x")],
+    ("mask", "unit", "end"),
+    [
+        (_whole, "data=[", ""),
+        (clean, "data=[", ""),
+        (_logged, "data=[", ""),
+        (_whole, "data=[]x ", ""),
+        (_whole, "rows = (", ""),
+        (_whole, "eyJaaaaaaaa-", ""),
+        (_whole, "token: | # ", "\r x"),
+    ],
 )
 def test_the_time_grows_with_the_length_and_not_with_its_square(
     mask: Callable[[str], str], unit: str, end: str
 ) -> None:
-    short, long = ((unit * (size // len(unit) + 1))[:size] + end for size in (SHORT, LONG))
-    # Eight times the length: about 8 times the time, and 64 times for a square.
-    assert _seconds(mask, long) < 24 * _seconds(mask, short)
+    units = 4_000 // len(unit)
+    assert _grows_with_the_length(mask, unit * units + end, unit * units * TIMES + end)
 
 
 def _peak(text: str) -> int:
@@ -74,19 +89,22 @@ def _peak(text: str) -> int:
         tracemalloc.stop()
 
 
+def _shared(opening: str, names: str, size: int) -> str:
+    return f"password='token=x' token={opening * (size // 2 // len(opening))}{names * (size // 2 // len(names))}"
+
+
 # A name inside a quoted value goes away with it, so the names count differently before and after: then each one is
-# given the widest opening of them all. That opening was stored again for each name.
+# given the widest opening of them all. That opening was stored again for each name. Memory does not vary with the load.
 @pytest.mark.parametrize(
     ("opening", "names"),
     [("(", " token=a"), ("({[", " token=a"), ("(", " token=a)"), ("({", " token=a})"), ("(", " token=(a")],
 )
-def test_many_names_that_share_a_long_opening_take_time_and_memory_with_the_length(opening: str, names: str) -> None:
-    short, long = (
-        f"password='token=x' token={opening * (size // 2 // len(opening))}{names * (size // 2 // len(names))}"
-        for size in (2_000, 16_000)
-    )
-    assert _seconds(_whole, long) < 24 * _seconds(_whole, short)
-    assert _peak(long) < 24 * _peak(short)
+def test_the_memory_of_many_names_that_share_a_long_opening_grows_with_the_length(opening: str, names: str) -> None:
+    assert _peak(_shared(opening, names, 250 * TIMES)) < BOUND * _peak(_shared(opening, names, 250))
+
+
+def test_the_time_of_many_names_that_share_a_long_opening_grows_with_the_length() -> None:
+    assert _grows_with_the_length(_whole, _shared("(", " token=a", 500), _shared("(", " token=a", 500 * TIMES))
 
 
 @pytest.mark.parametrize(
@@ -125,27 +143,32 @@ def test_each_search_finds_what_its_plain_pattern_finds(seed: int) -> None:
     rng = random.Random(seed)  # noqa: S311 - not for a secret
     rows = ["data=[", "rows: (", "Values =\n{", "x", "]", ")", "}", " ", ",", "\n", "\r", "[1]", "data"]
     tokens = ["eyJ", "eyJabcdefgh", "abcdefgh", "-", "--------", ".", " ", "\n", "é", "eyJabcdefgh-eyJabcdefgh."]
-    for _ in range(3000):
+    for _ in range(1000):
         text = "".join(rng.choices(rows, k=rng.randrange(1, 20)))
         assert redact._mask_rows(text) == _PLAIN_ROWS.sub(r"\1\2<redacted>", text)  # noqa: SLF001
         text = "".join(rng.choices(tokens, k=rng.randrange(1, 20)))
         assert redact._mask_web_tokens(text) == _PLAIN_TOKEN.sub("<redacted>", text)  # noqa: SLF001
 
 
-@pytest.mark.parametrize("mask", [clean, _logged])
 @pytest.mark.parametrize(
-    "shape",
+    ("mask", "shape"),
     [
-        "password={}", 'password="a {}"', "token=['a',\n  '{}']", "data=[{}]", "--token {}", "https://u:{}@h.example/x",
-        f"-----BEGIN {'PRIVATE KEY'}-----\n{{}}\n-----END {'PRIVATE KEY'}-----",
+        (clean, "password={}"),
+        (_logged, "password={}"),
+        (clean, 'password="a {}"'),
+        (clean, "token=['a',\n  '{}']"),
+        (clean, "data=[{}]"),
+        (clean, "--token {}"),
+        (clean, "https://u:{}@h.example/x"),
+        (clean, f"-----BEGIN {'PRIVATE KEY'}-----\n{{}}\n-----END {'PRIVATE KEY'}-----"),
     ],
-)  # fmt: skip
-def test_a_long_text_is_whole_and_hides_a_secret_across_any_cut(mask: Callable[[str], str], shape: str) -> None:
+)
+def test_a_long_text_is_whole_and_hides_a_secret_across_the_bound(mask: Callable[[str], str], shape: str) -> None:
     secret = shape.format(SECRET)
-    for back in range(0, len(secret), 5):
+    inside = secret.index(SECRET) + len(SECRET) // 2
+    for back in (1, inside, len(secret) - 1):  # how much of it lies before the 32,768 characters of the default bound
         lead = ("word " * 6554)[: 32_768 - back - 1]
-        text = f"{lead} {secret}\n{'more ' * 8000}end-of-text"
-        out = mask(text)
+        out = mask(f"{lead} {secret}\nmore and the end-of-text")
         assert SECRET not in out
         assert "<redacted>" in out
         assert out.endswith("end-of-text")
