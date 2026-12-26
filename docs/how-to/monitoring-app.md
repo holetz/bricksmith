@@ -276,6 +276,14 @@ waiting for approval come first, each with the value in effect beside the propos
 **Approve** and **Reject**; the server's refusal of the author (`403`) shows on the
 card. The history is a timeline.
 Reads need only `SELECT` on the table; `GET /api/settings?monitor=<monitor>&name=<entity>` returns the same lists.
+One read takes the newest 10,000 changes, of one entity on its tab and of every entity for an approval and for the
+portal's inbox. When the table holds more, the tab and the preview say from which date the changes were read (`cut` in
+`GET /api/settings`, `settings_cut` in the preview): an older change may still be in effect or waiting. For a value with
+nothing in effect among them, the card of a proposal, the preview and the form then say that nothing was found among the
+changes that were read, not that the default applies. The preview of a removal then says that the difference is not known,
+and every preview says when its alerts were replayed with the default persistence because none was found
+(`persistence_found`). An older proposal cannot be approved there, and the project portal
+counts it as not read. A run of a monitor reads the whole table.
 Without `--settings-table` the panel is hidden and the routes answer `404`. See
 [decision 0025](../decisions/0025-monitoring-parameters-as-data.md).
 
@@ -296,8 +304,8 @@ turns it off.
 A cached read carries an `ETag` (`304` for a matching `If-None-Match`) and `x-cache: hit|stale|miss`; `GET /api/cache`
 reports hits, stale hits, misses, evictions and the hit rate. The cache lives in the app process and a restart empties
 it; it never replaces the warehouse's own result cache underneath. A read with a new id in the header `x-read-again` drops
-that user's cached reads first, once per id: the project portal sends it for **Read again**, and the app's own **Refresh**
-button does not.
+that user's cached reads first, once per id: the project portal sends it for **Read again**, on any of its screens, and
+the app's own **Refresh** button does not.
 
 ## Serving tables
 

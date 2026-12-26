@@ -302,14 +302,16 @@ class FakeSettings(SettingsOperations):
         """Start empty."""
         super().__init__(None, "main.mon.settings")  # pyright: ignore[reportArgumentType] - never queried
         self.table: list[dict[str, Any]] = []
+        self.since = ""  # set by a test: the table is longer than one read and starts here
 
-    def rows(self, monitor: str | None = None, entity: str | None = None) -> list[dict[str, Any]]:
-        """Return the rows of one monitor and entity, oldest first."""
-        return [
+    def read(self, monitor: str | None = None, entity: str | None = None) -> SeriesRead:
+        """Return the rows of one monitor and entity, oldest first, cut where ``since`` says."""
+        rows = [
             dict(r)
             for r in self.table
             if (not monitor or r["monitor"] == monitor) and (not entity or r["entity"] == entity)
         ]
+        return SeriesRead(rows, self.since)
 
     def append(self, row: Mapping[str, Any]) -> dict[str, Any]:
         """Append one row."""

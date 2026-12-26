@@ -1,5 +1,6 @@
 // The detail of one dataset or model: a header, tabs whose state lives in the URL hash, and every block loading in
 // parallel, each behind its own skeleton and error.
+import { encoded } from "./address.js";
 import { html, useState } from "./lib.js";
 import { Badge, Crumbs, Facts, NOT_READ, Stale, ok, pending, useLimited, useResource, useSeries } from "./ui.js";
 import { ago, atLeast } from "./format.js";
@@ -44,14 +45,14 @@ function Head({ kind, name, rows, overview, runs, tabs, aimAt }) {
 export function Detail({ kind, name, tab, tick, policy, policyError, theme, nav, overview, rows: known = [], onError, onInfo, onDecided }) {
   const go = (next) => { location.hash = nav.href(name, next); };
   const [aim, setAim] = useState("");
-  const query = "?name=" + encodeURIComponent(name);
+  const query = "?name=" + encoded(name);
   const base = "/api/" + kind + "/";
   const series = useSeries(base + "series" + query, tick);
   const alerts = useResource(base + "alerts" + query, tick, (r) => r.alerts);
   const actions = useLimited(base + "actions" + query, tick, "actions");
   const runs = useResource(base + "runs" + query, tick, (r) => r.runs);
   const marks = useLimited(kind === "stability" ? base + "marks" + query : "", tick, "marks");
-  const settings = useResource("/api/settings?monitor=" + encodeURIComponent(kind) + "&name=" + encodeURIComponent(name),
+  const settings = useResource("/api/settings?monitor=" + encoded(kind) + "&name=" + encoded(name),
     tick, (r) => r.settings);
   const [selected, setSelected] = useState(new Set());
   const [scope, setScope] = useState(null);

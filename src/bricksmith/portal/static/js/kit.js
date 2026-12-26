@@ -2,6 +2,7 @@
 // docs/how-to/portal-screens.md lists every component with its props.
 // Screens import from here only ("/static/js/kit.js"), so every screen looks and fails the same way. Data is written
 // as text (escaped by Preact), never as markup; a state always carries its word, never colour alone.
+import { encoded } from "/static/app/js/address.js";
 import {
   html, render, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo,
 } from "/static/vendor/htm-preact-standalone.module.js";
@@ -188,7 +189,7 @@ export const SECTION_TITLES = {
   ai: "AI", mlops: "MLOps", support: "Support",
 };
 
-export const route = (panel, view) => "#/" + [panel, view].filter(Boolean).map(encodeURIComponent).join("/");
+export const route = (panel, view) => "#/" + [panel, view].filter(Boolean).map(encoded).join("/");
 
 // A screen that shows what was picked in its own address, without leaving the screen or adding to the history.
 export const PICKED = "portal:picked";

@@ -268,7 +268,11 @@ def waiting(ctx: PortalContext, kind: str, panel: str) -> list[InboxItem]:
         title = f"{NAME[kind]}: alerts could not be read: {read_failure(error)}"
         items.append(InboxItem(panel, "unread:alerts", title, "unknown", f"#/{panel}", "", NOT_READ))
     try:
-        items.extend(_proposals(ctx, kind, panel))
+        found, since = _proposals(ctx, kind, panel)
+        items.extend(found)
+        if since:  # an older proposal may still wait: the list is a part, and says so
+            title = f"{NAME[kind]}: only the limit proposals written since {since[:10]} were read"
+            items.append(InboxItem(panel, "unread:older-proposals", title, "unknown", f"#/{panel}", "", NOT_READ))
     except Exception as error:  # noqa: BLE001 - the same, and the same words: the text of the error stays out
         LOG.warning("panel %s: the limit proposals could not be read (%s)", panel, type(error).__name__)
         title = f"{NAME[kind]}: limit proposals could not be read: {read_failure(error)}"
@@ -301,26 +305,42 @@ def _alerts(ops: Operations, kind: str, panel: str) -> list[InboxItem]:
     return items
 
 
-def _proposals(ctx: PortalContext, kind: str, panel: str) -> list[InboxItem]:
-    """Return the limit proposals awaiting an approver (none without a settings table)."""
+def _proposals(ctx: PortalContext, kind: str, panel: str) -> tuple[list[InboxItem], str]:
+    """Return the limit proposals awaiting an approver (none without a settings table).
+
+    With them, the first ``created_at`` read when the table is longer than one read, else ``""``.
+    """
     from bricksmith.monitor.settings import pending  # noqa: PLC0415 - kept off the import path of the root
 
     table = build_settings(ctx.config, _need(ctx), ctx.token)
     items: list[InboxItem] = []
-    for row in pending(table.rows(), kind) if table is not None else ():
+    if table is None:
+        return items, ""
+    read = table.read()
+    for row in pending(read.points, kind):
         entity, change = str(row.get("entity") or ""), str(row.get("change_id") or "")
         title = f"{entity}: limit proposal {row.get('kind')} {row.get('key') or ''}".strip()
         href = f"#/{panel}/{_view(entity, 'settings')}"
         since = str(row.get("created_at") or "")
         items.append(InboxItem(panel, f"proposal:{change}", title, "attention", href, since, "proposal"))
-    return items
+    return items, read.since
 
 
 def _view(name: str, tab: str) -> str:
     """Return the shell's view of a detail: the name and the tab joined by ``~`` (not valid in an identifier)."""
     from urllib.parse import quote  # noqa: PLC0415
 
-    return f"{quote(name, safe='')}~{tab}"
+    return f"{quote(name, safe='', errors='replace')}~{tab}"  # a name can hold half a character
+
+
+def renew(ctx: PortalContext) -> None:
+    """Drop the caller's cached reads of the mounted API for the press in ``ctx``; before it is mounted there are none.
+
+    Both monitoring panels share that cache and the API's record of presses, so one press drops it once.
+    """
+    app = ctx.extras.get("shared", {}).get("monitoring")
+    if app is not None:
+        app.state.workspace.read_again(ctx.identity, str(ctx.extras.get("press") or ""))
 
 
 def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
@@ -356,6 +376,7 @@ def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
     text += f", {proposals} proposal{'' if proposals == 1 else 's'} waiting" if proposals else ""
     text += ", alerts not read" if "unread:alerts" in missing else ""
     text += ", limit proposals not read" if "unread:proposals" in missing else ""
+    text += ", older limit proposals not read" if "unread:older-proposals" in missing else ""
     return Summary(state, sum(i.kind != NOT_READ for i in items), text, source, partial=unread)
 
 

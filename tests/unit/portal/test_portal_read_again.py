@@ -13,6 +13,7 @@ from starlette.testclient import TestClient
 
 from bricksmith.app.access import Access
 from bricksmith.app.cache import ReadCache
+from bricksmith.portal import monitoring
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import Panel, PortalContext, Summary
 from bricksmith.portal.panels.costs import Costs
@@ -298,3 +299,57 @@ def test_a_press_renews_a_panel_once_whatever_it_reads(tmp_path: Path) -> None:
     for path in reversed(reads):
         _get(client, path, "press-2")
     assert (keeper.renewed, other.renewed) == (2, 2)
+
+
+@pytest.mark.parametrize("elsewhere", ["/api/inbox", "/api/panels"])  # what the shell reads on every screen
+def test_a_press_on_another_screen_drops_only_the_callers_monitoring_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, elsewhere: str
+) -> None:
+    """Two people use the monitoring screens; one presses elsewhere and only their reads are computed again."""
+    reads: list[str] = []
+
+    class Monitor:
+        def __init__(self, kind: str) -> None:
+            self.kind = kind
+
+        def status(self) -> list[dict[str, Any]]:
+            reads.append(self.kind)
+            return []
+
+        def alerts(self, name: str | None = None) -> list[dict[str, Any]]:
+            return []
+
+    monitors = {kind: Monitor(kind) for kind in ("stability", "model")}
+    monkeypatch.setattr(monitoring, "build_ops", lambda *_a: monitors)
+    registry = Registry.load(enabled=["count", "stability", "model-monitoring"], plugins=[Point("count", Counting())])
+    app = create_portal(
+        registry, project=tmp_path, config=PortalConfig(warehouse="wh1", tables={"monitoring": {"scope": "main.mon"}}),
+        allowed_hosts=(HOST,), session=Session(TOKEN), on_behalf_of=True, access=Access(),
+    )  # fmt: skip
+    cast("Any", app).state.portal.summaries.wait_for = settle(0)
+    client = TestClient(app, base_url=f"http://{HOST}")
+
+    def get(who: str, path: str, again: str = "") -> Any:  # noqa: ANN401
+        headers = {"x-forwarded-email": f"{who}@example.com", "x-forwarded-access-token": f"tok-{who}",
+                   "authorization": f"Bearer {TOKEN}", **({"x-read-again": again} if again else {})}  # fmt: skip
+        reply = client.get(path, headers=headers)
+        assert reply.status_code == 200, reply.text
+        return reply
+
+    paths = ("/api/monitoring/stability/status", "/api/monitoring/model/status", "/api/monitoring/overview")
+
+    def served(who: str) -> list[str]:
+        return [get(who, path).headers["x-cache"] for path in paths]
+
+    for who in ("ana", "bo"):
+        assert served(who) == ["miss"] * 3
+    assert served("ana") == ["hit"] * 3
+    get("ana", elsewhere, "press-1")
+    assert served("ana") == ["miss"] * 3
+    assert served("bo") == ["hit"] * 3
+    get("ana", elsewhere, "press-1")  # the same press drops nothing twice
+    assert served("ana") == ["hit"] * 3
+    # a press whose monitoring read arrives first: the portal's own read of that press throws nothing away
+    assert get("ana", paths[0], "press-2").headers["x-cache"] == "miss"
+    get("ana", elsewhere, "press-2")
+    assert get("ana", paths[0]).headers["x-cache"] == "hit"

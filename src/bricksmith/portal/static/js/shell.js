@@ -1,6 +1,7 @@
 // The portal shell: the graphite frame (top bar with the search, notices, help and theme; side navigation with icons
 // and collapsible groups), the Ctrl+K palette, hash routes "#/<panel>/<view>", light and dark themes, and each panel's
 // screen loaded from "/screens/<id>.js" into the content panel, the only part of the page that scrolls.
+import { whole } from "/static/app/js/address.js";
 import {
   html, render, useState, useEffect, useLayoutEffect, useRef, useMemo, SECTION_TITLES, route as link, activeLink, ago, plural,
   useResource, usePendingReload, whatWaits, readInPart, isNotice, notKnown, heaviest, atLeast, askAgain, READ_AGAIN, PICKED, Icon, PageHead, Loading, Empty, ErrorState,
@@ -292,7 +293,7 @@ const KINDS = {
   datasets: {
     title: "Monitored datasets", noun: "datasets", side: (i) => i.note,
     // a name with half a character in it has no address: its stand-in keeps the link from failing
-    href: (i) => (i.name ? link("stability", i.name.toWellFormed() + "~series") : link("stability")),
+    href: (i) => (i.name ? link("stability", whole(i.name) + "~series") : link("stability")),
   },
 };
 

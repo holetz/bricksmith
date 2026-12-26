@@ -1,6 +1,7 @@
 // The "models" screen: the registered models of the configured scopes as one table with version tags and a monitoring
 // pill, and the chosen model's versions, alias history and review request in the side detail. Read-only over the
 // registry: nothing here retrains, promotes or moves an alias. Monitoring state is a word and a glyph, never colour alone.
+import { encoded } from "/static/app/js/address.js";
 import {
   html, useState, useResource, ResourceView, api, plural, PageHead, Card, Split, Table, Chips, Facts, KpiRow, Kpi, Tag,
   Notice, StateBadge, ErrorState, Behind, atLeast, stylesheet,
@@ -74,7 +75,7 @@ function Versions({ found }) {
 }
 
 function Detail({ model, tick, review, refused, off }) {
-  const found = useResource(`/api/panels/models/detail?name=${encodeURIComponent(model.name)}`, tick);
+  const found = useResource(`/api/panels/models/detail?name=${encoded(model.name)}`, tick);
   return html`<${Card} data-test="detail" data-detail=${model.name}>
     <div class="detail-head"><span class="note">${scopeOf(model.name)}</span><h2>${short(model.name)}</h2>
       <${Aliases} aliases=${model.aliases} /></div>

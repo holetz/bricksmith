@@ -1,21 +1,21 @@
 // The Settings tab: parameters kept as data — in effect, a guided form to change one with a readable preview drawn on the
 // series chart, proposals waiting for approval as cards and the history as a timeline.
 import { html, useState } from "./lib.js";
-import { Block, Stale, Table, ok, pending } from "./ui.js";
+import { Block, SettingsCut, Stale, Table, ok, pending } from "./ui.js";
 import { api } from "./api.js";
 import { ago, label, show, words } from "./format.js";
-import { Body, Compare, Direction, EditorFields, valuesOf, bodyOf, fieldOf, KEYED } from "./settings-form.js";
+import { AMONG_READ, Body, Compare, Direction, EditorFields, valuesOf, bodyOf, fieldOf, KEYED } from "./settings-form.js";
 import { Preview } from "./settings-preview.js";
 
 const FRESH = { kind: "", key: "", edits: {}, advanced: false, raw: "", reason: "", effective_from: "" };
 
-function Card({ row, current, mine, decide, error }) {
+function Card({ row, current, cut, mine, decide, error }) {
   const [reason, setReason] = useState("");
   const go = (decision) => (event) => { event.preventDefault(); decide(row, decision, reason); };
   return html`<article class="proposal" data-test="proposal-card" data-change=${row.change_id}>
     <header><${Direction} value=${row.direction} /><strong>${row.kind}${row.key ? " · " + row.key : ""}</strong></header>
     <p class="subtle">by ${row.author}${row.created_at ? " · " + ago(row.created_at) : ""}${row.effective_from ? " · takes effect on " + show("effective_from", row.effective_from) : ""}</p>
-    <${Compare} current=${current ? current.body : null} proposed=${row.body} />
+    <${Compare} current=${current} proposed=${row.body} cut=${cut} />
     <p><strong>Reason:</strong> ${row.reason}</p>
     ${mine ? html`<p class="hint" data-test="own-proposal">You proposed this: another approver must decide it.</p>` : null}
     <form class="form" onSubmit=${(e) => e.preventDefault()}>
@@ -105,17 +105,18 @@ export function SettingsTab({ kind, name, resource, reload, onError, series, the
 
   if (!settings) return html`<section class="card" data-test="settings">${pending(resource)}</section>`;
   const inEffect = (row) => settings.effective.find((r) => r.kind === row.kind && (r.key || "") === (row.key || "")) || null;
-  return html`<div class="stack" data-test="settings"><${Stale} resource=${resource} />
+  const held = settings.cut ? AMONG_READ : "";
+  return html`<div class="stack" data-test="settings"><${Stale} resource=${resource} /><${SettingsCut} cut=${settings.cut} />
     <p class="subtle">Limits, persistence, owners and notifications kept as data. Relaxing a value asks for an approver who is not its author;
       tightening one applies at once.</p>
     <div class="split"><div class="split-main">
       <${Block} title="Waiting for approval" flush=${true} actions=${settings.pending.length ? html`<span class="tag count">${settings.pending.length}</span>` : null}>
         ${settings.pending.length ? html`<div data-test="settings-pending">${settings.pending.map((row) => html`<${Card}
-          key=${row.change_id} row=${row} current=${inEffect(row)} mine=${mine.has(row.change_id)} decide=${decide} error=${cardErrors[row.change_id]} />`)}</div>`
-          : html`<div class="empty" data-test="settings-pending">${ok(resource) ? "No proposal waits." : "The proposals could not be read."}</div>`}</${Block}>
+          key=${row.change_id} row=${row} current=${inEffect(row)} cut=${settings.cut} mine=${mine.has(row.change_id)} decide=${decide} error=${cardErrors[row.change_id]} />`)}</div>`
+          : html`<div class="empty" data-test="settings-pending">${ok(resource) ? `No proposal waits${held}.` : "The proposals could not be read."}</div>`}</${Block}>
       <${Block} title="Change a parameter">
         <form class="form editor" onSubmit=${submit} data-test="settings-form">
-          <${EditorFields} kinds=${settings.kinds} state=${form} change=${change} current=${current} errors=${errors} values=${values}
+          <${EditorFields} kinds=${settings.kinds} state=${form} change=${change} current=${current} cut=${settings.cut} errors=${errors} values=${values}
             keys=${settings.effective.filter((r) => r.kind === form.kind && r.key).map((r) => r.key)} />
           <label class="field"><span>${label("effective_from")}</span><input name="effective_from" type="date" value=${form.effective_from}
             onInput=${(e) => change({ effective_from: e.target.value })} /></label>
@@ -135,6 +136,6 @@ export function SettingsTab({ kind, name, resource, reload, onError, series, the
         : html`<div class="empty" data-test="settings-history">${ok(resource) ? "No change yet." : "The history could not be read."}</div>`}</${Block}></aside></div>
     <${Block} title="In effect" flush=${true}><${Table} columns=${["kind", "key", "body", "effective_from", "state", "author"]} rows=${settings.effective}
       cells=${{ kind: (r) => html`<strong>${r.kind}</strong>`, body: (r) => html`<code>${JSON.stringify(r.body)}</code>` }}
-      testid="settings-effective" empty=${ok(resource) ? "Nothing set: the defaults apply." : "The values could not be read."} /></${Block}>
+      testid="settings-effective" empty=${ok(resource) ? (settings.cut ? `Nothing set${held}.` : "Nothing set: the defaults apply.") : "The values could not be read."} /></${Block}>
   </div>`;
 }

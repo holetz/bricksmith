@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import pytest
 from playwright.sync_api import expect
 
 from tests.unit.app.browser.harness import wait_for
@@ -378,4 +379,26 @@ def test_a_model_replays_its_alerts_and_reruns_the_job(session: Session, harness
     page.locator("[data-test=rerun-form]").get_by_role("button").click()
     expect(page.locator("[data-test=notice]")).to_have_text("started run 9 of job 42")
     assert [kind for kind, _ in harness.model.calls] == ["rerun"]
+    assert session.console == []
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["toWellFormed", "a browser without it"])
+def test_a_name_with_half_a_character_still_draws_the_overview_and_the_detail(
+    session: Session,
+    harness: Harness,
+    older: bool,  # noqa: FBT001 - a case of the table
+) -> None:
+    page = session.page
+    if older:
+        page.add_init_script("delete String.prototype.toWellFormed")
+    name = "ord\ud800ers"
+    harness.stability.judge(0, dataset=name)
+    for alert in harness.stability.alerts("orders"):
+        harness.stability.add_alert(name, "half|" + str(alert["alert_id"]), severity="red", message="half a name")
+    _open(session, harness)
+    card = page.locator("[data-test=status-card]").filter(has_text="ers").first
+    card.click()
+    page.locator("[data-test=open-detail]").click()
+    expect(page.locator("[data-test=detail]")).to_be_visible()
+    assert page.url.endswith("#/stability/ord%EF%BF%BDers")  # U+FFFD stands where the half was
     assert session.console == []

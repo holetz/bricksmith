@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.errors import MonitorError
+from bricksmith.monitor.operations import SeriesRead, newest_periods
 from bricksmith.monitor.settings import SETTINGS_COLUMNS, SETTINGS_SCHEMA, table_missing
 from bricksmith.monitor.stability.sql import write_row
 
@@ -64,20 +65,28 @@ class SettingsOperations:
         self.sql.run(create_statement(self.table), {})
 
     def rows(self, monitor: str | None = None, entity: str | None = None) -> list[dict[str, Any]]:
-        """Return the rows of one monitor and entity (or all), oldest first; none while the table does not exist."""
+        """Return the rows of one monitor and entity (or all), oldest first; none while the table does not exist.
+
+        A table longer than one read keeps its newest rows; :meth:`read` also says where it then starts.
+        """
+        return self.read(monitor, entity).points
+
+    def read(self, monitor: str | None = None, entity: str | None = None) -> SeriesRead:
+        """Return the newest rows, oldest first, with their first ``created_at`` when older ones were left out."""
         where = {k: v for k, v in (("monitor", monitor), ("entity", entity)) if v}
         clauses = " AND ".join(f"`{c}` = :{c}" for c in where)
         text = (
             f"SELECT {', '.join(f'`{c}`' for c in SETTINGS_COLUMNS)} FROM {self.table}"  # noqa: S608 - validated name
             + (f" WHERE {clauses}" if clauses else "")
-            + f" ORDER BY `created_at`, `change_id` LIMIT {_LIMIT}"
+            + f" ORDER BY `created_at` DESC, `change_id` DESC LIMIT {_LIMIT + 1}"
         )
         try:
-            return self.sql.run(text, where)
+            found = self.sql.run(text, where)
         except MonitorError as error:
             if _missing(error):
-                return []
+                return SeriesRead([])
             raise
+        return newest_periods(found, "created_at", _LIMIT)
 
     def append(self, row: Mapping[str, Any]) -> dict[str, Any]:
         """Append one settings row (built by :mod:`bricksmith.monitor.settings`); the first write creates the table."""
