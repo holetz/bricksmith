@@ -111,10 +111,23 @@ Writes go through the store's own CLI verbs, and the store accepts or refuses th
 
 - **Rank**: drag a card within its column, or use its ↑ and ↓ buttons, then confirm. This changes rank only, never
   the stage. If the board changed since you loaded it, the move is refused (409), the conflict is shown and the board
-  reloads.
-- **New task**: the capture dialog creates a spec that holds its title and problem.
+  reloads. The ranking goes by class of service, due date, milestone and cost of delay before the rank, so a move past a
+  spec that one of these places is refused with the reason, and nothing is written. A move writes the fewest levels that
+  give the order. A launcher that does not send the `group` of each spec in `cq specs rank` gets no move, and the board
+  says why.
+- **New task**: the capture dialog creates a spec that holds its title and problem, in one write. A refused one leaves
+  nothing in the store and says which field to correct, without repeating what you typed. The problem needs text, and
+  a line of it may not start with `## `, which would open another section.
 - **Note**: adds a discovery line to a spec.
-- **Approve**: available on a ready spec, and needs the `approver` role.
+- **Approve**: available on the page of a ready spec, and needs the `approver` role. It covers the text you read: when the
+  title or a section changed after the page was read, the approval is refused with what changed and the page shows the
+  text as it is now. Notes added to Discoveries do not count as a change. The decision queue and Home show no text, so
+  they open the spec. In a portal that an agent started, the page shows the command to run in a terminal of your own in
+  place of the button.
+
+A form sent twice, by a second click or after an answer that got lost, writes once and gets the first answer again; the
+portal remembers this until it stops. When the launcher is cut off during a write, the notice says that it is *not known*
+whether it was written: look at the board before you try again.
 
 Rank, new task and note need `operator`. Under `--read-only`, for a viewer, over the store branch or
 [as a Databricks App](#run-it-as-a-databricks-app), the write controls are hidden and the server refuses the writes.
@@ -201,10 +214,10 @@ renew, so right after a start a card may say that a panel *has not been read yet
 the older answer and says from when it is. When a read did not cover the whole day, Today says from what time it does: the
 Jobs panel reads up to 100 runs of each job. `GET /api/panels/home/now` gives the same as JSON, with the times in UTC.
 
-An item may carry a primary action. Today the Tasks panel offers **Approve** on a spec waiting for approval (role
-approver) and the Jobs panel offers **Repair** on a failed run (role operator); the button runs the panel's own write,
-so its role check, audit and `--read-only` refusal still apply, and a read-only portal shows the button disabled. A panel
-declares it on its inbox item: `InboxItem(..., role="operator", action={"label": "Repair", "write": "repair", "body": {...}})`.
+An item may carry a primary action. Today the Jobs panel offers **Repair** on a failed run (role operator); a spec that
+waits for approval opens its page, where the text is. The button runs the panel's own write, so its role check, audit
+and `--read-only` refusal still apply, and a read-only portal shows the button disabled. A panel declares it on its
+inbox item: `InboxItem(..., role="operator", action={"label": "Repair", "write": "repair", "body": {...}})`.
 The same aggregate feeds `/api/summary` for the tray. A panel that is not set up in this project (`"unset": true`) does
 not change its state, and `set_up` counts the panels that are; Home, About, Help, Settings and States belong to the portal
 and do not count. Runs and Agent sessions need no configuration: they count from the first run or session of this project,
