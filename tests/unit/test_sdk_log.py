@@ -17,13 +17,10 @@ from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
 from bricksmith.sdk_log import LOGGERS, mask_sdk_log
-from tests.fixtures.jobs_api import JobsApi
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from typing import Any
-
-sdk = pytest.importorskip("databricks.sdk")
 
 SECRET = "hunter2-invented"  # noqa: S105 - an invented value
 TEXT = f"cannot open https://someone:{SECRET}@files.example/x"
@@ -44,6 +41,8 @@ def unmasked_sdk_loggers() -> Iterator[None]:
 def test_the_sdk_warning_about_the_hosts_metadata_is_masked_and_stays_a_warning(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    from tests.fixtures.jobs_api import JobsApi  # noqa: PLC0415 - skips this test alone without the SDK
+
     api = JobsApi({})
 
     def refused(_method: str, _url: str, _params: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
@@ -87,6 +86,7 @@ def test_an_ordinary_record_keeps_its_text(caplog: pytest.LogCaptureFixture) -> 
 
 
 def test_the_list_of_loggers_names_every_one_the_installed_sdk_creates() -> None:
+    sdk = pytest.importorskip("databricks.sdk")
     root = Path(sdk.__file__).parent
     found = set()
     for path in root.rglob("*.py"):

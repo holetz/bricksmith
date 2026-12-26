@@ -13,10 +13,8 @@ from bricksmith.failures import trail
 from bricksmith.ops.redact import redact_text
 
 #: Every logger the SDK creates. A filter of a logger does not see the records of its children, so each one is named.
-LOGGERS = tuple(
-    f"databricks.sdk{suffix}"
-    for suffix in ("", ".mixins.files", ".mixins.files_utils", ".oauth", ".oidc", ".retries", ".useragent")
-)
+_CHILDREN = ("data_plane", "mixins.files", "mixins.files_utils", "oauth", "oidc", "retries", "useragent")
+LOGGERS = ("databricks.sdk", *(f"databricks.sdk.{child}" for child in _CHILDREN))
 
 
 class _Masked(logging.Filter):
