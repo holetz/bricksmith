@@ -208,6 +208,26 @@ def test_the_extension_of_a_value_never_uncovers_one_that_closes_on_a_later_line
 
 
 @pytest.mark.parametrize(
+    ("text", "on_main"),
+    [
+        (
+            f'"CONNECTION_STRATEGY access  key": password="line1\n{SECRET}"',
+            '"CONNECTION_STRATEGY access  key": password="<redacted>"',
+        ),
+        (f"'CONN_STREAM api  key' = secret='l\n{SECRET}'", "'CONN_STREAM api  key' = secret='<redacted>'"),
+        (
+            f"\"CONNECTION_STRATEGY access  key\": passwords: [\n  '{SECRET}',\n]",
+            '"CONNECTION_STRATEGY access  key": passwords: <redacted>',
+        ),
+    ],
+    ids=["strategy", "stream", "list"],
+)
+def test_an_ordinary_word_beside_a_key_with_two_spaces_reads_as_on_main(text: str, on_main: str) -> None:
+    # ``on_main`` is what ``main`` prints: there the outer name is ordinary, so the inner one hides its whole value.
+    _hidden(text, on_main)
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "jdbc:spark://h:443/default;transportMode=http;ssl=1;AuthMech=3;httpPath=/sql/1",

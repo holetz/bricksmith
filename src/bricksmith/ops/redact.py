@@ -21,9 +21,9 @@ _ORDINARY_STR = (
     r"|ICT(?:LY|NESS|ER|EST)?)(?![A-Za-z])))"
 )
 _SENSITIVE_KEY = re.compile(
-    r"pass|pwd|secret|token|api(?:[_-]| {1,2})?key|credential|authorization|auth|private(?:[_-]| {1,2})?key|cookie|dsn"
-    r"|(?:access|account|encryption|signing)(?:[._-]| {1,2})?key"
-    rf"|conn(?:ection)?(?:[._-]| {{1,2}})?(?:string|str{_ORDINARY_STR}(?-i:(?![a-z]))|strs(?-i:(?![a-z])))"
+    r"pass|pwd|secret|token|api[ _-]?key|credential|authorization|auth|private[ _-]?key|cookie|dsn"
+    r"|(?:access|account|encryption|signing)[._ -]?key"
+    rf"|conn(?:ection)?[._ -]?(?:string|str{_ORDINARY_STR}(?-i:(?![a-z]))|strs(?-i:(?![a-z])))"
     # "sas" only as a word of its own (snake, kebab or camel), never inside one such as "disaster"
     r"|(?-i:(?<![A-Za-z])[Ss][Aa][Ss](?![a-z])|(?<=[a-z])S(?:as|AS)(?![a-z]))",
     re.IGNORECASE,
@@ -119,6 +119,13 @@ _INDEX = r"\[\d{1,4}\]"  # ``access_keys[0]``
 _TWO_SPACES = (
     rf"(?:{_WORD_START}(?:(?:api|private|access|account|encryption|signing) {{2}}keys?|secrets? {{2}}keys?)"
     rf"|conn(?:ection)? {{2}}{_STR_WORD})(?-i:(?![a-z]))"
+)
+# The same names for ``sensitive_key``, apart from ``_SENSITIVE_KEY``: the first sweep reads that one (``_ordinary``), and
+# a name added there takes the next name as its value.
+_WIDE_KEY = re.compile(
+    r"(?:api|private|access|account|encryption|signing) {2}key"
+    rf"|conn(?:ection)? {{2}}(?:string|str{_ORDINARY_STR}(?-i:(?![a-z]))|strs(?-i:(?![a-z])))",
+    re.IGNORECASE,
 )
 _WIDE_HEADER = re.compile(
     rf"(?P<qk>\\?[\"'`])(?=[\w .-]{{0,64}}?{_TWO_SPACES})[\w .-]{{1,64}}(?P=qk){_SEP}"
@@ -445,7 +452,7 @@ def _mask_url_credentials(text: str) -> str:
 
 def sensitive_key(name: str) -> bool:
     """Tell whether ``name`` looks like the name of a secret, so that its value is not to be shown."""
-    return bool(_SENSITIVE_KEY.search(name))
+    return bool(_SENSITIVE_KEY.search(name) or _WIDE_KEY.search(name))
 
 
 def _widened(text: str) -> str:
