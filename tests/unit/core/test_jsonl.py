@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -25,7 +28,6 @@ from bricksmith.routines.ledger import JsonlLedgerStore, LedgerEntry
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     Writer = Callable[[Path, str], Path]
 
@@ -183,3 +185,44 @@ def test_a_run_of_the_ledger_and_a_data_file_keep_line_separators(tmp_path: Path
     data.write_text(json.dumps({"q": BREAKS}, ensure_ascii=False) + "\n\n", encoding="utf-8")
     assert load_rows(str(data)) == [{"q": BREAKS}]
     assert lines(data)[1:] == ["", ""]
+
+
+def test_a_finding_file_cut_inside_a_character_is_refused_as_unreadable(tmp_path: Path) -> None:
+    path = _findings(tmp_path, "first")
+    before = path.read_bytes() + b'{"note": "\xc3'
+    path.write_bytes(before)
+    with pytest.raises(ValidationError, match=r"^triage\.jsonl is not UTF-8 text$"):
+        _findings(tmp_path, "second")
+    assert path.read_bytes() == before
+
+
+#: The writers that take any path as their log.
+ANY_PATH: dict[str, Callable[[Path], None]] = {
+    "held": lambda path: FileNotifier(path).send(notice_for(HoldRecord("f" * 64, "g", "g", (), ()))),
+    "usage": lambda path: UsageLog(path).record("t", [], ok=True, seconds=0),
+    "events": lambda path: RunLogSink(path).emit(Event(RUN_STARTED, "r", "p")),
+    "alerts": lambda path: FileAdapter(path).deliver({"name": "a"}),
+}
+
+
+@pytest.mark.parametrize("name", list(ANY_PATH))
+def test_a_log_that_cannot_be_looked_at_is_still_written(tmp_path: Path, name: str) -> None:
+    write = ANY_PATH[name]
+    write(Path(os.devnull))
+
+    hidden = tmp_path / "write-only.jsonl"
+    hidden.touch()
+    hidden.chmod(0o200)
+    write(hidden)
+    write(hidden)
+    hidden.chmod(0o600)
+    assert len(hidden.read_bytes().splitlines()) == 2
+
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    got: list[bytes] = []
+    reader = threading.Thread(target=lambda: got.append(pipe.read_bytes()), daemon=True)
+    reader.start()
+    write(pipe)
+    reader.join(timeout=10)
+    assert [data.count(b"\n") for data in got] == [1]

@@ -66,7 +66,12 @@ class Triage:
         if not self.path.is_file():
             return {}
         found: dict[tuple[str, str], TriageEntry] = {}
-        for number, line in enumerate(lines(self.path), start=1):
+        try:
+            written = lines(self.path)
+        except UnicodeDecodeError:
+            msg = f"{self.path.name} is not UTF-8 text"
+            raise ValidationError(msg) from None
+        for number, line in enumerate(written, start=1):
             if not line.strip():
                 continue
             try:
