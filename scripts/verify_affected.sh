@@ -38,6 +38,7 @@ uv run pyright
 # Line 1 is the mode (affected, ci, full or none), line 2 the reason, then one test file per line.
 DECIDE='
 import json, re, subprocess, sys
+from functools import cache
 from pathlib import Path, PurePosixPath
 
 sys.dont_write_bytecode = True
@@ -48,6 +49,7 @@ limit, browser, launcher = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 base, failed = sys.argv[4], sys.argv[5]
 launchers = launcher_tests.Launchers(Path("."))
 
+@cache  # within() sizes the files it kept again for each next one
 def cost(path):
     of_browser = browser if "browser" in PurePosixPath(path).parts[:-1] else 1
     return max(of_browser, launcher if launchers.starts(path) else 1)
