@@ -71,9 +71,9 @@ Build one plan grouped by the three bands in `bands.md`:
 
 | Band | Finding codes | Disposition |
 | --- | --- | --- |
-| Mechanical | none in the current contract | report that no generated proof artifact is owned by this band |
+| Mechanical | `pf-readme-stale` | `proof_write(verb="readme", write=true)` |
 | Structural | `pf-unmarked`, `pf-stop-first`, `pf-loose-fixture`, `pf-fat-conftest`, `pf-no-floor`, and conditionally `pf-order-unproven` | make bounded gate or fixture-ownership edits; use `proof_write(verb="ratchet", raise_floor=true)` only when the measured surface is unchanged and an artifact exists |
-| Judgement | `pf-unlayered`, `pf-empty-layer`, `pf-unmeasured-surface`, `pf-no-ci`, `pf-untested-entrypoint`, `pf-cost-undeclared`, `pf-temp-shared`, `pf-scope-wide`, `pf-task-wide`, and conditional `pf-order-unproven` | report evidence and the command that closes it |
+| Judgement | `pf-readme-invalid`, `pf-unlayered`, `pf-empty-layer`, `pf-unmeasured-surface`, `pf-no-ci`, `pf-untested-entrypoint`, `pf-cost-undeclared`, `pf-temp-shared`, `pf-scope-wide`, `pf-task-wide`, and conditional `pf-order-unproven` | report evidence and the command that closes it |
 
 When no layers are declared, every unlayered test stays judgement residue. When `pf-unmeasured-surface` is open, defer every
 floor write in this pass, even when `pf-no-floor` is structural. When `pf-order-unproven` cannot
@@ -91,10 +91,10 @@ under the shared convergence contract. If the plan is rejected, write nothing an
 
 **Done when:** the complete plan has one approval, or rejection has ended the run with no writes.
 
-### 5. Apply structural closures only
+### 5. Apply closures
 
 Under the authorization, apply `pf-unmarked`, `pf-stop-first`, `pf-loose-fixture`, and
-`pf-fat-conftest` repairs only within the declared gate and proof tree. Add an order experiment
+`pf-fat-conftest` repairs only within the declared gate and proof tree; close `pf-readme-stale` last. Add an order experiment
 only when `bands.md`'s non-blocking condition is satisfied. Raise a floor only after the surface
 scope is unchanged and the target has produced the artifact the ratchet reads:
 

@@ -11,13 +11,14 @@ longer knows which file a key came from. The `branch` layer is the `quenching` b
 """
 from __future__ import annotations
 
-from quenching.common.config import (NAMESPACES, _load_local_layer, _load_user_layer,
-                                     find_repo_root, repository_document)
+from quenching.common.config import (DENYLIST_KEY, NAMESPACES, _load_local_layer,
+                                     _load_user_layer, denylist_declaration, find_repo_root,
+                                     repository_document)
 from quenching.common.io import duplicate_keys_message
 from quenching.config.autonomy import DEFAULTS as AUTONOMY_DEFAULTS, coerce as coerce_autonomy
 from quenching.config.ci import DEFAULTS as CI_DEFAULTS, ENFORCE as CI_ENFORCE
 from quenching.config.host import DEFAULTS as WORK_HOST_DEFAULTS
-from quenching.config.schema import SLOTS, local_decision, registry_leaves
+from quenching.config.schema import SLOTS, local_decision, registry_leaves, scope_of
 from quenching.session.commands.context import BUDGETS
 from quenching.session.cachebar import DEFAULTS as CACHE_BAR
 from quenching.session.quotabar import DEFAULTS as QUOTA_BAR
@@ -84,6 +85,8 @@ def effective(root: str) -> dict:
             block = source.get(name)
             if isinstance(block, dict):
                 for key, value in block.items():
+                    if layer == "repository" and scope_of(f"{name}.{key}") == "private":
+                        continue        # refused there, and its value never repeated: see below
                     declared[f"{name}.{key}"] = (value, layer)
     if "backend" in repository:
         declared["backend"] = (repository["backend"], "repository")
@@ -139,6 +142,14 @@ def effective(root: str) -> dict:
             rows[key] = {"key": key, "value": value, "source": "local"}
         elif why:
             warnings.append(f"local layer: {why} (ignored)")
+    denylist = denylist_declaration(root)
+    if denylist and denylist["layer"] == "repository":
+        warnings.append(f"{DENYLIST_KEY} is a private key and the versioned file declares it; every "
+                        f"store write is refused until `cq config unset {DENYLIST_KEY} --layer project`")
+    elif denylist and denylist["layer"] == "local" and "value" in denylist:
+        # from a linked worktree the layer that answers may be the primary checkout's
+        rows[DENYLIST_KEY] = {"key": DENYLIST_KEY, "value": denylist["value"], "source": "local",
+                              "path": denylist["path"]}
     return {"layers": [{"name": "default", "path": None, "present": True, "unparseable": None},
                        user_info, repo_info, local_info, branch_info],
             "values": [rows[key] for key in sorted(rows)], "warnings": warnings}

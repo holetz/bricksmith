@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import quote
 
 from quenching.common.io import write_text
-from quenching.design.build import build_drift, compute_build, write_build
+from quenching.design.build import build_drift, compute_build, refuse_unmarked, write_build
 from quenching.design.markdown import parse_document_frontmatter, render_markdown, split_h2
 from quenching.design.model import DesignError, font_asset_paths, read_json
 
@@ -53,6 +53,7 @@ def new_genre(root: Path, slug: str, name: str, register: str, media: list[str],
     if collisions:
         raise DesignError("genre would overwrite existing files: " + ", ".join(collisions))
     if write:
+        refuse_unmarked(compute_build(root))
         for relative, content in targets.items():
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)

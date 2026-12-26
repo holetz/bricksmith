@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 
+from quenching.common.frontmatter import _split_comment, is_list_item, split_key
 from quenching.common.version import VERSION
 
 PAYLOAD = ".agents/quenching"
@@ -56,11 +57,11 @@ def split_frontmatter(raw: str) -> tuple[dict[str, str], str]:
         if not line.strip() or line.lstrip().startswith("#"):
             index += 1
             continue
-        key, sep, value = line.partition(":")
-        if not sep:
+        found = split_key(line.strip())
+        if not found:
             index += 1
             continue
-        key, value = key.strip(), value.strip()
+        key, value = found[0], found[1].strip()
         if value in {">", ">-", "|", "|-"}:
             value, index = _flat_description(lines, index + 1)
         else:
@@ -258,18 +259,20 @@ def _rule_source(raw: str, name: str) -> tuple[list[str], str, str]:
     for line in raw[4:end].splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        if line.startswith((" ", "\t")):
-            item = line.strip()
-            if key != "paths" or not item.startswith("- "):
+        listed = is_list_item(line)
+        if line.startswith((" ", "\t")) or (listed and key == "paths"):
+            if key != "paths" or not listed:
                 raise ValueError(f"rule {name} has an indented line outside `paths:`")
-            value = scalar_value(item[2:].strip())
+            item = line.strip()[1:].strip()
+            # A trailing YAML comment is not part of the glob; an item that is all `#` stays.
+            value = scalar_value(_split_comment(item)[0] or item)
             if not value:
                 raise ValueError(f"rule {name} has an empty `paths:` item")
             paths.append(value)
             continue
-        field, sep, value = line.partition(":")
-        field, value = field.strip(), value.strip()
-        if not sep or field not in RULE_KEYS:
+        found = split_key(line)
+        field, value = (found[0], found[1].strip()) if found else ("", "")
+        if field not in RULE_KEYS:
             raise ValueError(f"rule {name} has an unknown frontmatter key: {field or line}")
         if field == "paths":
             if value:
@@ -310,11 +313,22 @@ def copilot_instruction_document(raw: str, name: str) -> str:
     return "\n".join(lines) + "\n\n" + HEADER + "\n\n" + _rule_body(body)
 
 
+class RuleError(ValueError):
+    """A refusal caused by the target's own rule; `remedy` names the file to fix."""
+
+    def __init__(self, message: str, name: str):
+        super().__init__(message)
+        self.remedy = f"fix `.agents/rules/{name}.md` as the message says, then run the same deploy again"
+
+
 def rule_documents(raw: str, name: str) -> tuple[str, str]:
     """One `.agents/rules/` source as its Claude rule and its Copilot instruction."""
-    if not RULE_NAME.match(name):
-        raise ValueError(f"rule name is not a flat slug: {name}")
-    return claude_rule_document(raw, name), copilot_instruction_document(raw, name)
+    try:
+        if not RULE_NAME.match(name):
+            raise ValueError(f"rule name is not a flat slug: {name}")
+        return claude_rule_document(raw, name), copilot_instruction_document(raw, name)
+    except ValueError as exc:
+        raise RuleError(str(exc), name) from exc
 
 
 def _cq_patterns(names: list[str]) -> list[str]:

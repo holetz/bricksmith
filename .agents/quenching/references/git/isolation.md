@@ -135,7 +135,8 @@ after the merge — detached at the remote base and re-locked as free under `que
   `archive`: the worker would start on a base without what the dependency delivers. A human who
   accepts that passes `--allow-open-deps --reason <text>`; the payload's `openDependencies` carries
   the reason, `--allow-open-deps` without a reason is refused, and the orchestrator never passes
-  it. Without `--spec`, or with no `dependsOn`, nothing changes.
+  it. Without `--spec`, or with no `dependsOn`, nothing changes. A branch a slot already holds is a
+  build under way: `acquire` returns that slot, whatever the dependencies or steps say.
 - With `--spec`, an open human step that holds the spec refuses the same way
   (`git-worktree-open-steps`, each step in `steps`), and the same two flags are the human's
   escape; the payload's `openSteps` carries the reason.

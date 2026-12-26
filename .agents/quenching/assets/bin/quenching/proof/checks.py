@@ -12,7 +12,7 @@ from quenching.ops.config import load_ops_config
 from quenching.common.front import register_checks
 from quenching.ops.inventory import build_inventory as build_ops_inventory
 from quenching.proof.model import Finding, ProofInventory
-from quenching.proof.readme import readme_path, render_readme_document
+from quenching.proof.readme import ReadmeError, read_readme, readme_path, render_readme_document
 
 
 def _error(code: str, message: str, *, path: str | None = None,
@@ -43,12 +43,13 @@ def check_unmarked(inventory: ProofInventory) -> list[Finding]:
 
 
 def check_loose_fixture(inventory: ProofInventory) -> list[Finding]:
-    locations: dict[str, list[str]] = {}
+    locations: dict[tuple[str, str], list[str]] = {}
     for fixture in inventory.fixtures:
         if not fixture.library:
-            locations.setdefault(fixture.name, []).append(fixture.path)
+            for definition in fixture.definitions:
+                locations.setdefault((fixture.name, definition), []).append(fixture.path)
     findings: list[Finding] = []
-    for name, paths in sorted(locations.items()):
+    for (name, _), paths in sorted(locations.items()):
         if len(paths) > 1:
             findings.append(_error("pf-loose-fixture",
                                    f"fixture `{name}` is copied across {len(paths)} test modules",
@@ -219,14 +220,15 @@ def check_readme_stale(inventory: ProofInventory) -> list[Finding]:
     if not inventory.layers:
         return []
     path = readme_path(inventory)
+    relative = str(path.relative_to(inventory.repo_root)).replace("\\", "/")
     try:
-        current = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        current = ""
-    if current == render_readme_document(current, inventory):
-        return []
+        current = read_readme(path)
+        if current == render_readme_document(current, inventory):
+            return []
+    except ReadmeError as exc:
+        return [_error("pf-readme-invalid", str(exc), path=relative)]
     return [_error("pf-readme-stale", "generated proof README is absent or stale",
-                   path=str(path.relative_to(inventory.repo_root)).replace("\\", "/"))]
+                   path=relative)]
 
 
 def conditional_status(inventory: ProofInventory) -> dict[str, str]:

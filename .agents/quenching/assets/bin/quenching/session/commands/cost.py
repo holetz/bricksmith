@@ -1,9 +1,11 @@
 """`cost` — what a session's subagents spent, per agent type, model and window.
 
-Reads `<session>/subagents/agent-*.jsonl`, with the agent type taken from the
+Reads every `agent-*.jsonl` under `<session>/subagents/`, at any depth, with the agent type taken from the
 `agent-*.meta.json` beside each. The Claude Code transcript writes one record per content
 block and repeats the same `message.id` with a growing `usage`, so the unit counted here is
-the request (one `message.id`), never the line, and the request keeps its final usage.
+the request (one `message.id`), never the line, and the request keeps its final usage. Two
+transcripts in scope that carry the same request count it once; a copy that another session holds
+is not looked for, because `cost` reads one session.
 
 Tokens are never summed across models: tiers price differently, so the totals are per model
 and the payload has no grand total."""
@@ -15,7 +17,7 @@ from pathlib import Path
 
 from quenching.common.output import FINDINGS, OK, refuse
 from quenching.session.model import bare_agent
-from quenching.session.transcript import own_sessions, resolve_project_dirs, resolve_transcript
+from quenching.session.transcript import agent_files, own_sessions, resolve_project_dirs, resolve_transcript
 
 UNKNOWN = "unknown"
 
@@ -135,7 +137,8 @@ def parse_instant(value) -> datetime | None:
 
 
 def _requests(transcript: Path, anomalies: list) -> dict:
-    """message.id -> (model, usage, timestamp, line) with the usage of the largest `output_tokens` seen."""
+    """Request key -> (model, usage, timestamp, line, origin) with the usage of the largest `output_tokens`
+    seen; `origin` is (message.id or None, whether the record says it was forked, its `sessionId`)."""
     seen: dict = {}
     with transcript.open(encoding="utf-8", errors="replace") as fh:
         for n, line in enumerate(fh, 1):
@@ -160,7 +163,8 @@ def _requests(transcript: Path, anomalies: list) -> dict:
             if prev is None or (usage.get("output_tokens") or 0) >= (prev[1].get("output_tokens") or 0):
                 model = msg.get("model")
                 seen[key] = (model if isinstance(model, str) and model else UNKNOWN, usage,
-                             parse_instant(rec.get("timestamp")), n)
+                             parse_instant(rec.get("timestamp")), n,
+                             (msg.get("id"), bool(rec.get("forkedFrom")), rec.get("sessionId")))
     return seen
 
 
@@ -171,35 +175,37 @@ def _n(usage: dict, key: str) -> int:
 
 def aggregate(directory: Path, descendants_of: str | None = None, nested: bool = False,
               since: datetime | None = None, latest: bool = False,
-              root: str | None = None) -> dict:
+              root: str | None = None, priced: bool = False) -> dict:
     anomalies: list = []
     groups: dict = {}
     if latest:
-        descendants_of = latest_orchestrator(sorted(directory.glob("agent-*.jsonl")))
+        descendants_of = latest_orchestrator(agent_files(directory))
         if descendants_of is None:
             return {"groups": [], "byModel": [], "anomalies": [], "noOrchestrator": True}
-    transcripts = scoped(sorted(directory.glob("agent-*.jsonl")), descendants_of, nested)
-    for tr in transcripts:
-        agent = _agent_type(tr)
-        for model, usage, when, line in _requests(tr, anomalies).values():
-            if since is not None:
-                if when is None:
+    transcripts = scoped(agent_files(directory), descendants_of, nested)
+    from quenching.session.commands.cache import _context, claude_rows, request_usd, unique  # cache imports this module
+
+    def in_window():
+        for tr in transcripts:
+            for req, origin, line in claude_rows(tr, "subagent", _agent_type(tr), anomalies):
+                if since is not None and req.at is None:
                     anomalies.append({"file": tr.name, "line": line,
                                       "message": "request has no parsable timestamp, not counted under --since"})
-                    continue
-                if when < since:
-                    continue
-            g = groups.setdefault((agent, model), {
-                "agentType": agent, "model": model, "requests": 0, "input": 0,
-                "cacheRead": 0, "cacheWrite": 0, "output": 0, "maxWindow": 0})
-            inp, cr, cw = _n(usage, "input_tokens"), _n(usage, "cache_read_input_tokens"), \
-                _n(usage, "cache_creation_input_tokens")
-            g["requests"] += 1
-            g["input"] += inp
-            g["cacheRead"] += cr
-            g["cacheWrite"] += cw
-            g["output"] += _n(usage, "output_tokens")
-            g["maxWindow"] = max(g["maxWindow"], inp + cr + cw)
+                elif since is None or req.at >= since:
+                    yield req, origin
+
+    for r in unique(in_window()):
+        g = groups.setdefault((r.agent, r.model), {
+            "agentType": r.agent, "model": r.model, "requests": 0, "input": 0,
+            "cacheRead": 0, "cacheWrite": 0, "output": 0, "maxWindow": 0})
+        g["requests"] += 1
+        g["input"] += r.input
+        g["cacheRead"] += r.read
+        g["cacheWrite"] += r.write
+        g["output"] += r.output
+        g["maxWindow"] = max(g["maxWindow"], _context(r))
+        if priced:
+            add_usd(g, request_usd(r))
     rows = sorted(groups.values(), key=lambda g: (g["agentType"], g["model"]))
     models: dict = {}
     for g in rows:
@@ -207,6 +213,8 @@ def aggregate(directory: Path, descendants_of: str | None = None, nested: bool =
                                            "cacheRead": 0, "cacheWrite": 0, "output": 0})
         for k in ("requests", "input", "cacheRead", "cacheWrite", "output"):
             m[k] += g[k]
+        if priced:
+            add_usd(m, g["usd"])
     from quenching.session.commands.context import effective_budgets  # context imports this module
     agents = agent_peaks(transcripts, effective_budgets(root or Path.cwd()))
     return {"groups": rows, "byModel": sorted(models.values(), key=lambda m: m["model"]),
@@ -214,15 +222,36 @@ def aggregate(directory: Path, descendants_of: str | None = None, nested: bool =
             "anomalies": anomalies}
 
 
+BY_REQUEST = ("list price estimate, each request at its prompt size; a cache write with no recorded "
+              "lifetime at the 5-minute rate")
+BY_TOTAL = ("list price estimate over the summed tokens, with no long-prompt rate; cache writes at the "
+            "5-minute rate")
+
+
+def add_usd(row: dict, cost: float | None) -> None:
+    """Add one price to `row["usd"]`; one unpriced part leaves the row unpriced."""
+    total = row.get("usd", 0.0)
+    row["usd"] = None if total is None or cost is None else total + cost
+
+
 def price_rows(out: dict) -> None:
-    """`--usd`: each group and model row at list price; a cache write here carries no lifetime, so
-    it prices at the 5-minute floor. An unpriced model is `null`, never a neighbour's rate."""
+    """`--usd`: each group and model row at list price. A row summed request by request keeps its sum;
+    a store that holds only totals (OpenCode) prices the total. An unpriced model is `null`, never a
+    neighbour's rate."""
     from quenching.session import pricing
+    basis = BY_REQUEST
     for row in [*out["groups"], *out["byModel"]]:
-        row["usd"] = pricing.usd(row["model"], input=row["input"], cache_read=row["cacheRead"],
-                                 write_other=row["cacheWrite"], output=row["output"])
-    out["pricing"] = {"sourceDate": pricing.table()["sourceDate"],
-                      "basis": "list price estimate; cache writes at the 5-minute rate"}
+        if "usd" not in row:
+            basis = BY_TOTAL
+            row["usd"] = pricing.usd(row["model"], input=row["input"], cache_read=row["cacheRead"],
+                                     write_other=row["cacheWrite"], output=row["output"])
+        elif row["usd"] is not None:
+            row["usd"] = round(row["usd"], 6)
+    out["pricing"] = {"sourceDate": pricing.table()["sourceDate"], "basis": basis}
+
+
+def money(value: float | None) -> str:
+    return "unpriced" if value is None else f"{value:.4f}"
 
 
 def agent_peaks(transcripts: list, budgets: dict) -> list:
@@ -292,18 +321,23 @@ def _print(out: dict, args, how: str) -> int:
     if args.json:
         print(json.dumps(out, indent=2, ensure_ascii=False))
     else:
+        priced = "pricing" in out
         print(f"subagents: {out['subagents']}  ({how})")
         if "measured" in out:
             print(out["measured"]["note"])
         print(f"{'agentType':<22}{'model':<26}{'req':>6}{'input':>9}{'cacheRead':>12}"
-              f"{'cacheWrite':>12}{'output':>9}{'maxWindow':>11}")
+              f"{'cacheWrite':>12}{'output':>9}{'maxWindow':>11}" + (f"{'usd':>12}" if priced else ""))
         for g in out["groups"]:
             print(f"{g['agentType']:<22}{g['model']:<26}{_cell(g['requests'], 6)}{g['input']:>9}"
-                  f"{g['cacheRead']:>12}{g['cacheWrite']:>12}{g['output']:>9}{_cell(g['maxWindow'], 11)}")
+                  f"{g['cacheRead']:>12}{g['cacheWrite']:>12}{g['output']:>9}{_cell(g['maxWindow'], 11)}"
+                  + (f"{money(g['usd']):>12}" if priced else ""))
         print("\nper model (tiers are never summed together):")
         for m in out["byModel"]:
             print(f"  {m['model']}: req={'-' if m['requests'] is None else m['requests']} input={m['input']}"
-                  f" cacheRead={m['cacheRead']} cacheWrite={m['cacheWrite']} output={m['output']}")
+                  f" cacheRead={m['cacheRead']} cacheWrite={m['cacheWrite']} output={m['output']}"
+                  + (f" usd={money(m['usd'])}" if priced else ""))
+        if priced:
+            print(f"usd: {out['pricing']['basis']}; prices of {out['pricing']['sourceDate']}")
         if out["overBudget"] is None:
             print(f"over budget: not measured — {out['overBudgetReason']}")
         elif "overBudgetUnmeasured" in out:
@@ -384,9 +418,9 @@ def _copilot_asked(args) -> bool:
     return any(copilot.is_default(row, Path.cwd().resolve()) for row in known.values())
 
 
-def _copilot_rows(rows: list, agents: dict) -> tuple[list, list]:
+def _copilot_rows(rows: list, agents: dict, priced: bool = False) -> tuple[list, list]:
     """(groups by agent and model, byModel) with `input` the fresh tokens and `maxWindow` the prompt total."""
-    from quenching.session import copilot
+    from quenching.session import copilot, pricing
     groups: dict = {}
     for request in rows:
         agent = bare_agent(copilot.agent_name(request.agent_id, agents))
@@ -401,6 +435,10 @@ def _copilot_rows(rows: list, agents: dict) -> tuple[list, list]:
         g["output"] += request.output
         g["reasoning"] += request.reasoning
         g["maxWindow"] = max(g["maxWindow"], request.input)
+        if priced:
+            add_usd(g, pricing.usd(request.model, input=request.fresh, cache_read=request.cache_read,
+                                   write_other=request.cache_write, output=request.output,
+                                   prompt_tokens=request.input))
         if request.nano_aiu is None:
             g["_creditsReported"] = False
         else:
@@ -413,9 +451,10 @@ def _copilot_rows(rows: list, agents: dict) -> tuple[list, list]:
                                            "_nano": 0, "_creditsReported": True})
         for key in ("requests", "input", "cacheRead", "cacheWrite", "output", "reasoning"):
             m[key] += g[key]
+        if priced:
+            add_usd(m, g["usd"])
         m["_nano"] += g["_nano"]
         m["_creditsReported"] = m["_creditsReported"] and g["_creditsReported"]
-    from quenching.session import pricing
     for row in [*out, *models.values()]:
         reported, nano = row.pop("_creditsReported"), row.pop("_nano")
         row["aiCredits"] = pricing.aiu(nano) if reported else None
@@ -496,7 +535,7 @@ def _cost_copilot(args) -> int:
         return refuse({"code": "se-no-requests", "message": f"no Copilot request with usage under {session}"},
                       args.json)
     budgets = effective_budgets(getattr(args, "root", None) or Path.cwd())
-    groups, models = _copilot_rows(rows, agents)
+    groups, models = _copilot_rows(rows, agents, bool(getattr(args, "usd", False)))
     measured = _copilot_agents(rows, agents, budgets)
     out = {"groups": groups, "byModel": models, "agents": measured,
            **over_budget(measured),
@@ -537,7 +576,8 @@ def cmd_cost(args) -> int:
                                f"`{marker}` in a `session cost` call", "cost", args.transcript, *options)
         descendants_of = _agent_id(found)
     out = aggregate(directory, descendants_of, getattr(args, "nested", False), since,
-                    getattr(args, "latest_orchestrator", False), getattr(args, "root", None))
+                    getattr(args, "latest_orchestrator", False), getattr(args, "root", None),
+                    bool(getattr(args, "usd", False)))
     if out.get("noOrchestrator"):
         return refuse({"code": "se-no-orchestrator",
                        "message": f"--latest-orchestrator: no orchestrator agent under {directory}"}, args.json)

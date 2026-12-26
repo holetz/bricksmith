@@ -322,7 +322,7 @@ class AzureCard(CardClient):
                 continue
             self._az(f"linking work item {number} to {mid}", "work-item", "relation", "add",
                      "--id", str(number),
-                     "--relation-type", az_mod.AZ_PREDECESSOR_REL,
+                     "--relation-type", az_mod.AZ_PREDECESSOR_NAME,
                      "--target-id", str(mid))
 
     def create(self, state: dict) -> int:

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 
 from quenching.common.io import keep_eol, read_text
 from quenching.common.output import finding, report_findings
@@ -56,6 +57,27 @@ def render_registry_zone(rows: list[dict]) -> str:
         trigger = f'"{_cell(r["trigger"])}"' if r["trigger"] else EMPTY_CELL
         lines.append(f"| {_cell(r['command'])} | {_cell(r['serves'])} | {trigger} |")
     return "\n".join(lines)
+
+
+def filled_triggers(zone: str) -> dict[str, str]:
+    """Command → trigger for every filled "Typical trigger" cell of the zone on disk. The
+    columns are found by their header, so a table carrying extra ones reads the same."""
+    found: dict[str, str] = {}
+    columns = None
+    for line in zone.splitlines():
+        if not line.strip().startswith("|"):
+            columns = None
+            continue
+        cells = [c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", line.strip())[1:]]
+        if columns is None:
+            names = [c.lower() for c in cells]
+            if "command" in names and "typical trigger" in names:
+                columns = (names.index("command"), names.index("typical trigger"))
+        elif len(cells) > max(columns):
+            command, trigger = cells[columns[0]].strip("`"), cells[columns[1]]
+            if trigger not in ("", "-", EMPTY_CELL):
+                found[command] = trigger
+    return found
 
 
 def find_registry(registry_arg: str | None, root: str) -> str | None:
@@ -105,6 +127,17 @@ def cmd_registry(args, root: str) -> int:
                             "table is never placed at a guessed anchor inside curated prose")],
             "command")
     rows = registry_rows(surface)
+    filled = filled_triggers(text[begin:end])
+    emptied = [
+        finding("sk-trigger-emptied", "error",
+                f"the reindex would empty the Typical trigger {filled[r['command']]}",
+                command=r["command"],
+                remedy="quote a trigger phrase in the command's `description`, or set the cell to "
+                       f"`{EMPTY_CELL}` in the zone if it is meant to go, then rerun")
+        for r in rows if not r["trigger"] and r["command"] in filled]
+    if emptied:
+        return report_findings(args.json, f"components registry — {path}", {"root": root},
+                               emptied, "command")
     new = f"{text[:begin + len(ZONE_BEGIN)]}\n{render_registry_zone(rows)}\n{text[end:]}"
     changed = new != text
     if changed:

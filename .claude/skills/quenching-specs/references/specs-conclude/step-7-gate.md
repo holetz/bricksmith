@@ -55,14 +55,15 @@ regenerated manifest owns them — then run the `--write` again. A listed path t
 is authored text: `git merge --abort` and `needs-human` with the paths.
 Then `cq deploy --target . --check` exits 0.
 
-A conflict only inside a generated zone is mechanical too. The zones are those of
-`docs/standards/architecture/generated-listings.md` §Enumerated generated zones, each with its owner verb. It holds only where every conflict marker of the file
-sits between the zone's delimiters (`…-start` / `…-end`): a marker outside them is a conflict
+A conflict only inside a generated zone is mechanical too. There are three zones, each with its owner verb, run with
+`root="<worktree>"`: the proof layer README (`quenching-proof-readme`, `proof_write(verb="readme", write=true)`), the operations
+registry (`quenching-ops-registry`, `ops_write(verb="registry", write=true)`) and `standards/index.md` (`BEGIN GENERATED`,
+`knowledge_write(verb="listing", write=true)`). It holds only where every conflict marker of the file
+sits between the zone's delimiters (`…-start` / `…-end`, or `BEGIN` / `END`): a marker outside them is a conflict
 in authored text. Resolve only the conflicting hunks, never the whole file, so what merged cleanly
 outside the zone survives: write the stages to scratch files (`git show :1:<path>`, `:2:`, `:3:`),
 run `git merge-file --theirs <ours> <base> <theirs>`, copy the result over `<path>`, then run the
-zone's owner verb in the worktree (`proof_write(verb="readme", write=true, root="<worktree>")` for `quenching-proof-readme`,
-`ops_write(verb="registry", write=true, root="<worktree>")` for the operations registry) **before** `cq deploy --target . --write`, which mirrors
+zone's owner verb **before** `cq deploy --target . --write`, which mirrors
 the README, and `git add` what they rewrote. Then the owner's `--check` and `cq deploy --target .
 --check` exit 0. Any marker outside a zone, or a zone with no owner verb → `git merge --abort`
 and `needs-human` naming the paths.

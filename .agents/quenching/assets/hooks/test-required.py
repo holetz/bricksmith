@@ -97,9 +97,10 @@ def is_task_commit(root: str, subject: str) -> bool:
 
 
 def staged(root: str) -> list[str]:
-    done = subprocess.run(["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
-                          cwd=root, capture_output=True, text=True, check=True)
-    return [line for line in done.stdout.splitlines() if line]
+    # `-z`: a newline-separated list quotes a name with an accent, which then matches no glob
+    done = subprocess.run(["git", "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"],
+                          cwd=root, capture_output=True, check=True)
+    return [name for name in done.stdout.decode("utf-8", errors="replace").split("\0") if name]
 
 
 def judge(root: str, message: str) -> tuple[str, str] | None:

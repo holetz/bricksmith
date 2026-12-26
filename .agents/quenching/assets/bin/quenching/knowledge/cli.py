@@ -36,7 +36,7 @@ import sys
 from pathlib import Path
 
 from quenching.common.frontmatter import parse_frontmatter
-from quenching.common.io import keep_eol
+from quenching.common.io import NotUtf8, keep_eol
 from quenching.common.output import FINDINGS, OK, REFUSAL, NoAbbrevParser, emit, refuse, shell_line
 from quenching.common.version import VERSION
 from quenching.controls.evaluate import owner_controls, summary_line
@@ -110,7 +110,11 @@ def _density(bundle_root: str) -> dict:
     glossary = root / "glossary.md"
     if glossary.is_file():
         in_terms = False
-        for line in glossary.read_text(encoding="utf-8").splitlines():
+        try:
+            lines = glossary.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            lines, glossary_terms = [], None
+        for line in lines:
             if line.strip().casefold() == "## terms":
                 in_terms = True
             elif in_terms and line.startswith("## "):
@@ -154,6 +158,11 @@ def _surface_payload(bundle_root: str, *, density: bool = False,
                 "findings": [], "errors": 0, "warnings": 0, "ok": True,
                 **({"density": {}} if density else {})}
     findings = _knowledge_findings(validate_tree(bundle_root, ignore_globs=ignore_globs))
+    figures = _density(bundle_root) if density else {}
+    # The count reads the glossary even when `ignoreGlobs` keeps the validator away from it.
+    if density and figures["glossary"]["terms"] is None and not any(
+            item["code"] == "unreadable" and item["path"] == "glossary.md" for item in findings):
+        findings += _knowledge_findings([("ERROR", "glossary.md", "unreadable", "cannot read file")])
     payload = {
         "root": bundle_root,
         "applicable": True,
@@ -164,7 +173,7 @@ def _surface_payload(bundle_root: str, *, density: bool = False,
         "ok": not findings,
     }
     if density:
-        payload["density"] = _density(bundle_root)
+        payload["density"] = figures
     return payload
 
 
@@ -349,7 +358,11 @@ def run_project(argv: list[str]) -> int:
 
     bundle = Path(_rooted(args.root, args.bundle))
     if args.write:
-        written = write_projection(bundle, args.snippet)
+        try:
+            written = write_projection(bundle, args.snippet)
+        except NotUtf8 as exc:
+            return refuse({"code": "knowledge-not-utf8", "path": exc.path,
+                           "message": str(exc)}, args.json)
         payload = dict(written)
         errors: list[dict] = []
         if not written.get("skipped"):
@@ -389,6 +402,9 @@ def run_listing(argv: list[str]) -> int:
     try:
         report = regenerate_listing(bundle, write=args.write,
                                     ignore_globs=tuple(cfg.get("ignoreGlobs") or ()))
+    except NotUtf8 as exc:
+        return refuse({"code": "knowledge-not-utf8", "path": exc.path, "message": str(exc)},
+                      args.json)
     except ValueError as exc:
         message = str(exc)
         print(json.dumps({"ok": False, "code": "listing-no-zone", "message": message})

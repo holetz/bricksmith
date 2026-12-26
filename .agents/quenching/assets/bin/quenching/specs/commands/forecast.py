@@ -21,7 +21,7 @@ from quenching.specs.backends import open_backend
 from quenching.specs.commands.output import Emitter
 from quenching.specs.config import load_config
 from quenching.specs.contract import CONTRACTS, envelope
-from quenching.specs.milestone_scope import ScopeIndex
+from quenching.specs.milestone_scope import ScopeIndex, content_key, store_index
 from quenching.specs.parse.tasks import malformed_field, malformed_lines
 from quenching.specs.selective import load_release_calendar
 
@@ -48,11 +48,15 @@ def _read(args, root: str, out: Emitter):
     day = iterations.today()
     archived = [i for i in store["archived"]
                 if fc.in_scope(i, cfg, scope.get("team"), scope.get("area"))]
-    rows, counts = fc.departures(archived, store["events"], cfg, policy["cycleStart"])
+    # The key holds all they are made from, so the forecast of each milestone reads them once.
+    content = content_key(archived)
+    rows, counts = backend.kept(
+        "departures", content and (content, backend.events_key(), json.dumps(cfg, default=str)),
+        lambda: fc.departures(archived, store["events"], cfg, policy["cycleStart"]))
     infos = {str(i["id"]): i for i in store["open"] + store["archived"]}
     return {"cfg": cfg, "backend": backend, "scope": scope, "store": store, "policy": policy,
             "day": day,
-            "reach": ScopeIndex(infos, cfg) if cfg.get("milestones") else None,
+            "reach": store_index(backend, infos, cfg) if cfg.get("milestones") else None,
             "rows": rows, "hist": fc.history(rows, day, policy, counts),
             "archived": archived,
             "open": [i for i in store["open"]

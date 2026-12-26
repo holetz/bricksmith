@@ -9,8 +9,8 @@ Design's finding codes and closures. The common disposition axis is defined in
 
 `design-generated-missing` is mechanical only after the source arbitration gate is settled and the
 DTCG source remains the winner. The bounded closure is `design_write(verb="build")`; the align then runs
-`design_read(verb="doctor")`. A missing projection overwrites an external `DESIGN.md` only after
-the owner chooses `build` or `import`.
+`design_read(verb="doctor")`. `build` refuses, writing nothing, over a file without the generated
+notice: an external `DESIGN.md` is given up only by the owner's `--design-winner` choice on `align`.
 
 ## Structural findings
 

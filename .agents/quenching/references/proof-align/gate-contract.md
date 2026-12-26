@@ -89,9 +89,10 @@ The gate contract defines these codes:
 | `pf-scope-wide` | The close scope equals the CI scope, so every local run pays the whole suite. | `error` | judgement |
 | `pf-task-wide` | The task scope equals the close scope, so every task pays the close's selection. | `error` | judgement |
 | `pf-coverage-missing` | `proof_write(verb="ratchet")` found no coverage artifact; the target's gate has not produced one. | refusal (exit 2) | refusal |
-| `pf-coverage-invalid` | The coverage artifact exists but cannot be read. | refusal (exit 2) | refusal |
+| `pf-coverage-invalid` | The coverage artifact exists but cannot be read, or is a binary `.coverage` with branch data; `coverage json` is the way out there. | refusal (exit 2) | refusal |
 | `pf-coverage-no-measured-root` | The coverage artifact measures none of the declared measured roots. | refusal (exit 2) | refusal |
-| `pf-floor-invalid` | The floor file exists but is malformed. | refusal (exit 2) | refusal |
+| `pf-floor-invalid` | The floor file is malformed, or a floor in it is not a finite number. | refusal (exit 2) | refusal |
+| `pf-readme-invalid` | The proof README cannot be read as UTF-8 or holds two generated zones; `readme` refuses it (exit 2) and the doctor reports it. | `error` | judgement |
 | `pf-floor-regressed` | A measured root's coverage fell below its recorded floor. | `error` | judgement |
 | `pf-floor-unmeasured` | A root has a recorded floor but the coverage artifact did not measure it. | `error` | judgement |
 

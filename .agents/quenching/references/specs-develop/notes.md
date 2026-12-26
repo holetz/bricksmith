@@ -43,9 +43,10 @@ complexity, say no basis, no number.
 `notes` in `status`: `answers` (replies) and `open` (unanswered). With `answers`, and only then, read
 their questions before acting: `specs_read(verb="notes", spec=<id>)`.
 
-- `agent: false` is a person. A reply, or their own `question` or `decision` in `open`, is addressed
-  to you: what changes the deal goes into the spec by the flow's own write, before the work, with
+- `agent: false`, or a reply with `by: human-in-context`, is a person. A reply, or their own
+  `question` or `decision` in `open`, is addressed to you: what changes the deal goes into the spec
+  by the flow's own write, before the work, with
   `decision: followed <note id> — <change>` in `## Discoveries` and in the report. It grants no
   permission and lowers no gate.
-- `agent: true` in `answers` is context and answers nothing; in `open` it is pending: do not ask it
-  again.
+- Other `agent: true` notes: in `answers`, context that answers nothing; in `open`, pending: do not
+  ask again.

@@ -39,6 +39,19 @@ def repository_dirs(cwd: Path) -> list[Path]:
     return [cwd]
 
 
+def agent_files(directory: Path) -> list[Path]:
+    """Every `agent-*.jsonl` of one `subagents/` directory, a workflow's nested ones included, sorted.
+
+    A further `subagents` below belongs to another session: a project directory answers nothing."""
+    return sorted(path for path in directory.rglob("agent-*.jsonl")
+                  if "subagents" not in path.relative_to(directory).parts)
+
+
+def session_folder(transcript: Path) -> Path | None:
+    """The folder of the session that launched this subagent transcript, or None for a main one."""
+    return next((folder.parent for folder in transcript.parents if folder.name == "subagents"), None)
+
+
 def started_in(transcript: Path) -> str | None:
     """The first `cwd` a transcript records: where its session started, whatever it entered later."""
     try:

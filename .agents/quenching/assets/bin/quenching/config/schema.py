@@ -12,7 +12,9 @@ Scope says which layer may hold the key:
   flagged, and an editor shows the key locked to the project layer;
 - `machine` — this checkout on this machine (slot limits, the work host, context budgets): the
   local layer wins over the project;
-- `either` — the project wins, and the local layer fills a key the project leaves out.
+- `either` — the project wins, and the local layer fills a key the project leaves out;
+- `private` — one person's, on one machine: the local and user layers hold it, and the versioned
+  file is refused.
 """
 from __future__ import annotations
 
@@ -26,7 +28,7 @@ from quenching.session.commands.context import BUDGETS
 from quenching.session.cachebar import COST_STYLES, DEFAULTS as CACHE_BAR, TTL_CHOICES
 from quenching.session.quotabar import DEFAULTS as QUOTA_BAR, MIN_INTERVAL_SECONDS
 
-SCOPES = ("project", "machine", "either")
+SCOPES = ("project", "machine", "either", "private")
 TYPES = ("string", "integer", "boolean", "enum", "paths", "strings", "prose", "number", "object")
 
 CATEGORIES = (
@@ -267,11 +269,13 @@ _k("shared.git.worktreeGuard", "boolean", False, "git", "project", "the guard-sh
    ("Refuse worktrees outside the slot pool", "The guard-shell hook denies a raw `git worktree "
     "add` whose destination is not a `<repo>-slot-N` of this repository, and any `--detach`, and "
     "the OpenCode guard refuses the native `worktree_create` tool when the plugin is installed "
-    "(no OpenCode permission key refuses it); without the key they only warn."),
+    "(no OpenCode permission key refuses it); without the key they only warn. It also denies "
+    "a `git switch` or `git checkout` that moves the primary checkout off its branch."),
    ("Recusar worktree fora do pool de slots", "O hook guard-shell nega um `git worktree add` cru "
     "cujo destino não é um `<repo>-slot-N` deste repositório, e todo `--detach`, e o guard do "
     "OpenCode recusa a ferramenta nativa `worktree_create` quando o plugin está instalado "
-    "(nenhuma chave de permissão do OpenCode a recusa); sem a chave, só avisam."))
+    "(nenhuma chave de permissão do OpenCode a recusa); sem a chave, só avisam. Nega também "
+    "um `git switch` ou `git checkout` que troque a branch do checkout principal."))
 _k("shared.git.protectBranches", "boolean", False, "git", "project",
    "the pre-commit and pre-push githooks",
    ("Protect long-lived branches", "The shipped hooks refuse a direct commit on the integration, "
@@ -456,6 +460,14 @@ _k("shared.gitIdentity.allowedEmails", "strings", None, "git", "project",
    "cq git commit, the identity gate",
    ("Allowed emails", "Who may author or commit here: exact addresses or patterns."),
    ("E-mails permitidos", "Quem pode ser autor ou committer aqui: endereços ou padrões."))
+_k("shared.denylistFile", "string", None, "git", "private",
+   "the specs store writes and sync, cq security leak",
+   ("Private denylist", "File outside the repository with the terms, one regex per line, that must "
+                        "never reach the spec store, a commit or a push."),
+   ("Lista privada de termos", "Arquivo fora do repositório com os termos, uma expressão regular por "
+                               "linha, que nunca podem chegar ao store de specs, a um commit ou a um "
+                               "push."),
+   pattern=r"(?:~|/|[A-Za-z]:[\\/]).*", example="~/.config/quenching/denylist-<project>.txt")
 _k("delivery.provider", "string", None, "git", "project", "the delivery front",
    ("Delivery provider", "The CI provider, declared explicitly."),
    ("Provedor de entrega", "O provedor de CI, declarado explicitamente."))

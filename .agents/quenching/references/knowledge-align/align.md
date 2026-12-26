@@ -265,9 +265,7 @@ in the same run. A sub-agent returns `needs-human:` carrying the areas and the q
 ### 8. Verify, then decide: loop or stop
 Re-run the applicable convergence checks in this order: `knowledge_read(verb="validate")`,
 `knowledge_write(verb="project", check=true)`. The projection check is skipped only when the
-glossary projection is absent. When the
-glossary is mandatory, pass an explicitly evidenced renderable term with `--glossary-term` (for
-example `SCD2`), never the first lexical glossary entry. This sequence is the convergence gate:
+glossary projection is absent. This sequence is the convergence gate:
 there must be no errors, no stale projections and no applicable checker failure.
 
 Also confirm: every non-reserved doc has frontmatter and a non-empty `type`; every `index.md` is

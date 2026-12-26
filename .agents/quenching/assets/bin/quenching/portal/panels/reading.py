@@ -16,6 +16,8 @@ LANES = (("triage", "Triagem"), ("design", "Desenho"), ("build", "Execução"), 
          ("done", "Concluída"))
 _LANE = {"captured": "triage", "proposed": "design", "designed": "design", "ready": "design",
          "approved": "build", "executing": "build", "archive": "done"}
+#: The words of an epic's health, heaviest first.
+HEALTH = ("late", "risk", "unread", "on-time", "undated")
 _NUMBER = re.compile(r"^\s*(?:\d+[.)]\s*)?(?:Onda\s+\d+\s*[—–:-]\s*)?", re.IGNORECASE)
 
 _SPEC_REF = re.compile(r"^(?:[0-9]{1,18}|[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}#[0-9]{1,18})$")
@@ -107,21 +109,63 @@ def progress(tasks: object) -> dict[str, int]:
     return {"done": int(counts.get("checked") or 0), "total": int(counts.get("total") or 0)}
 
 
-def compositions(verb: Verb, rows: list[dict]) -> dict[str, dict]:
-    """`{epic id: composition}` of the open epics in `rows`; an epic that cannot be read is left out."""
-    found = {}
+def lines_unread(count: int) -> str:
+    return f"{count} {'linha' if count == 1 else 'linhas'} do épico não {'lida' if count == 1 else 'lidas'}"
+
+
+def health(items: list[tuple[str, str]], nodes: Mapping[str, dict], due: str | None,
+           missed: list[str]) -> dict[str, str]:
+    """An epic's health as `{key, reason}`, the same on every screen. `items` are the ids of its members, stories and
+    releases with the state of each (`done`, `dropped`, `blocked`, `unread` or any other), `nodes` the schedule's, `due`
+    the epic's own date and `missed`, in words, what else could not be read. With nothing late or blocked, a read that
+    came back incomplete is `unread`: it could not be judged. What was not read is in the reason under any key."""
+    def some(ids: list[str], one: str, many: str) -> str:
+        shown = ", ".join(f"#{i}" if i.isdigit() else i for i in ids[:3]) + (f" e mais {len(ids) - 3}" if ids[3:] else "")
+        return f"{len(ids)} {one if len(ids) == 1 else many} ({shown})" if ids else ""
+
+    states = {i: state for i, state in items
+              if state not in ("done", "dropped") and (nodes.get(i) or {}).get("phase") != "archive"}
+    dates = {i: [str(d)[:10] for k in ("target", "end", "start") if (d := (nodes.get(i) or {}).get(k))] for i in states}
+    past = [i for i in states if (n := nodes.get(i) or {}) and (day := n.get("target") or n.get("end")) and str(day)[:10] < today()]
+    slips = {i: days for i in states if (days := int((nodes.get(i) or {}).get("slipDays") or 0)) > 0}
+    worst = max(slips.values(), default=0)
+    late = [some(past, "spec com a data vencida", "specs com a data vencida"),
+            some(list(slips), *(f"{n} escorregando {'até ' if len(slips) > 1 else ''}{worst} {'dia' if worst == 1 else 'dias'}"
+                                for n in ("spec", "specs"))),
+            f"o épico venceu em {due[8:10]}.{due[5:7]}.{due[:4]}" if due and states and due < today() else ""]
+    stuck = some([i for i, state in states.items() if state == "blocked"], "spec bloqueada", "specs bloqueadas")
+    unread = [some([i for i, state in states.items() if state == "unread"], "spec não lida", "specs não lidas"), *missed]
+    if any(late) or stuck or any(unread):
+        return {"key": "late" if any(late) else "risk" if stuck else "unread",
+                "reason": "; ".join(r for r in (*late, stuck, *unread) if r)}
+    undated = sum(1 for found in dates.values() if not found)
+    if not states:
+        reason = "nenhuma spec em aberto"
+    elif undated == len(states) and not due:
+        reason = "nenhuma spec em aberto tem data"
+    else:
+        reason = "nada atrasado nem bloqueado" + (f"; {undated} sem data" if undated else "")
+    return {"key": "on-time" if due or undated < len(states) else "undated", "reason": reason}
+
+
+def compositions(verb: Verb, rows: list[dict]) -> tuple[dict[str, dict], list[dict[str, str]]]:
+    """`({epic id: composition}, unread)` of the open epics in `rows`: `unread` names each one that could not be
+    read, as `{id, title, reason}`."""
+    found, unread = {}, []
     for row in rows:
         if row.get("level") != "epic" or row.get("phase", "plans") != "plans":
             continue
         try:
             found[str(row["id"])] = verb("status", "--epic", str(row["id"]))
-        except Refused:
-            continue
-    return found
+        except Refused as error:
+            unread.append({"id": str(row["id"]), "title": str(row.get("title") or ""), "reason": error.message})
+    return found, unread
 
 
-def membership(comps: Mapping[str, dict], rows: list[dict]) -> dict[str, dict[str, Any]]:
-    """`{spec id: {id, title, wave}}`: the first open epic that lists the spec."""
+def membership(comps: Mapping[str, dict], rows: list[dict], unread: list[dict[str, str]] = (),
+               composites: Mapping[str, list[dict]] | None = None) -> dict[str, dict[str, Any]]:
+    """`{spec id: {id, title, wave}}`: the first open epic that lists the spec. For an `unread` one the store's index
+    (`composites`) says which specs it lists, with no wave (0)."""
     titles = {str(r["id"]): str(r.get("title") or "") for r in rows}
     found: dict[str, dict[str, Any]] = {}
     for epic_id, comp in comps.items():
@@ -129,4 +173,8 @@ def membership(comps: Mapping[str, dict], rows: list[dict]) -> dict[str, dict[st
             if item.get("spec") is not None:
                 found.setdefault(str(item["spec"]), {"id": epic_id, "title": titles.get(epic_id, ""),
                                                      "wave": int(item.get("group") or 0)})
+    missed = {e["id"]: e["title"] for e in unread}
+    for spec, listed in (composites or {}).items():
+        for epic_id in (str(c["epic"]) for c in listed if str(c["epic"]) in missed):
+            found.setdefault(spec, {"id": epic_id, "title": missed[epic_id], "wave": 0})
     return found

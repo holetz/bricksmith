@@ -14,7 +14,8 @@ from quenching.proof.doctor import (DETAILS, detail_page, doctor as run_doctor, 
                                     report)
 from quenching.proof.inventory import build_inventory
 from quenching.proof.config import load_proof_config
-from quenching.proof.readme import readme_digest, readme_path, render_readme_document, write_readme
+from quenching.proof.readme import (ReadmeError, read_readme, readme_digest, readme_path,
+                                     render_readme_document, write_readme)
 from quenching.proof.ratchet import evaluate
 
 
@@ -192,13 +193,14 @@ def main(argv: list[str]) -> int:
         assert inventory is not None
         path = readme_path(inventory)
         try:
-            current = path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            current = ""
-        expected = render_readme_document(current, inventory)
-        changed = current != expected
+            current = read_readme(path)
+            changed = current != render_readme_document(current, inventory)
+            if args.write:
+                changed = write_readme(inventory)
+        except ReadmeError as exc:
+            return refuse({"code": "pf-readme-invalid", "path": str(path),
+                           "message": str(exc)}, as_json)
         if args.write:
-            changed = write_readme(inventory)
             payload = {"ok": True, "mode": "write", "path": str(path), "changed": changed,
                        "digest": readme_digest(inventory)}
             emit(as_json, payload, f"proof readme — {'written' if changed else 'unchanged'}")

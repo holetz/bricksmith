@@ -5,7 +5,7 @@
 // que mudou desde a carga responde 409, mostrado e recarregado.
 import {
   html, useState, useEffect, useResource, ResourceView, Page, Pill, Tag, TypeTag, LevelTag, MilestoneChip, Segmented,
-  Progress, SearchField, Select, STEP_WORD, ago, plural, milestoneText,
+  Progress, SearchField, Select, STEP_WORD, ago, plural, milestoneText, may, RoleNote,
 } from "/static/js/kit.js";
 import { read, write, viewHref, Notice, toNotice, Dialog, Confirm, SpecView, DecideView } from "/static/screens/tarefas/detail.js";
 import { EpicView } from "/static/screens/tarefas/epic.js";
@@ -60,13 +60,14 @@ function CaptureDialog({ subjects, defaultSubject, onClose, onDone }) {
   const [subject, setSubject] = useState(defaultSubject);
   const [title, setTitle] = useState("");
   const [problem, setProblem] = useState("");
+  const [formKey] = useState(() => crypto.randomUUID());   // reenviar este formulário não cria outra spec
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const save = async (event) => {
     event.preventDefault();
     setBusy(true);
     try {
-      const done = await write("capture", { title, problem, subject });
+      const done = await write("capture", { title, problem, subject, form_key: formKey });
       onDone({ kind: "ok", text: `Criada a #${done.spec}.`, href: viewHref("spec:" + done.spec) });
       onClose();
     } catch (e) {
@@ -90,15 +91,37 @@ function CaptureDialog({ subjects, defaultSubject, onClose, onDone }) {
     </form><//>`;
 }
 
-// As contagens do rodapé: cada uma filtra o board pelo que conta.
+// Uma contagem sobre um épico que não foi lido inteiro é um piso; um piso de zero não diz nada, então não se sabe.
+const floor = (n, partial) => (!partial ? n : n ? `ao menos ${n}` : "?");
+const told = (one, many) => (n, partial) => (partial && !n ? `${many}: não se sabe` : `${floor(n, partial)} ${n === 1 ? one : many}`);
+
+// Os épicos que não se leram: os cartões deles podem estar sem onda, sem bloqueio ou fora do quadro.
+function EpicsUnread({ epics, retry }) {
+  if (!epics || !epics.length) return null;
+  return html`<div class="notice notice-stale" role="status" data-test="epics-unread"><div class="notice-text">
+      <strong>${plural(epics.length, "épico não pôde ser lido", "épicos não puderam ser lidos")}.</strong> Os cartões ligados podem aparecer incompletos.
+      <ul>${epics.map((e) => html`<li key=${e.id}><a href=${viewHref("spec:" + e.id)}>#${e.id} ${e.title}</a>: ${e.reason}</li>`)}</ul></div>
+    <button type="button" class="btn btn-small" onClick=${retry}>Ler de novo</button></div>`;
+}
+
+// As contagens do rodapé: cada uma filtra o board pelo que conta; a de quem espera decisão leva à fila.
 const COUNTS = [
-  ["waits", (n) => (n === 1 ? "1 decisão espera por você" : `${n} decisões esperam por você`), (c) => c.waits, "specs que esperam a sua decisão"],
-  ["claimed", (n) => plural(n, "reserva de agente ativa", "reservas de agente ativas"), (c) => Boolean(c.claimed), "specs com um agente trabalhando agora"],
-  ["blocked", (n) => plural(n, "spec bloqueada", "specs bloqueadas"), (c) => c.blocked, "specs bloqueadas"],
-  ["build", (n) => `${n} em execução`, (c) => c.lane === "build", "specs em execução"],
+  ["waits", told("decisão espera por você", "decisões esperam por você"), (c) => c.waits, "specs que esperam a sua decisão"],
+  ["claimed", told("reserva de agente ativa", "reservas de agente ativas"), (c) => Boolean(c.claimed), "specs com um agente trabalhando agora"],
+  ["blocked", told("spec bloqueada", "specs bloqueadas"), (c) => c.blocked, "specs bloqueadas"],
+  ["build", told("em execução", "em execução"), (c) => c.lane === "build", "specs em execução"],
 ];
 
-const GROUPS = [["fila", "Fila"], ["step", "Etapa"], ["feature", "Feature"], ["milestone", "Marco"], ["team", "Time"]];
+const NO_FILTERS = { project: "", epic: "", tag: "", type: "", milestone: "", team: "", person: "" };
+
+const GROUPS = [["fila", "Fila"], ["step", "Etapa"], ["feature", "Feature"], ["milestone", "Marco"], ["team", "Time"],
+  ["person", "Pessoa"], ["complexity", "Complexidade"]];
+// Os níveis de complexidade do store, do menor ao maior.
+const LEVELS = { low: "Baixa", medium: "Média", high: "Alta", xhigh: "Muito alta" };
+const ORDER = {
+  person: (a, b) => a.title.localeCompare(b.title),
+  complexity: (a, b) => Object.keys(LEVELS).indexOf(a.key) - Object.keys(LEVELS).indexOf(b.key),
+};
 
 // O agrupamento escolhido fica no navegador; sem escolha, o board abre na Fila.
 const GROUP_KEY = "portal-board-group";
@@ -110,7 +133,7 @@ function storedGroup() {
 }
 const byRank = (a, b) => (a.rank === null) - (b.rank === null) || a.rank - b.rank;
 
-// Colunas por feature, marco ou time: um cartão que serve a dois marcos aparece nos dois; o total conta cada um uma vez.
+// Colunas por feature, marco, time, pessoa ou complexidade: um cartão que serve a dois marcos aparece nos dois; o total conta cada um uma vez.
 function grouped(group, cards, data) {
   const columns = new Map();
   const put = (key, title, card) => columns.set(key, { key, title, cards: [...((columns.get(key) || {}).cards || []), card] });
@@ -126,9 +149,11 @@ function grouped(group, cards, data) {
       if (c.level === "release") put("release", "Releases", c);
       else if (!features.length) put("-", "Sem feature", c);
       if (c.level !== "release") features.forEach((f) => put(f.id, f.title, c));
-    } else put(c.team || "-", c.team_name || "Sem time", c);
+    } else if (group === "person") put(c.assignee || "-", c.person_name || "Sem pessoa", c);
+    else if (group === "complexity") put(c.complexity || "-", LEVELS[c.complexity] || c.complexity || "Sem complexidade", c);
+    else put(c.team || "-", c.team_name || "Sem time", c);
   });
-  return [...columns.values()].filter((col) => col.cards.length).sort((a, b) => (a.key === "-") - (b.key === "-"));
+  return [...columns.values()].filter((col) => col.cards.length).sort((a, b) => (a.key === "-") - (b.key === "-") || (ORDER[group] ? ORDER[group](a, b) : 0));
 }
 
 function Board({ tick, project, capture }) {
@@ -137,7 +162,7 @@ function Board({ tick, project, capture }) {
     try { localStorage.setItem(GROUP_KEY, next); } catch { /* uma janela privada guarda só para a página */ }
     setGroupState(next);
   };
-  const [filters, setFilters] = useState({ project: "", epic: "", tag: "", type: "", milestone: "", team: "", person: "" });
+  const [filters, setFilters] = useState(NO_FILTERS);
   const [text, setText] = useState("");
   const [only, setOnly] = useState("");
   const [notice, setNotice] = useState(null);
@@ -158,9 +183,14 @@ function Board({ tick, project, capture }) {
   const lanes = data ? data.lanes.map((lane) => ({ ...lane, shown: laneCards(lane) })).filter((lane) => !count || lane.shown.length) : [];
   const open = lanes.filter((l) => l.lane !== "done").reduce((n, l) => n + l.shown.length, 0);
 
-  // A Fila: as abertas numa lista só, na ordem do ranking; a posição conta todas, com ou sem filtro.
+  // A Fila: as abertas numa lista só, na ordem do ranking; a posição é a que o servidor conta, com qualquer filtro.
   const queue = lanes.filter((l) => l.lane !== "done").flatMap((l) => l.shown).sort(byRank);
-  const places = new Map(Object.values(cards).filter((c) => c.lane !== "done").sort(byRank).map((c, i) => [c.id, i + 1]));
+  // O que este agrupamento desenha. Sobre uma leitura incompleta, o vazio fala só do que foi lido.
+  const shown = lanes.flatMap((l) => l.shown);
+  const columns = data && group !== "fila" && group !== "step" ? grouped(group, shown, data) : [];
+  const filtered = Boolean(q || count || Object.values(filters).some(Boolean));
+  const none = filtered && !(group === "fila" ? queue : shown).length;
+  const clear = () => { setFilters(NO_FILTERS); setText(""); setOnly(""); };
   const ask = (card, target, place) => setAsking({ card, target, place });
   const move = (lane, card, delta) => {
     const target = lane.shown[lane.shown.findIndex((c) => c.id === card.id) + delta];
@@ -192,7 +222,7 @@ function Board({ tick, project, capture }) {
   const all = data ? data.columns.flatMap((c) => c.cards) : [];
 
   return html`<${Page} crumbs=${[{ text: "Specs" }, { text: project }, { text: "Board" }]} title="Board"
-      aside="Stories deste repositório por etapa, feature, marco ou time. Feature, épico e marco são opcionais; o que não tem feature aparece como Avulsa.">
+      aside="Stories deste repositório por etapa, feature, marco, time, pessoa ou complexidade. Feature, épico e marco são opcionais; o que não tem feature aparece como Avulsa.">
     <${ResourceView} resource=${{ ...board, data }}>${(d) => html`
       <div class="toolbar" data-test="filters">
         <${Segmented} label="Agrupar por" options=${GROUPS} value=${group} onPick=${setGroup} test="board-group" />
@@ -204,33 +234,43 @@ function Board({ tick, project, capture }) {
         ${d.teams.length ? html`<${Select} label="Time" value=${filters.team} all="Todos" options=${d.teams.map((t) => [t, d.team_names[t] || t])} onPick=${pick("team")} test="filter-team" />` : null}
         ${d.people.length ? html`<${Select} label="Pessoa" value=${filters.person} all="Todas" options=${d.people.map((p) => [p, d.person_names[p] || p])} onPick=${pick("person")} test="filter-person" />` : null}
         <${SearchField} label="Filtrar por título ou #id" value=${text} onInput=${setText} test="filter-text" />
-        ${d.writable ? html`<button type="button" class="btn primary" data-test="capture-open" onClick=${() => setCapturing(true)}>Nova story</button>` : null}
-        <span class="note end" data-test="shown">${open} de ${d.total} specs abertas</span>
+        ${d.writable && may(d, "tarefas/capture") ? html`<button type="button" class="btn primary" data-test="capture-open" onClick=${() => setCapturing(true)}>Nova story</button>` : null}
+        <span class="note end" data-test="shown">${floor(open, d.partial)} de ${d.total} specs abertas</span>
       </div>
+      <${EpicsUnread} epics=${d.epics_unread} retry=${board.reload} />
+      <${RoleNote} data=${d} writes=${[["tarefas/capture", "criar story"], ["tarefas/rank", "mudar a ordem"]]} />
       <${Notice} notice=${notice} onClose=${() => setNotice(null)} />
-      ${count ? html`<div class="filter-note" role="status"><span>Mostrando <strong>${count[3]}</strong> · ${plural(open, "cartão", "cartões")}</span>
+      ${count && !none ? html`<div class="filter-note" role="status"><span>Mostrando <strong>${count[3]}</strong> · ${told("cartão", "cartões")(open, d.partial)}</span>
         <button type="button" class="btn btn-small" onClick=${() => setOnly("")}>Limpar filtro</button></div>` : null}
-      ${group === "fila" ? html`<div class="fila" data-test="board" data-group="fila">${queue.length ? html`<ol>${queue.map((card, i) => html`<${Card} card=${card} key=${card.id}
-            index=${i} count=${queue.length} place=${places.get(card.id)} writable=${d.writable} drag=${drag} onMove=${(c, delta) => move({ shown: queue }, c, delta)} />`)}</ol>`
-          : html`<p class="lane-empty">Nenhuma spec aberta.</p>`}</div>`
-      : group !== "step" ? html`<div class="lanes lanes-group" data-test="board" data-group=${group}>${grouped(group, lanes.flatMap((l) => l.shown), d).map((col) => html`<section class="lane" data-test="column" data-stage=${col.key} key=${col.key}
-          aria-label=${`${col.title}: ${col.cards.length} specs`}>
-        <div class="lane-head"><span class="mark mark-review" aria-hidden="true"></span><h2>${col.title}</h2><span class="note num">${col.cards.length}</span></div>
+      ${none ? html`<div class="lane-empty board-none" role="status" data-test="board-none">
+          <span>${d.partial ? "Nenhuma spec lida combina com o filtro." : "Nenhuma spec combina com o filtro."}</span>
+          <button type="button" class="btn btn-small" data-test="clear-filters" onClick=${clear}>Limpar filtro</button></div>`
+      : group === "fila" ? html`<div class="fila" data-test="board" data-group="fila">${queue.length ? html`<ol>${queue.map((card, i) => html`<${Card} card=${card} key=${card.id}
+            index=${i} count=${queue.length} place=${card.place} writable=${d.writable && may(d, "tarefas/rank")} drag=${drag} onMove=${(c, delta) => move({ shown: queue }, c, delta)} />`)}</ol>`
+          : html`<p class="lane-empty">${d.partial ? "Nenhuma spec lida aqui." : "Nenhuma spec aberta."}</p>`}</div>`
+      : group !== "step" && !columns.length ? html`<p class="lane-empty">${shown.length ? "Aqui as features são só o cabeçalho das colunas, e nenhuma outra spec aparece."
+          : d.partial ? "Nenhuma spec lida aqui." : "Nenhuma spec aberta."}</p>`
+      : group !== "step" ? html`<div class="lanes lanes-group" data-test="board" data-group=${group}>${columns.map((col) => html`<section class="lane" data-test="column" data-stage=${col.key} key=${col.key}
+          aria-label=${`${col.title}: ${floor(col.cards.length, d.partial)} specs`}>
+        <div class="lane-head"><span class="mark mark-review" aria-hidden="true"></span><h2>${col.title}</h2><span class="note num">${floor(col.cards.length, d.partial)}</span></div>
         <ol>${col.cards.map((card, i) => html`<${Card} card=${card} key=${card.id} index=${i} count=${col.cards.length} writable=${false} drag=${drag} step />`)}</ol></section>`)}</div>`
       : html`<div class=${"lanes" + (lanes.length < 3 ? " lanes-few" : "")} data-test="board">${lanes.map((lane) => html`<section class="lane" data-test="column" data-stage=${lane.lane} key=${lane.lane}
           aria-label=${`${lane.title}: ${lane.shown.length} specs`}>
         <div class="lane-head"><span class=${"mark mark-" + lane.lane} aria-hidden="true"></span><h2>${lane.title}</h2>
-          <span class="note num">${lane.count !== undefined && !q && !count ? lane.count : lane.shown.length}</span>
+          <span class="note num">${floor(lane.count !== undefined && !q && !count ? lane.count : lane.shown.length, d.partial)}</span>
           ${lane.days ? html`<span class="end" title=${`concluídas nos últimos ${lane.days} dias; aparecem as ${lane.shown.length} mais novas`}>${lane.days} dias</span>` : null}</div>
         ${lane.shown.length ? html`<ol>${lane.shown.map((card, i) => html`<${Card} card=${card} key=${card.id} index=${i} count=${lane.shown.length}
-            writable=${d.writable} drag=${drag} onMove=${(c, delta) => move(lane, c, delta)} />`)}</ol>` : html`<p class="lane-empty">Nenhuma spec nesta etapa.</p>`}
+            writable=${d.writable && may(d, "tarefas/rank")} drag=${drag} onMove=${(c, delta) => move(lane, c, delta)} />`)}</ol>` : html`<p class="lane-empty">${d.partial ? "Nenhuma spec lida nesta etapa." : "Nenhuma spec nesta etapa."}</p>`}
       </section>`)}</div>`}`}<//>
     ${asking ? html`<${Confirm} action="Mover" onClose=${() => setAsking(null)} onConfirm=${confirmMove}
       text=${`Mover a #${asking.card.id} para ${PLACE[asking.place]} #${asking.target.id}? Isso muda só o rank; a etapa segue a mesma.`} />` : null}
-    ${capturing && data ? html`<${CaptureDialog} subjects=${data.subjects} defaultSubject=${data.default_subject} onClose=${closeCapture} onDone=${(n) => { setNotice(n); board.reload(); }} />` : null}
+    ${capturing && data && may(data, "tarefas/capture") ? html`<${CaptureDialog} subjects=${data.subjects} defaultSubject=${data.default_subject} onClose=${closeCapture} onDone=${(n) => { setNotice(n); board.reload(); }} />` : null}
   <//>
-  ${data ? html`<div class="board-foot" role="group" aria-label="Resumo do quadro">${COUNTS.map(([id, say, test]) => html`<button type="button"
-      aria-pressed=${only === id} data-count=${id} onClick=${() => setOnly(only === id ? "" : id)}>${say(all.filter(test).length)}</button>`)}
+  ${data ? html`<div class="board-foot" role="group" aria-label="Resumo do quadro">${COUNTS.map(([id, tell, test]) => {
+      const said = tell(all.filter(test).length, data.partial);
+      return id === "waits" ? html`<a data-count=${id} href=${viewHref("decide")}>${said}</a>`
+        : html`<button type="button" aria-pressed=${only === id} data-count=${id} onClick=${() => setOnly(only === id ? "" : id)}>${said}</button>`;
+    })}
     <span class="end">${data.writable ? "escritas ligadas" : "só leitura"}</span></div>` : null}`;
 }
 

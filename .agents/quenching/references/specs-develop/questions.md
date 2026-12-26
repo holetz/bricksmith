@@ -345,7 +345,7 @@ the figure out.
 
 | Resolution | When | What it takes |
 | --- | --- | --- |
-| `promoted: <id>` | it is work someone will do, and no open spec holds it (`specs_read(verb="list")` first) | the human's yes, one `specs_write(verb="create")`, and the ID written back |
+| `promoted: <id>` | it is work no open spec holds (`specs_read(verb="list", limit=200)`, all pages) | the human's yes, one `specs_write(verb="create")`, and the ID written back |
 | `folded: <section>` | it changes THIS spec | the answer lands in that section in the same edit |
 | `dismissed: <reason>` | it is real but not worth acting on, or another spec covers it (`already covered by {id}`) | a specific reason |
 

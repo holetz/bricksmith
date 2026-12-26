@@ -44,7 +44,7 @@ from quenching.common.io import keep_eol
 from quenching.common.output import FINDINGS, OK, emit, printable, refuse, shell_line
 from quenching.common.prose import mask_code, opens_label, rewrite_prose
 from quenching.common.remote import without_credentials
-from quenching.common.frontmatter import parse_frontmatter
+from quenching.common.frontmatter import frontmatter_anomalies, key_name, parse_frontmatter
 from quenching.components.commands.bridge import MANIFEST as BRIDGE_MANIFEST
 from quenching.components.commands.lint import _split_tools
 from quenching.components.families import compute_families
@@ -276,6 +276,24 @@ def _grant_union(tool_lists: list[list[str]]) -> list[str]:
     return out
 
 
+def _unreadable_grant(text: str, value: object) -> str | None:
+    """What a member's `allowed-tools` holds that would not reach the router: the text the parser
+    names as unread, a record, or the inside of a list it did not read."""
+    for a in frontmatter_anomalies(text):
+        if a["key"] == "allowed-tools" and a["kind"] not in ("comment-stripped", "duplicate-key"):
+            return a["detail"]
+    if isinstance(value, dict):
+        return f"`{', '.join(f'{k}: {v}' for k, v in value.items())}` is a record"
+    nested = next((t for t in _split_tools(value) if t.startswith(("[", "{"))), None)
+    return f"`{nested}` opens a nested value" if nested else None
+
+
+def _reads_back(grant: list[str]) -> bool:
+    """Whether the router's one `allowed-tools:` line is read as exactly `grant`."""
+    line = parse_frontmatter(f"---\nallowed-tools: {', '.join(grant)}\n---\n")
+    return _split_tools(line.get("allowed-tools", "")) == grant
+
+
 def _final_files(plan: Plan) -> dict[str, str]:
     """`{path after the layout plan: path today}` for every tracked file that survives it."""
     moved = {op["from"]: op["to"] for op in plan.ops if op["op"] == "move"}
@@ -321,13 +339,22 @@ def build_routers(plan: Plan) -> list[dict]:
                                   "why": f"its `allowed-tools` cannot be read: {by_name[member]['unread']}"})
             target = f"{skills}{family}/references/{flow}.md"
             if item["kind"] == "new":
+                unread = _unreadable_grant(by_name[member]["text"],
+                                           by_name[member]["frontmatter"].get("allowed-tools", ""))
+                if unread:
+                    conflicts.append({"path": by_name[member]["path"], "with": family,
+                                      "why": "its `allowed-tools` cannot be read as a list of tools: "
+                                             + unread})
                 if target in final or any(path.startswith(target[:-3] + "/") for path in final):
                     conflicts.append({"path": target, "with": member, "why": "two editable copies"})
             elif flow not in table or target not in refs:
                 conflicts.append({"path": f"{skills}{member}", "with": family,
                                   "why": "shortcut without a reference in the router"})
-        grant = _grant_union([_split_tools(str(by_name[m]["frontmatter"].get("allowed-tools", "")))
+        grant = _grant_union([_split_tools(by_name[m]["frontmatter"].get("allowed-tools", ""))
                               for m in members])
+        if item["kind"] == "new" and not _reads_back(grant):
+            conflicts.append({"path": router, "with": family,
+                              "why": "the members' `allowed-tools` do not fit one line read back the same"})
         routers.append({"family": family, "kind": item["kind"], "router": family,
                         "members": members, "flows": item["flows"], "grant": grant,
                         "conflicts": conflicts})
@@ -387,8 +414,12 @@ def with_name(text: str, name: str) -> str:
     if end < 0:
         return text
     head = text[start:end + len(nl)] if end >= start else ""
-    if re.search(r"(?m)^name:", head):
-        head = re.sub(r"(?m)^name:[^\r\n]*", f"name: {name}", head, count=1)
+    lines = head.splitlines(keepends=True)
+    at = next((i for i, line in enumerate(lines) if key_name(line) == "name"), None)
+    if at is not None:
+        eol = lines[at][len(lines[at].rstrip("\r\n")):]
+        head = "".join(f"name: {name}{eol}" if i == at else line for i, line in enumerate(lines)
+                       if i == at or key_name(line) != "name")
     else:
         head = f"name: {name}{nl}" + head
     return "---" + nl + head + text[end + len(nl):]
@@ -645,7 +676,7 @@ def _flow_frontmatter(text: str) -> str:
         return text
     head = text[len("---" + nl):end + len(nl)]
     kept = [line for line in head.splitlines(keepends=True)
-            if not any(line.startswith(key + ":") for key in ROUTER_DROPPED_KEYS)]
+            if key_name(line) not in ROUTER_DROPPED_KEYS]
     return "---" + nl + "".join(kept) + text[end + len(nl):]
 
 

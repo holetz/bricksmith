@@ -1,10 +1,10 @@
 // O shell do portal: a moldura (topo com marca, busca, avisos e tema; menu lateral com ícones e grupos que recolhem),
 // a paleta Ctrl+K, rotas por hash "#/<painel>/<vista>", temas claro e escuro, e a tela de cada painel carregada de
-// "/screens/<id>.js". A atualização ao vivo é polling de "/api/shell" com ETag.
+// "/screens/<id>.js". Nada se atualiza sozinho: quem busca o que há de novo é a pessoa, em "Atualizar".
 import {
-  html, render, useState, useEffect, useLayoutEffect, useRef, useMemo,
-  useResource, Icon, StateBadge, Loading, Empty, ErrorState, Offline, ScreenFooter, ago, daysSince, plural, api, changed,
-  refusalText,
+  html, render, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback,
+  useResource, Icon, StateBadge, Loading, Empty, ErrorState, Offline, ScreenFooter, ago, daysSince, plural, api,
+  refusalText, may,
 } from "./kit.js";
 
 // Início abre o menu sem título; Suporte fica no pé.
@@ -45,16 +45,24 @@ function useTheme() {
   return [theme, toggle];
 }
 
-// A atualização periódica, a cada `seconds`, pausada com a aba escondida.
-function useTick(seconds) {
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    const bump = () => { if (!document.hidden) setTick((n) => n + 1); };
-    const timer = setInterval(bump, seconds * 1000);
-    document.addEventListener("visibilitychange", bump);
-    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", bump); };
-  }, [seconds]);
-  return [tick, () => setTick((n) => n + 1)];
+// A atualização pedida pela pessoa: o servidor busca o store no remoto e só então as telas releem (`tick`). Enquanto
+// isso a navegação segue sobre o que já se tem. `error` diz por que a última não trouxe nada.
+function useRefresh() {
+  const [state, setState] = useState({ tick: 0, busy: false, error: "" });
+  const running = useRef(false);
+  const refresh = useCallback(async () => {
+    if (running.current) return;
+    running.current = true;
+    setState((old) => ({ ...old, busy: true }));
+    let error = "";
+    try {
+      const done = await api("/api/refresh", { method: "POST", body: {}, quiet: true });
+      if (done.storeRead) error = refusalText(done.storeRead.refusal, "") || "O store não pôde ser atualizado; veja o terminal do `cq portal serve`.";
+    } catch (e) { error = e.message; }
+    running.current = false;
+    setState((old) => ({ tick: old.tick + 1, busy: false, error }));
+  }, []);
+  return { ...state, refresh };
 }
 
 function useOnline() {
@@ -80,18 +88,21 @@ function activeLink(route, panels) {
 
 // ---- menu ----------------------------------------------------------------------------------------------------
 
-function Fresh({ at, offline, seconds, refresh }) {
+// Quando o store foi buscado pela última vez, e o botão que busca de novo.
+function Fresh({ at, offline, busy, error, refresh }) {
   const [, beat] = useState(0);
-  useEffect(() => { const timer = setInterval(() => beat((n) => n + 1), 10_000); return () => clearInterval(timer); }, []);
-  const age = at ? Math.max(0, Math.round((Date.now() - at) / 1000)) : 0;
-  const read = age < 5 ? "agora" : age < 90 ? `há ${age} s` : `há ${Math.round(age / 60)} min`;
-  return html`<button type="button" class="fresh" onClick=${refresh} data-test="refresh"
-      title=${`Atualizar agora; a leitura se repete a cada ${seconds} s`}>
-    <span class=${"dot " + (offline ? "dot-critical" : "dot-ok")} aria-hidden="true"></span>
-    <span role="status" data-test="freshness">${offline ? "Sem conexão" : at ? `Conectado · leitura ${read}` : "Carregando…"}</span></button>`;
+  useEffect(() => { const timer = setInterval(() => beat((n) => n + 1), 30_000); return () => clearInterval(timer); }, []); // só a idade
+  const age = at ? Math.max(0, Math.round((Date.now() - at) / 60_000)) : 0;
+  const read = !at ? "Ainda não atualizado" : age < 1 ? "Atualizado agora" : age < 60 ? `Atualizado há ${age} min` : `Atualizado há ${Math.round(age / 60)} h`;
+  return html`<div class="fresh">
+    <button type="button" class="fresh-button" onClick=${refresh} data-test="refresh" aria-busy=${busy} aria-disabled=${busy}
+      title="Busca no remoto o que mudou no store e relê a tela"><${Icon} name="refresh" size=${14} width=${2} />${busy ? "Atualizando…" : "Atualizar"}</button>
+    <span class="fresh-state" role="status" data-test="freshness"><span class=${"dot " + (offline || error ? "dot-critical" : "dot-ok")} aria-hidden="true"></span>
+      <span>${offline ? "Sem conexão" : read}</span></span>
+    ${error && !offline ? html`<span class="fresh-error" role="alert" data-test="refresh-error">${error}</span>` : null}</div>`;
 }
 
-function Nav({ data, active, status }) {
+function Nav({ data, active, status, open, onPick }) {
   const [closed, setClosed] = useState((stored("portal-nav-closed") || "").split(",").filter(Boolean));
   const toggle = (id) => {
     const next = closed.includes(id) ? closed.filter((c) => c !== id) : [...closed, id];
@@ -99,7 +110,7 @@ function Nav({ data, active, status }) {
     setClosed(next);
   };
   const awaited = new Set(data.inbox.map((i) => i.panel));
-  const capture = data.panels.some((p) => p.writes.includes("capture")) && !data.read_only;
+  const capture = data.panels.some((p) => p.writes.includes("capture")) && !data.read_only && may(data, "tarefas/capture");
   const groups = data.sections.map((id) => {
     const items = data.panels.filter((p) => p.section === id).flatMap((p) => p.links.map((l, i) => ({
       ...l, key: `${p.id}/${l.view}`, panel: p.id, waiting: i ? 0 : p.summary.waiting, overlap: i ? 0 : p.summary.overlap || 0, hot: awaited.has(p.id),
@@ -109,19 +120,21 @@ function Nav({ data, active, status }) {
   }).filter((g) => g.items.length);
   const badge = (n, hot) => html`<span class=${"count" + (hot ? " count-hot" : "")} role="img"
     aria-label=${plural(n, "item pede atenção", "itens pedem atenção")}>${n}</span>`;
+  // Uma tela escolhida fecha o menu da tela estreita; abrir numa outra aba não escolhe nada aqui.
+  const pick = (event) => { if (!(event.ctrlKey || event.metaKey || event.shiftKey)) onPick(); };
   const group = (g) => {
     const sum = g.items.reduce((n, i) => n + i.waiting - i.overlap, 0);
     return html`<div class="nav-group" data-section=${g.id} key=${g.id}>
       ${g.id === "overview" ? null : html`<button type="button" class="nav-label" aria-expanded=${g.open} onClick=${() => toggle(g.id)}>
         <span>${SECTION_TITLES[g.id] || g.id}</span><span class="nav-fold">${!g.open && sum ? badge(sum, false) : null}
         <${Icon} name="chevron" size=${12} width=${2.4} /></span></button>`}
-      ${g.open ? html`${g.id === "work" && capture ? html`<a class="nav-new" href="#/tarefas/new" data-test="nav-new"><${Icon} name="plus" width=${2.4} />Nova story</a>` : null}
-        <ul>${g.items.map((i) => html`<li key=${i.key}><a href=${link(i.panel, i.view)} data-panel=${i.panel} data-view=${i.view}
+      ${g.open ? html`${g.id === "work" && capture ? html`<a class="nav-new" href="#/tarefas/new" data-test="nav-new" onClick=${pick}><${Icon} name="plus" width=${2.4} />Nova story</a>` : null}
+        <ul>${g.items.map((i) => html`<li key=${i.key}><a href=${link(i.panel, i.view)} data-panel=${i.panel} data-view=${i.view} onClick=${pick}
           aria-current=${i.key === active ? "page" : undefined} title=${i.down ? "Indisponível: " + i.down : undefined}>
           <${Icon} name=${i.icon} /><span class="nav-title">${i.title}</span>${i.down ? html`<span class="nav-down" role="img" aria-label="indisponível">!</span>` : null}
           ${i.waiting ? badge(i.waiting, i.hot) : null}</a></li>`)}</ul>` : null}</div>`;
   };
-  return html`<nav class="side" aria-label="Navegação principal">
+  return html`<nav class=${"side" + (open ? " open" : "")} id="side-menu" aria-label="Navegação principal">
     ${groups.filter((g) => g.id !== FOOT).map(group)}
     <div class="spacer"></div>
     ${groups.filter((g) => g.id === FOOT).map(group)}
@@ -146,7 +159,7 @@ function Brand({ data }) {
 
 const DOT = { critical: "dot-critical", attention: "dot-accent", ok: "dot-ok" };
 
-function Notices({ items }) {
+function Notices({ items, counted }) {
   const [open, setOpen] = useState(false);
   const box = useRef(null);
   useEffect(() => {
@@ -160,13 +173,13 @@ function Notices({ items }) {
   const shown = items.slice(0, 6);
   return html`<div class="notices" ref=${box}>
     <button type="button" class="top-btn" aria-expanded=${open} onClick=${() => setOpen(!open)} data-test="notices"
-      aria-label=${items.length ? `Avisos: ${plural(items.length, "item espera por você", "itens esperam por você")}` : "Avisos: nada espera por você"}>
+      aria-label=${items.length ? `Avisos: ${plural(items.length, "item espera por você", "itens esperam por você")}` : counted ? "Avisos: nada espera por você" : "Avisos: lendo o store"}>
       <${Icon} name="bell" size=${18} />${items.length ? html`<span class="top-count">${items.length > 99 ? "99+" : items.length}</span>` : null}</button>
     ${open ? html`<div class="top-menu" data-test="notices-menu"><strong class="menu-title">Avisos</strong>
       ${shown.length ? shown.map((i) => html`<a href=${i.href || link(i.panel)} onClick=${() => setOpen(false)}>
         <span class=${"dot " + (DOT[i.state] || "")} aria-hidden="true"></span>
         <span class="menu-text"><strong>${i.title}</strong><span>${i.text}</span></span>
-        <span class="menu-age">${ago(daysSince(i.since))}</span></a>`) : html`<p>Nada espera por você.</p>`}
+        <span class="menu-age">${ago(daysSince(i.since))}</span></a>`) : html`<p>${counted ? "Nada espera por você." : "Lendo o store…"}</p>`}
       ${items.length ? html`<a class="menu-all" href="#/tarefas/decide" onClick=${() => setOpen(false)}>Ver tudo o que espera (${items.length})</a>` : null}
     </div>` : null}</div>`;
 }
@@ -180,7 +193,8 @@ function Palette({ data, close }) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const input = useRef(null);
-  const board = useResource(data.panels.some((p) => p.id === "tarefas" && !p.summary.reason) ? "/api/panels/tarefas/board" : "", 0);
+  const tarefas = data.panels.find((p) => p.id === "tarefas");
+  const board = useResource(tarefas && !tarefas.summary.reason ? "/api/panels/tarefas/board" : "", 0);
   // antes do paint: nenhuma tecla se perde; ao fechar, o foco volta para onde estava
   useLayoutEffect(() => {
     const before = document.activeElement;
@@ -199,11 +213,15 @@ function Palette({ data, close }) {
       ...cards.map((c) => ({ id: "spec-" + c.id, title: c.title, text: "#" + c.id, group: "Spec", href: link("tarefas", "spec:" + c.id) })),
     ] };
   }, [data, board.data]);
-  const found = useMemo(() => {
+  const matched = useMemo(() => {
     const q = plain(query.trim());
     if (!q) return entries.pages;
-    return [...entries.pages, ...entries.specs].filter((e) => plain(`${e.title} ${e.text} ${e.group}`).includes(q)).slice(0, MAX_FOUND);
+    return [...entries.pages, ...entries.specs].filter((e) => plain(`${e.title} ${e.text} ${e.group}`).includes(q));
   }, [query, entries]);
+  const typed = Boolean(query.trim());
+  const found = typed ? matched.slice(0, MAX_FOUND) : matched;
+  // as specs que não se leram não são "nada encontrado": a busca diz que não as procurou, e por quê
+  const unread = typed && tarefas ? tarefas.summary.reason || (board.error && board.error.message) : "";
   const go = (entry) => { if (entry) { location.hash = entry.href; close(); } };
   const keys = (event) => {
     if (event.key === "Escape") { event.preventDefault(); close(); }
@@ -223,8 +241,11 @@ function Palette({ data, close }) {
         ${found.length ? found.map((e, i) => html`<li role="option" id=${domId(e)} aria-selected=${i === index} key=${e.id}
             class=${i === index ? "active" : ""} onClick=${() => go(e)} onMouseEnter=${() => setIndex(i)}>
             <span class="menu-text"><strong>${e.title}</strong>${e.text ? html`<span>${e.text}</span>` : null}</span><span class="menu-age">${e.group}</span></li>`)
-          : html`<li class="none" role="option" aria-disabled="true">${board.loading ? "Buscando…" : `Nada encontrado para “${query}”.`}</li>`}
+          : html`<li class="none" role="option" aria-disabled="true">${board.loading ? "Buscando…"
+            : unread ? `Nenhuma tela encontrada para “${query}”.` : `Nada encontrado para “${query}”.`}</li>`}
       </ul>
+      ${found.length < matched.length ? html`<p class="palette-note" role="status" data-test="palette-more">Mostrando ${found.length} de ${matched.length}</p>` : null}
+      ${unread ? html`<p class="palette-note" role="status" data-test="palette-unread">As specs não foram buscadas: ${unread}</p>` : null}
     </div></div>`;
 }
 
@@ -264,6 +285,34 @@ function Screen({ panel, view, item, tick, data }) {
   </article>`;
 }
 
+// O menu da tela estreita, fechado até o botão: Esc o fecha e devolve o foco ao botão, escolher uma tela o fecha e leva
+// o foco ao conteúdo, e uma troca de rota também o fecha. Um Esc que é de um diálogo aberto não mexe nele.
+function useMenu(route, main) {
+  const [open, setOpen] = useState(false);
+  const button = useRef(null);
+  useEffect(() => { setOpen(false); }, [route.panel, route.view, route.item]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const keys = (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("[aria-modal=true]")) return;
+      setOpen(false);
+      button.current.focus();
+    };
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, [open]);
+  const toggle = () => {
+    if (!open) window.scrollTo(0, 0);   // o menu abre acima do conteúdo
+    setOpen(!open);
+  };
+  const pick = () => {
+    if (!open) return;
+    setOpen(false);
+    if (main.current) main.current.focus({ preventScroll: true });
+  };
+  return { open, button, toggle, pick };
+}
+
 // Numa troca de rota (não no primeiro render) a página volta ao topo, o foco vai para o landmark principal e a tela
 // nova é anunciada.
 function useRouteFocus(route, title, main) {
@@ -278,17 +327,25 @@ function useRouteFocus(route, title, main) {
   return message;
 }
 
-// As escritas que só este clone tem. Enquanto o servidor envia, o shell é lido de novo a cada segundo; o primeiro envio
-// só aparece se demorar; depois, o que falhou ou ficou para trás.
-function Unsent({ state, stamp, main }) {
+// As escritas que só este clone tem. Enquanto o servidor envia, só esse estado é lido de novo a cada segundo; o primeiro
+// envio só aparece se demorar; depois, o que falhou ou ficou para trás.
+function Unsent({ given, main }) {
+  const [live, setLive] = useState({ state: given });
+  useEffect(() => { setLive({ state: given }); }, [given]);
+  const state = live.state;
   const [error, setError] = useState("");
   const sending = Boolean(state && state.sending);
   const shown = Boolean(state && (!state.sending || state.code || state.slow));
   useEffect(() => {
     if (!sending) return undefined;
-    const timer = setTimeout(changed, 1000);
-    return () => clearTimeout(timer);
-  }, [sending, stamp]);
+    let here = true;
+    const timer = setTimeout(async () => {
+      let next = state;
+      try { next = (await api("/api/send")).unsent; } catch { /* sem resposta: pergunta de novo */ }
+      if (here) setLive({ state: next });
+    }, 1000);
+    return () => { here = false; clearTimeout(timer); };
+  }, [live]);
   // o aviso some depois de "Tentar enviar": o foco vai para o conteúdo, não para o `body`
   const asked = useRef(false);
   useEffect(() => {
@@ -301,7 +358,11 @@ function Unsent({ state, stamp, main }) {
     if (sending) return;
     asked.current = true;
     setError("");
-    try { await api("/api/send", { method: "POST", body: {} }); } catch (e) { setError(e.message); }
+    // o shell pode responder o mesmo de uma tentativa anterior: o estado desta vem de quem envia
+    try {
+      await api("/api/send", { method: "POST", body: {} });
+      setLive({ state: (await api("/api/send")).unsent });
+    } catch (e) { setError(e.message); }
   };
   // o motivo vem do `code`: o texto do remoto não vai para a tela
   const why = state.sending && state.slow ? "Enviando ao remoto…"
@@ -325,23 +386,23 @@ function App() {
   const mainRef = useRef(null);
   const [theme, toggle] = useTheme();
   const online = useOnline();
-  const [seconds, setSeconds] = useState(30);
-  const [tick, refresh] = useTick(seconds);
+  const { tick, busy, error, refresh } = useRefresh();
   const [palette, setPalette] = useState(false);
-  const [updated, setUpdated] = useState(0);
+  const menu = useMenu(route, mainRef);
   const shell = useResource("/api/shell", tick);
-  const data = shell.data;
-  // Uma tela que gravou pede a leitura agora, sem esperar o próximo ciclo.
+  const frame = useResource("/api/frame", 0);    // o menu, sem contagens, enquanto o store é lido pela primeira vez
+  const data = shell.data || (shell.loading ? frame.data : null);
+  // Uma tela que gravou pede a leitura do shell: o que ele conta mudou.
   useEffect(() => {
     window.addEventListener("portal:changed", shell.reload);
     return () => window.removeEventListener("portal:changed", shell.reload);
   }, []);
   useEffect(() => {
     if (!data) return;
-    if (data.refresh_seconds && data.refresh_seconds !== seconds) setSeconds(data.refresh_seconds);
     document.title = `${data.brand.name} · Portal do projeto`;
   }, [data]);
-  useEffect(() => { if (data && !shell.error) setUpdated(Date.now()); }, [shell.stamp]);
+  // O servidor busca o store uma vez ao subir: a página que abriu antes do fim espera por essa busca e relê.
+  useEffect(() => { if (data && data.refreshing && !tick) refresh(); }, [Boolean(data)]);
   useEffect(() => {
     const keys = (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setPalette((open) => !open); return; }
@@ -357,6 +418,8 @@ function App() {
   const shownTitle = list.flatMap((p) => p.links.map((l) => [`${p.id}/${l.view}`, l.title])).find(([key]) => key === active);
   const announced = useRouteFocus(route, shownTitle ? shownTitle[1] : "", mainRef);
   const offline = !online || Boolean(shell.error && shell.error.offline);
+  const old = shell.data && shell.error ? `As contagens do menu podem estar desatualizadas. ${shell.error.message}` : "";
+  const hidden = !offline && Boolean(error || old);   // o aviso que o menu fechado esconde marca o botão
 
   let main;
   if (!data) {
@@ -376,19 +439,23 @@ function App() {
       onClick=${(event) => { event.preventDefault(); if (mainRef.current) mainRef.current.focus(); }}>Pular para o conteúdo</a>
     <div class="sr-only" role="status" aria-live="polite" data-test="announce">${announced}</div>
     <header class="top">
+      ${data ? html`<button type="button" class="top-btn menu-btn" ref=${menu.button} onClick=${menu.toggle} data-test="menu"
+        aria-expanded=${menu.open} aria-controls="side-menu" title="Menu"
+        aria-label=${hidden ? "Menu: há um aviso sobre a atualização" : "Menu"}><${Icon} name="menu" size=${18} width=${2} />
+        ${hidden ? html`<span class="dot dot-critical menu-alert" aria-hidden="true"></span>` : null}</button>` : null}
       <${Brand} data=${data} />
       <div class="top-search"><button type="button" class="top-field" onClick=${() => setPalette(true)} data-test="open-palette"
         aria-keyshortcuts="Control+K Slash"><${Icon} name="search" size=${15} width=${2} /><span>Buscar telas e specs…</span><kbd>CTRL + K</kbd></button></div>
-      <${Notices} items=${data ? data.inbox : []} />
+      <${Notices} items=${data ? data.inbox : []} counted=${Boolean(shell.data)} />
       <button type="button" class="top-btn" onClick=${toggle} data-test="theme" title=${theme === "dark" ? "Tema claro" : "Tema escuro"}
         aria-label=${theme === "dark" ? "Usar o tema claro" : "Usar o tema escuro"}><${Icon} name=${theme === "dark" ? "sun" : "moon"} size=${18} /></button>
     </header>
     <div class="layout">
-      ${data ? html`<${Nav} data=${data} active=${active} status=${html`<${Fresh} at=${updated} offline=${offline} seconds=${seconds} refresh=${refresh} />`} />`
+      ${data ? html`<${Nav} data=${data} active=${active} open=${menu.open} onPick=${menu.pick} status=${html`<${Fresh} at=${data.refreshedAt} offline=${offline} busy=${busy} error=${error || old} refresh=${refresh} />`} />`
         : html`<div class="side"></div>`}
       <main class="content" id="main-content" tabindex="-1" ref=${mainRef}>
         ${data && offline ? html`<div class="alone"><${Offline} retry=${shell.reload} /></div>` : null}
-        ${data ? html`<${Unsent} state=${data.unsent} stamp=${shell.stamp} main=${mainRef} />` : null}
+        ${data ? html`<${Unsent} given=${data.unsent} main=${mainRef} />` : null}
         ${main}
       </main>
     </div>

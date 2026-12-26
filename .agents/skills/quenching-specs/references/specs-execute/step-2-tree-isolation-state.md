@@ -13,7 +13,7 @@ The rest of this step is read in one call — the post-merge close, the tree, th
 ```text
 specs_write(verb="reconcile", write=true)   # archives merged specs that pass promote's gate
 specs_read(verb="status", spec=<id>)
-specs_read(verb="config")
+specs_read(verb="config", fields=["hooks", "worktreeSetup", "sharedPaths"])
 git_read(verb="base")   # `base`, `flow`, `releaseBranch` — exit 2 is a declared flow that cannot resolve
 git_read(verb="state", spec=<id>)   # `branch`, `isolation`
 ```
@@ -81,9 +81,9 @@ from `origin/<releaseBranch>` with only the fix's commits. `null` (git could not
 two branches and ask again; still `null` is the same refusal. `false` → stamp `base` as
 `<releaseBranch>`.
 
-**Not own, with the work ref alive → take a slot over it, unasked, never a second branch.** `git_write(verb="worktree_acquire", branch=<work ref>, base=<base>)`
+**Not own, with the work ref alive → take a slot over it, unasked, never a second branch.** `git_write(verb="worktree_acquire", branch=<work ref>, base=<base>, spec=<id>)`
 switches a free slot (or a new one under `shared.worktreeSlots.max`) to the work ref, links the
-declared shared paths and runs the declared `worktreeSetup` (displayed verbatim) inside it. A ref already checked out in a slot returns that slot. Nothing is stamped: a `branch` record, where one exists, is write-once and already true. At the ceiling the verb refuses `git-worktree-slots-full` with each holder named: wait with `--wait`, and on `git-worktree-slots-timeout` stop and tell the human.
+declared shared paths and runs the declared `worktreeSetup` (displayed verbatim) inside it. A ref already checked out in a slot returns that slot. A `branch` record that already names the ref is left as it is; without one the verb stamps it. At the ceiling the verb refuses `git-worktree-slots-full` with each holder named: wait with `--wait`, and on `git-worktree-slots-timeout` stop and tell the human.
 
 **Not own, with no work ref → hand off to `/quenching-git branch`**, which
 cuts the worktree from the remote base (its cost stated, `worktreeSetup`, the `branch:` record and

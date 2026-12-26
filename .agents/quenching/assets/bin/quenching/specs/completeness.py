@@ -12,7 +12,7 @@ from quenching.common.output import mcp_call
 from quenching.specs.commands import epic as epic_commands
 from quenching.specs.config import load_config
 from quenching.specs.members import read_members
-from quenching.specs.milestone_scope import ScopeIndex, read_infos
+from quenching.specs.milestone_scope import read_infos, store_index
 from quenching.specs.parse.epics import (RELEASE_TITLE, SPEC_REF_RE, _groups, closed_past, derive_epic,
                                          parse_items, presentation_level)
 from quenching.specs.parse.refs import is_remote
@@ -49,7 +49,7 @@ class _Walk:
         self.index = None
         if any(self._composite(k) and not is_remote(k) and _abandoned(m)
                for k, m in self.known.items()):
-            self.index = ScopeIndex({**read_infos(backend), self.eid: info}, load_config(root))
+            self.index = store_index(backend, {**read_infos(backend), self.eid: info}, load_config(root))
         self.found: dict[str, dict] = {}
         self.walked: set[tuple[str, bool]] = set()
 

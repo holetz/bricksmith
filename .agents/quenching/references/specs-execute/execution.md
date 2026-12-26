@@ -47,7 +47,7 @@ Not a git repo → no isolation and no commits; say that once and run the rest o
 
 <!-- rules -->
 
-**Probe before writing any code:** a hook wired in `.claude/settings.json` whose script is gone fails every commit the loop makes. Ask once, in the same call as the tree and state reads:
+**Probe before writing any code:** a hook wired in `.claude/settings.json` whose script is gone fails every commit the loop makes. Ask once, with the tree and state reads:
 
 ```bash
 python3 -c "
@@ -55,7 +55,7 @@ import json, pathlib, re
 p = pathlib.Path('.claude/settings.json')
 d = json.loads(p.read_text()) if p.exists() else {}
 cmds = [h.get('command','') for g in d.get('hooks',{}).values() for e in g for h in e.get('hooks',[])]
-gone = sorted({t for c in cmds for t in re.findall(r'[\w./\$\{\}-]+\.(?:py|sh|js|ts)', c)
+gone = sorted({t for c in cmds for t in re.findall(r'[\w./\$\{\}-]+\.(?:py|sh|js|ts)', re.sub(r'[\x22\x27]', '', c))
                if not pathlib.Path(re.sub(r'\\\$\{?CLAUDE_PROJECT_DIR\}?/?', '', t)).exists()})
 print('unresolved hook targets:', gone or 'none')"
 ```

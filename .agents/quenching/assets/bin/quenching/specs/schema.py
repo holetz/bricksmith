@@ -92,7 +92,7 @@ DEFAULT_SCHEMA: dict = {
                          "writtenBy": "conclude", "writeOnce": False,
                          "label": "spec:reviewed"},
             "merge": {"fields": ["strategy", "subject", "pr"],
-                      "strategies": list(MERGE_STRATEGIES),
+                      "strategy": {"levels": list(MERGE_STRATEGIES)},
                       "anchorless": list(MERGE_ANCHORLESS_STRATEGIES),
                       "noPr": list(MERGE_NO_PR_STRATEGIES),
                       "writtenBy": "git:merge", "writeOnce": True, "label": "spec:merged"},

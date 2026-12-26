@@ -41,8 +41,8 @@ specs_write(verb="record", spec=<id>, name="testCost", fields={"currency": …, 
   enters by PR, merged before the window opens:
   `git_external(verb="push", branch=<work branch>)`,
   `git_external(verb="pr_create", base=<base>, head=<work branch>, title="<title>", body="<body>")`,
-  `git_external(verb="pr_merge", url=<url>, wait=<seconds>)`. `queued` or `unknown` is not yet merged:
-  run it again, up to 30 minutes in all, then report to the person.
+  `git_external(verb="pr_merge", url=<url>, wait=<seconds>)`. `queued`, `unknown` or `pending` with `message` `completion queued…` is a wait:
+  run it again, up to 30 minutes in all, then tell the person.
 
 Then:
 ```text

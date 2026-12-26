@@ -9,13 +9,15 @@ Three pattern sets, one scanner:
   Claude Code derives from it for project and scratchpad directories. No user name is ever written
   into this file, and a machine with another `$HOME` finds nothing that only exists on this one;
 * a private DENYLIST of organization-specific terms, one case-insensitive regex per line, read from
-  `$QUENCHING_DENYLIST_FILE` or `~/.config/quenching/denylist.txt`. It lives outside the repository
-  on purpose: committing it would leak the very terms it protects.
+  `$QUENCHING_DENYLIST_FILE`, the file `shared.denylistFile` names in the local or user
+  configuration layer, or `~/.config/quenching/denylist.txt`. It lives outside the repository on
+  purpose: committing it would leak the very terms it protects.
 
 The hooks fail closed without the denylist (`DenylistMissing`), unless the caller asks for the
 generic patterns only (CI, which never sees the denylist). The specs store guard uses the denylist
 when it exists and the generic patterns always: it runs in every repository the plugin is installed
-in, and requiring a private file there would refuse every write of every other user.
+in, and requiring a private file there would refuse every write of every other user. A repository
+that declares its list requires it everywhere (`denylist_source`).
 
 A path has a known relative form, so the store guard rewrites it before scanning (`normalize_paths`);
 a generic or denylist hit has none, so it is refused. A finding is fixed by removing the content,
@@ -32,6 +34,9 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from quenching.common.config import DENYLIST_KEY, config_name, denylist_declaration
+from quenching.common.git import GIT_LOCATION_ENV
+from quenching.common.output import shell_line
 from quenching.common.paths import claude_dashed, claude_legacy_name
 from quenching.common.remote import without_credentials
 
@@ -110,11 +115,24 @@ _SPACED_PASSWORD = re.compile(
     r"""(?=(?:[^\W\d_]|[.,:!?()\[\]-])*(?![^\W\d_])[^.,:!?()\[\]\s"'&;-])[^\s"'&;]+""")
 
 
-class DenylistMissing(Exception):
+class DenylistRefused(Exception):
+    """The private denylist cannot be applied; `err` is the exit-2 refusal, which never carries a
+    term of the list."""
+
+    def __init__(self, code: str, message: str, **extra) -> None:
+        super().__init__(message)
+        self.err = {"code": code, "exit": 2, "message": message, **extra}
+
+
+class DenylistMissing(DenylistRefused):
     """The denylist the caller requires is not on disk."""
 
-    def __init__(self, path: Path) -> None:
-        super().__init__(f"denylist not found at {path}")
+    def __init__(self, path: Path, declared: bool = False) -> None:
+        remedy = (f"create it (one regex per line), or fix `{DENYLIST_KEY}` ({DENYLIST_ENV} wins when set)"
+                  if declared else
+                  f"create it (one regex per line), set {DENYLIST_ENV}, or pass --generic-only")
+        super().__init__("leak-denylist-missing", f"denylist not found at {path}; {remedy}",
+                         path=str(path))
         self.path = path
 
 
@@ -135,19 +153,111 @@ class Finding:
                 "excerpt": self.excerpt}
 
 
-def denylist_path() -> Path:
-    raw = os.environ.get(DENYLIST_ENV, "")
-    return Path(raw) if raw else Path.home() / ".config" / "quenching" / "denylist.txt"
+def denylist_source(root: str | None = None) -> tuple[Path, bool]:
+    """`(path, declared)` of the denylist in force for the repository at `root`: the one resolver
+    of the store write, `cq security leak` and the store sync.
+
+    `$QUENCHING_DENYLIST_FILE` wins over the declared file, so a test or a one-off run can swap the
+    list; a declaration makes whichever is in force required. The key in the versioned file raises
+    even under the variable, without repeating its value."""
+    declared = denylist_declaration(root) if root else None
+    if declared and declared["layer"] == "repository":
+        raise DenylistRefused(
+            "leak-denylist-versioned",
+            f"`{DENYLIST_KEY}` is declared in the versioned {config_name(declared['path'])}, which "
+            f"would publish where the private list is; run `cq config unset {DENYLIST_KEY} --layer "
+            "project`, then declare it with `--layer local`", key=DENYLIST_KEY)
+    if raw := os.environ.get(DENYLIST_ENV, ""):
+        return Path(raw), declared is not None
+    if declared is None:
+        return Path.home() / ".config" / "quenching" / "denylist.txt", False
+    return _declared_path(root, declared), True
 
 
-def load_denylist(path: Path) -> dict[str, re.Pattern[str]]:
-    """One regex per line; blank lines and `#` comments are ignored."""
+def _declared_path(root: str, declared: dict) -> Path:
+    if declared.get("unparseable"):
+        raise DenylistRefused(
+            "leak-denylist-invalid", f"{declared['path']} cites `{DENYLIST_KEY}` and is not valid "
+            "JSON, so the denylist it names is unknown; fix the file", key=DENYLIST_KEY)
+    value = declared["value"]
+    path = os.path.expanduser(value) if isinstance(value, str) else ""
+    if not os.path.isabs(path):
+        raise DenylistRefused(
+            "leak-denylist-invalid", f"`{DENYLIST_KEY}` in {declared['path']} must be an absolute "
+            "path or start with `~`", key=DENYLIST_KEY)
+    if _committable(root, path):
+        raise DenylistRefused(
+            "leak-denylist-inside", f"`{DENYLIST_KEY}` in {declared['path']} names a file inside "
+            "the repository that git does not ignore, so a commit could publish the list; keep it "
+            "outside the repository", key=DENYLIST_KEY)
+    return Path(path)
+
+
+def _committable(root: str, path: str) -> bool:
+    """Whether `path` is in a checkout of the repository and git does not ignore it. Only a path
+    inside one costs a process."""
+    # Deferred: only a declared list needs it.
+    from quenching.common.checkouts import _checkout_root, belongs_to, primary_twin
+    real = os.path.realpath(path)
+    inner = _checkout_root(os.path.dirname(real))
+    linked = inner and os.path.isfile(os.path.join(inner, ".git")) and belongs_to(inner, root)
+    # The innermost checkout first: the primary ignores the folder its linked worktrees live in.
+    for start in (inner if linked else None, root, primary_twin(root)):
+        top = _checkout_root(start) if start else None
+        if top and os.path.normcase(real).startswith(os.path.normcase(top) + os.sep):
+            # A hook exports the location of its own repository; the question is about `top`.
+            env = {k: v for k, v in os.environ.items() if k not in GIT_LOCATION_ENV}
+            return subprocess.run(["git", "check-ignore", "-q", "--", real], cwd=top, env=env,
+                                  capture_output=True).returncode != 0
+    return False
+
+
+def denylist_path(root: str | None = None) -> Path:
+    return denylist_source(root)[0]
+
+
+def load_denylist(path: Path, declared_in: str | None = None) -> dict[str, re.Pattern[str]]:
+    """One regex per line; blank lines and `#` comments are ignored. A file that cannot be read or
+    compiled raises `DenylistRefused`, naming the line by its number alone. With `declared_in`,
+    the file that declares the list, one that would judge nothing in silence raises too: a NUL
+    byte (UTF-16 with no mark reads as terms that never match) or no term at all."""
     patterns: dict[str, re.Pattern[str]] = {}
-    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    try:
+        text = path.read_text(encoding="utf-8-sig")     # a BOM would hide the first term
+    except (OSError, UnicodeDecodeError) as exc:
+        raise DenylistRefused(
+            "leak-denylist-unreadable", f"the denylist at {path} cannot be read "
+            f"({type(exc).__name__}); fix the file or its permissions", path=str(path)) from None
+    if declared_in and "\0" in text:
+        raise DenylistRefused(
+            "leak-denylist-unreadable", f"the denylist at {path} holds a NUL byte, so it is not "
+            "UTF-8 text and its terms would match nothing; save it as UTF-8", path=str(path))
+    for number, raw in enumerate(text.splitlines(), start=1):
         line = raw.strip()
         if line and not line.startswith("#"):
-            patterns[f"denylist:{number}"] = re.compile(line, re.IGNORECASE)
+            try:
+                patterns[f"denylist:{number}"] = re.compile(line, re.IGNORECASE)
+            except re.error:
+                raise DenylistRefused(
+                    "leak-denylist-unreadable", f"line {number} of the denylist at {path} is not a "
+                    "valid regular expression; fix it", path=str(path)) from None
+    if declared_in and not patterns:
+        raise DenylistRefused(
+            "leak-denylist-unreadable", f"the denylist at {path} has no term, so it would protect "
+            f"nothing; add one (one regex per line), or remove `{DENYLIST_KEY}` from {declared_in}",
+            path=str(path))
     return patterns
+
+
+def denylist_patterns(root: str | None = None, *, required: bool = False) -> dict[str, re.Pattern[str]]:
+    """The private list in force; {} when it is absent and nobody requires it. `DenylistMissing`
+    when the caller or the repository's own declaration does."""
+    path, declared = denylist_source(root)
+    if path.is_file():
+        return load_denylist(path, denylist_declaration(root)["path"] if declared else None)
+    if required or declared:
+        raise DenylistMissing(path, declared)
+    return {}
 
 
 def _home() -> str:
@@ -184,18 +294,12 @@ def path_patterns() -> dict[str, re.Pattern[str]]:
     }
 
 
-def patterns(*, generic_only: bool = False, require_denylist: bool = True) -> dict[str, re.Pattern[str]]:
-    """The patterns a scan applies. Raises `DenylistMissing` when the denylist is required and
-    absent; `generic_only` skips it entirely."""
+def patterns(root: str | None = None, *, generic_only: bool = False,
+             require_denylist: bool = True) -> dict[str, re.Pattern[str]]:
+    """The patterns a scan of the repository at `root` applies. Raises `DenylistRefused` when the
+    denylist is required and cannot be applied; `generic_only` skips it entirely."""
     found = dict(GENERIC_PATTERNS) | path_patterns()
-    if generic_only:
-        return found
-    path = denylist_path()
-    if path.is_file():
-        return found | load_denylist(path)
-    if require_denylist:
-        raise DenylistMissing(path)
-    return found
+    return found if generic_only else found | denylist_patterns(root, required=require_denylist)
 
 
 def scan_text(where: str, text: str, pats: dict[str, re.Pattern[str]]) -> list[Finding]:
@@ -222,6 +326,12 @@ def _masked(line: str, pats: dict[str, re.Pattern[str]]) -> str:
         cursor = end
     out.append(line[cursor:])
     return "".join(out)
+
+
+def masked_name(text: str, pats: dict[str, re.Pattern[str]]) -> str:
+    """`text`, a store path or a commit subject, with every match masked, each name in it judged
+    on its own too: a pattern anchored to a whole name does not match inside a path."""
+    return "".join(_masked(part, pats) for part in re.split(r"([ /])", _masked(text, pats)))
 
 
 def normalize_paths(text: str, root: str | None = None) -> str:
@@ -330,13 +440,14 @@ def shown_error(text: str) -> str:
 def guard_text(text: str, root: str | None = None,
                previous: str | None = None) -> tuple[str, list[Finding]]:
     """The specs store guard: normalize the paths, then scan what is left with the generic
-    patterns, the path patterns and — when it exists — the denylist.
+    patterns, the path patterns and — when it exists or the repository declares it — the
+    denylist.
 
     With the `previous` document, only the lines it does not already hold are judged, the
     model `pre-push` follows: a legacy spec that predates the gate stays writable, and what a
     write adds is still refused."""
     clean = normalize_paths(text, root)
-    findings = scan_text("spec", clean, patterns(require_denylist=False))
+    findings = scan_text("spec", clean, patterns(root, require_denylist=False))
     if previous is not None and findings:
         held = set(normalize_paths(previous, root).splitlines())
         lines = clean.splitlines()
@@ -356,11 +467,87 @@ def store_refusal(findings: list[Finding]) -> dict:
     }
 
 
+def unwritten(refused: DenylistRefused) -> dict:
+    """The refusal of a store write whose denylist cannot be applied."""
+    return {**refused.err, "message": f"{refused.err['message']} — nothing was written"}
+
+
+def declared_denylist(root: str) -> dict[str, re.Pattern[str]]:
+    """The list the repository at `root` declares; {} for one that declares none, whose sync judges
+    nothing again."""
+    return denylist_patterns(root) if denylist_declaration(root) else {}
+
+
+def pending_findings(path: str, text: str, held: set[str],
+                     pats: dict[str, re.Pattern[str]]) -> list[Finding]:
+    """The hits of `text`, waiting to be sent to `path`, on lines the remote does not hold yet."""
+    lines = text.splitlines()
+    return [f for f in scan_text(masked_name(path, pats), text, pats)
+            if lines[f.line - 1] not in held]
+
+
+def name_findings(path: str, pats: dict[str, re.Pattern[str]]) -> list[Finding]:
+    """The hits of the last segment of `path`, the name a person chose, at line 0."""
+    shown = masked_name(path, pats)
+    name = path.rsplit("/", 1)[-1]
+    return [Finding(shown, 0, label, _masked(name, pats)[:EXCERPT_CHARS])
+            for label, pattern in pats.items() if pattern.search(name)]
+
+
+def guard_store_name(path: str, root: str | None, refusal: type[Exception]) -> None:
+    """Refuse a store path whose name matches the gate, by the patterns a text is judged with.
+    The answer carries the name masked."""
+    try:
+        findings = name_findings(path, patterns(root, require_denylist=False))
+    except DenylistRefused as refused:
+        raise refusal(unwritten(refused)) from None
+    if findings:
+        raise refusal({
+            "code": "sp-leak", "exit": 2, "findings": [f.as_dict() for f in findings],
+            "message": f"the name `{findings[0].excerpt}` matches the leak gate "
+                       f"([{findings[0].label}]); choose another name — nothing was written"})
+
+
+def pending_refusal(findings: list[Finding], specs: list[int], *, loose_artifact: bool = False,
+                    loose_note: bool = False, ref: str = "", listed: str = "") -> dict:
+    """The refusal of a store sync whose pending writes match the declared denylist, with what
+    takes each kind out: a spec's writes, an artifact of no spec, a note on no spec. `listed` is
+    what the drop would delete, one line each."""
+    first = findings[0]
+    spot = f"at line {first.line} of {first.where}" if first.line else \
+        f"in the name of {first.where}"
+    ways = []
+    if specs:
+        drop = shell_line(["cq", "specs", "push", *(w for s in specs for w in ("--drop", str(s)))])
+        ways.append(f"`{drop}` discards every unsent write of the spec, its notes included")
+    if loose_artifact:
+        names = shell_line(["cq", "specs", "artifact", "list"])
+        remove = shell_line(["cq", "specs", "artifact", "rm"])
+        ways.append(f"`{remove} --name <name>` removes an artifact of no spec (`{names}` names "
+                    "it)")
+    if loose_note:
+        ways.append("no command discards a note on a milestone, project, objective or step: "
+                    "whoever keeps the list narrows the term, or deletes the local ref "
+                    f"`{ref}`, which loses EVERY unsent write of this clone")
+    return {
+        "code": "sp-leak", "exit": 2, "specs": specs,
+        "findings": [f.as_dict() for f in findings],
+        "message": f"a pending write matches the denylist ([{first.label}] {spot}"
+                   f"{f' and {len(findings) - 1} more' if len(findings) > 1 else ''}); "
+                   "nothing was sent and every write stays pending — "
+                   + "; ".join(["take the term out and write again", *ways])
+                   + (f". Save each text before a drop, which deletes:{listed}" if listed else ""),
+    }
+
+
 def guard_store_write(text: str, root: str | None, previous: str | None,
                       refusal: type[Exception]) -> str:
     """The text a store write may land, or `refusal(store_refusal(...))` raised before anything
     is written — `refusal` is the caller's own exception type, so this module needs no backend."""
-    clean, findings = guard_text(text, root, previous)
+    try:
+        clean, findings = guard_text(text, root, previous)
+    except DenylistRefused as refused:
+        raise refusal(unwritten(refused)) from None
     if findings:
         raise refusal(store_refusal(findings))
     if clean != text:
@@ -387,11 +574,17 @@ def scan_staged(root: str, pats: dict[str, re.Pattern[str]]) -> list[Finding]:
     email = subprocess.run(["git", "config", "user.email"], cwd=root, capture_output=True,
                            text=True, encoding="utf-8", errors="replace").stdout
     findings = scan_text("git config user.email", email, pats)
-    for path in _git(root, "diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z").split("\0"):
-        if not path:
+    staged = _git(root, "diff", "--cached", "--raw", "--no-renames", "--diff-filter=ACMRT",
+                  "-z").split("\0")
+    for meta, path in zip(staged[::2], staged[1::2]):
+        if meta.split()[1] == "160000":  # a gitlink names a commit: no content to read
             continue
-        blob = subprocess.run(["git", "show", f":{path}"], cwd=root, check=True,
-                              capture_output=True).stdout
+        shown = subprocess.run(["git", "show", f":{path}"], cwd=root, capture_output=True)
+        if shown.returncode:
+            raise subprocess.CalledProcessError(
+                shown.returncode, shown.args,
+                stderr=shown.stderr.decode("utf-8", errors="replace"))
+        blob = shown.stdout
         if not _is_binary(blob):
             findings.extend(scan_text(path, blob.decode("utf-8", errors="replace"), pats))
     return findings

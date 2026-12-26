@@ -23,17 +23,13 @@ import json
 import os
 import sys
 
+from quenching.common.git import GIT_LOCATION_ENV
 from quenching.common.output import OK
 from quenching.common.version import VERSION
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MAX_CHARS = 60_000
 NOT_FOUND, BAD_PARAMS = -32002, -32602
-# The variables by which git takes a repository, index or work tree over the directory it runs in.
-# A hook or a parent process leaks them into the server, where they would beat a call's `root`.
-GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
-                    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
-                    "GIT_PREFIX", "GIT_IMPLICIT_WORK_TREE")
 
 
 class ToolArgs(ValueError):

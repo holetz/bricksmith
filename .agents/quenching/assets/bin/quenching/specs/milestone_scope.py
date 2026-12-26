@@ -247,4 +247,19 @@ def load_scope(backend, cfg: dict, wanted: str | None = None) -> ScopeIndex | No
     caller asks for one: a repository without milestones pays no read."""
     if not cfg.get("milestones") and wanted is None:
         return None
-    return ScopeIndex(read_infos(backend), cfg)
+    return store_index(backend, read_infos(backend), cfg)
+
+
+def content_key(infos) -> tuple | None:
+    """What names the content of the documents `infos`, or None when one of them was not read from
+    a store that names it."""
+    key = tuple((i.get("id"), i.get("phase"), i.get("_git_blob")) for i in infos)
+    return key if all(blob for *_, blob in key) else None
+
+
+def store_index(backend, infos: dict[str, dict], cfg: dict) -> ScopeIndex:
+    """The `ScopeIndex` of the whole store, `infos` being every document of it. A long-lived reader
+    walks each milestone once per content (`SpecBackend.kept`), however many verbs ask."""
+    content = content_key(infos.values())
+    declared = tuple(m["id"] for m in cfg.get("milestones") or [])
+    return backend.kept("scope", content and (content, declared), lambda: ScopeIndex(infos, cfg))

@@ -2,6 +2,8 @@
 
 What `.agents/quenching.json` recognises (`.claude/quenching.json` is read as legacy while it exists): the root metadata and namespaced declarations `specs_read(verb="config")` reads, their defaults and the refusals a malformed value earns. Specs live on the `quenching` branch; the file selects that store and configures the tracker card and, for deprecated tracker backends, transport and placement. Other namespaces are read by their owning front.
 
+The file is the nearest one at or above the working directory, up to the top of its git repository; a linked worktree inside the checkout, or a submodule, without one uses the repository it belongs to, while a worktree beside the checkout reads only its own copy of the file. A repository without one, nested inside an unrelated repository that has one, is refused by the spec store (`sp-store-nested-repository`, exit 2, naming both): declare the file in it, or pass `--root`.
+
 ## Contents
 
 `components_read(verb="read", path=<this file>)` returns the heading index; `sections=[…]` addresses one.
@@ -34,6 +36,7 @@ What `.agents/quenching.json` recognises (`.claude/quenching.json` is read as le
 | `shared.cache` | `{rebuildLimitUsd: number ≥ 0, warnMinutes: integer ≥ 1, ttlMinutes: auto \| 5 \| 60, costStyle: dollars \| times, autoCompactMinutes: integer ≥ 0, autoCompactMinTokens: integer ≥ 0}` — a bad leaf falls back to its default and is named in `warnings` | `{rebuildLimitUsd: 0.5, warnMinutes: 15, ttlMinutes: auto, costStyle: dollars, autoCompactMinutes: 0, autoCompactMinTokens: 100000}`, leaf by leaf; a long chat is `shared.contextBudgets.main` | the `quenching-cache` plugin's bar above the prompt, through `config_read(verb="show", effective=true)`; `autoCompactMinutes` > 0 (OpenCode only) compacts an idle chat that many minutes before its 1-hour cache expires, once its prefix holds `autoCompactMinTokens` |
 | `shared.quota` | `{warnPercent: integer 1–100, dangerPercent: integer 1–100, intervalSeconds: integer ≥ 60, showSonnet: boolean}` — a bad leaf falls back to its default in the plugin | `{warnPercent: 70, dangerPercent: 90, intervalSeconds: 300, showSonnet: true}`, leaf by leaf | the `quenching-quota` OpenCode plugin's 5-hour and weekly band, through `config_read(verb="show", effective=true)` |
 | `shared.gitIdentity` | `{allowedEmails: [address or fnmatch pattern, …]}` | none — nothing is judged | the identity gate (`git_write(verb="commit")`), failing closed on a malformed value |
+| `shared.denylistFile` | an absolute path, or one starting with `~`, to a file outside the repository: one case-insensitive regex per line — a private key: local or user layer only | none — `~/.config/quenching/denylist.txt` when it exists | the spec store's writes and sync, and `security_read(verb="leak")`; `$QUENCHING_DENYLIST_FILE` wins over it. Declared and missing or unreadable, or declared in the versioned file, it refuses (exit 2) |
 | `shared.portal.brand` | `{logo: a repo-relative SVG or PNG path of up to 256 KB, name: a string, accent: "#rrggbb"}` — project keys | none — the project folder as text and the default blue | `cq portal serve` (`/brand/logo`, `/brand/brand.css`); `cq doctor` says why a declared value is refused; see `/docs/standards/architecture/specs-portal.md` |
 | `shared.workspace.vscode` | `true` · `false` | `false` — no client file is written without the key | `cq deploy` seeds `.vscode/settings.json` and `.vscode/tasks.json` and `cq doctor` reports both; repository document only |
 | `shared.mcp` | `{mount: "all"\|"specs", command: [strings], cliFallback: boolean}` | none — the whole MCP server (`all`, `cq mcp`) is registered with a resolved direct Python prefix, and the grants drop each `Bash(cq …)` an MCP tool replaces unless `cliFallback: true` | `cq deploy`, from the repository document only |
@@ -72,7 +75,7 @@ What `.agents/quenching.json` recognises (`.claude/quenching.json` is read as le
 
 `specs.azureStates` is the one key whose absence is a refusal rather than a default: a guessed state mapping would read every archived spec as active.
 
-`shared.gitConventions` is read by the `git` pillar and sits in `shared` because the pillar runs inside every front's build loop. Its malformed shapes earn `sp-config-unknown-git-convention` (a sub-key outside the five) and `sp-config-bad-git-convention` (a value that cannot direct anything).
+`shared.gitConventions` is read by the `git` pillar and sits in `shared` because the pillar runs inside every front's build loop. `git_read(verb="conventions")` reports its malformed shapes as `configUnknown` (a sub-key outside the five) and `configBad` (a value that cannot direct anything).
 
 Root-level front-owned keys such as `opsRoot`, `router`, `proofRoot`, `layers`, `hooks` and
 `worktreeSetup` are legacy flat declarations. A flat or mixed document is refused with
@@ -96,11 +99,13 @@ git through `.git/info/exclude`. Each key carries a **scope** in the registry
 | --- | --- | --- |
 | `machine` | wins over every file | `shared.worktreeSlots` (but `setupIdempotent`), `shared.workHost`, `shared.contextBudgets`, `shared.cache.ttlMinutes`, `shared.cache.autoCompactMinutes`, `shared.quota.intervalSeconds` |
 | `either` | fills a key the project leaves out; the project wins | `shared.autonomy`, `shared.components`, the rest of `shared.cache`, the rest of `shared.quota`, `shared.okfValidate`, `shared.evalGrader`, `shared.evalHostFallback` |
+| `private` | the first of: the local layer, the primary checkout's local layer (from a linked worktree), the user layer; the versioned file is refused | `shared.denylistFile` |
 | `project` | ignored and named in `localConfig.ignored` | everything else — the team's contract |
 
 `config_write(verb="set", key=<key>, value=<value>, layer="project|local")` and `unset <key> --layer …`
 are the only writers: each validates the value against the registry, refuses a `project` key in
-the local layer (`cq-config-scope-project`), keeps every other key and its order, and adds the
+the local layer (`cq-config-scope-project`) and a `private` one in the project layer
+(`cq-config-scope-private`), keeps every other key and its order, and adds the
 local file to `.git/info/exclude` on its first write. `config_read(verb="show", effective=true)`
 names the layer each value came from, `local` included.
 

@@ -1,7 +1,7 @@
 # /quenching-git pr-create — step 1, confirm the route exists, and resolve the base
 
 ```text
-specs_read(verb="config")
+specs_read(verb="config", fields=["provider"])
 components_read(verb="read", path=".agents/quenching/references/git/conventions.md", sections=["§The declared-directive layer"])
 git_read(verb="conventions")   # `config.prTitle`, `config.prBody`
 git_read(verb="state")   # `remotes`: every remote and its URL

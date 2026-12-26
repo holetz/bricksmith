@@ -5,14 +5,6 @@
 Delivery finding codes, their disposition bands and the pipeline-specific closure shapes. The common axis is defined in
 [`front-align/mold.md`](.agents/quenching/references/front-align/mold.md) §Disposition bands.
 
-## Mechanical findings
-
-A mechanical finding closes when the source and generated artifact make the same answer.
-
-| Code | Closure |
-| --- | --- |
-| `delivery-generated-stale` | Regenerate the owned workflow or release artifact from its deterministic source, then rerun `delivery_read(verb="doctor")`. |
-
 ## Structural findings
 
 Structural findings describe a pipeline relationship that is statically decidable and has a
@@ -50,11 +42,10 @@ an adapter or an evidence-backed equivalent is available.
 
 ## The complete mapping
 
-Each delivery finding has one and only one disposition:
+Each delivery finding has one and only one disposition; delivery has no mechanical finding today:
 
 | Band | Codes |
 | --- | --- |
-| Mechanical | `delivery-generated-stale` |
 | Structural | `delivery-trigger-unreachable`, `delivery-stage-unreachable`, `delivery-checkout-missing`, `delivery-setup-missing`, `delivery-runtime-drift`, `delivery-release-unreachable` |
 | Judgement | `delivery-provider-policy`, `delivery-environment-policy`, `delivery-publish-scope`, `delivery-permission-policy` |
 

@@ -60,15 +60,26 @@ def read_repository(root: str) -> dict | None:
     return repository_document(root)[0]
 
 
+def blocked_node(document: dict, key: str) -> str | None:
+    """The dotted path of the first node on `key`'s way that exists and is not an object."""
+    parts = key.split(".")
+    node = document
+    for depth, part in enumerate(parts[:-1], 1):
+        if part not in node:
+            return None
+        node = node[part]
+        if not isinstance(node, dict):
+            return ".".join(parts[:depth])
+    return None
+
+
 def set_leaf(document: dict, key: str, value) -> object:
     """Set `key` (dotted) in `document` in place, creating the blocks on its path; every other
     key keeps its place. Returns the previous value (None when absent)."""
     parts = key.split(".")
     node = document
     for part in parts[:-1]:
-        if not isinstance(node.get(part), dict):
-            node[part] = {}
-        node = node[part]
+        node = node.setdefault(part, {})
     previous = node.get(parts[-1])
     node[parts[-1]] = value
     return previous

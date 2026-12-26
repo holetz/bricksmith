@@ -88,11 +88,9 @@ def _leak(args: argparse.Namespace, root: str, as_json: bool) -> int:
         return refuse({"code": "leak-mode-missing",
                        "message": f"`leak` needs --staged or --all; {PRE_PUSH_BY_CLI}"}, as_json)
     try:
-        pats = leak.patterns(generic_only=args.generic_only)
-    except leak.DenylistMissing as missing:
-        return refuse({"code": "leak-denylist-missing", "path": str(missing.path),
-                       "message": f"{missing}; create it (one regex per line), set "
-                                  f"{leak.DENYLIST_ENV}, or pass --generic-only"}, as_json)
+        pats = leak.patterns(root, generic_only=args.generic_only)
+    except leak.DenylistRefused as refused:
+        return refuse(refused.err, as_json)
     try:
         allow = identity.load_allowlist(root)
     except identity.AllowlistInvalid as invalid:

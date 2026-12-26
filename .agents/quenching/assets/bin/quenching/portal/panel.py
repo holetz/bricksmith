@@ -149,12 +149,18 @@ class Action:
     """One named write of a panel: what runs on the JSON body and the role-policy action it is.
 
     An empty `action` is a write the role policy does not cover (configuration, deploy): the token, the Origin and
-    `--read-only` still guard it."""
+    `--read-only` still guard it.
+
+    `also` names the further actions the write itself checks, so the reads can say the person may not (`denied`)."""
 
     run: Run
     action: str = "capture"
+    also: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        for extra in self.also:
+            if extra not in ACTIONS:
+                raise ValueError(f"a write's further action must be one of {', '.join(ACTIONS)}, not {extra!r}")
         if self.action and self.action not in ACTIONS:
             raise ValueError(f"a write's action must be empty or one of {', '.join(ACTIONS)}, not {self.action!r}")
 

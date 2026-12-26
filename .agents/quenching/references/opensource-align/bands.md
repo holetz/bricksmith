@@ -48,7 +48,7 @@ closing action, and writes nothing.
 | --- | --- | --- | --- |
 | `os-license-missing` | `error` | SPDX id, year, holders | Apply `license` with `spdx`; `MIT` takes `year` and `holders`, `Apache-2.0` none. |
 | `os-governance-missing` | `error` | maintainers and decision process | Apply `governance` with the declared `maintainers`. |
-| `os-codeowners-missing` | `info` | code owners | Apply `codeowners` with the declared `owners`. |
+| `os-codeowners-missing` | `info` | code owners | Apply `codeowners` with the declared `owners`. A file GitHub already reads (`.github/`, root or `docs/`) counts as present; `apply` refuses it for this and the other community files. |
 | `os-citation-missing` | `info` | project, authors, repository, SPDX id | Apply `citation` with those four values. |
 | `os-funding-missing` | `info` | funding account | Apply `funding` with the declared `github_sponsors`. |
 | `os-reuse-missing` | `info` | per-file licensing | Report only: REUSE needs a header or sidecar per file, which no template writes. |

@@ -24,7 +24,7 @@ missing, ambiguous, mismatched or unauthenticated route.
 For the initial facts, use the bundled `cq` route and the local git identity:
 
 ```text
-specs_read(verb="config")
+specs_read(verb="config", fields=["backend", "provider"])
 git_read(verb="state")   # `remotes`: the `origin` URL, without the credential it may embed
 ```
 

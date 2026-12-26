@@ -4,7 +4,7 @@ Take a slot; a failure is reported verbatim and nothing is stamped. **The branch
 remote base**, because a PR merged through `gh` moves no local ref and the local `<base>` may miss
 the dependency the run waited on:
 ```text
-git_write(verb="worktree_acquire", branch=<branch>, base=<base>, spec=<id>, session=<session>)   # spec= only with an ID and no `branch` record yet
+git_write(verb="worktree_acquire", branch=<branch>, base=<base>, spec=<id>, session=<session>)   # spec= whenever step 2 gave an ID, a recorded branch included
 ```
 The MCP server does not inherit the session id: pass `session=` with `$OPENCODE_SESSION_ID` or `$CLAUDE_CODE_SESSION_ID` read from the shell, or the lock names `-` and the payload carries `sessionWarning` (the primary-checkout guard is inert for that slot).
 `acquire` locks a free clean slot (`git worktree lock` is the mutex, its reason naming spec,
@@ -24,7 +24,8 @@ base, so ask the human for the right one. The payload's `path`
 is the worktree from here on. `add` (`--path <path>` instead of a slot) cuts a one-off worktree
 only when the human asks for one by path.
 With an ID from step 2, pass `--spec`: the verb refuses (exit 2, nothing cut) a spec that does not
-exist or does not own `<branch>`, and after the cut stamps the `branch:` record itself
+exist or does not own `<branch>`, and after the cut stamps the `branch:` record itself, leaving one
+that already names `<branch>` as it is
 (`branchRecord` in the payload; a failed stamp is exit 1 and leaves the worktree). The verb fetches `origin <base>`, switches the slot to `<branch>` — an existing one, or one cut from
 the fetched tip resolved to a commit — so
 the branch has no upstream and a push without an explicit destination never targets the base —

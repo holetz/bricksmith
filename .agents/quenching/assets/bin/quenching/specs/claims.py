@@ -33,7 +33,7 @@ SKEW = datetime.timedelta(minutes=2)
 # How long a snapshot is reused: one command reads several times in milliseconds, while a
 # long-lived process (the MCP server) must not freeze the leases and their `at` for its lifetime.
 SNAPSHOT_TTL = 5.0
-# What a listing that only marks reservations accepts: the portal polls `list --full` every 30 s.
+# What a listing that only marks reservations accepts (`list --full`, the MCP's included).
 LIST_TTL = 120.0
 # The lease travels to the remote: its commit never carries the user's identity. The allowlist
 # exempts this one address on the claims namespace (`common/identity.py`).
@@ -294,7 +294,7 @@ _SNAPSHOTS: dict[tuple[str, str], dict] = {}
 _TAKEN: dict[tuple[str, str], float] = {}  # monotonic instant each snapshot was stored
 
 
-# Roots whose snapshot a background thread renews (`keep`), with the write generation seen then.
+# Roots whose snapshot only `refresh` renews (`keep`), with the write generation seen then.
 _KEPT: dict[tuple[str, str], int] = {}
 _GENERATION = 0  # claim writes of this process
 

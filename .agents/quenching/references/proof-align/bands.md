@@ -8,7 +8,9 @@ measurement, floor, CI and order-specific closures. The common axis is defined i
 
 ## Mechanical findings
 
-The proof align has no mechanical finding.
+| Code | Closure |
+| --- | --- |
+| `pf-readme-stale` | `proof_write(verb="readme", write=true)` |
 
 ## Structural findings
 
@@ -31,6 +33,7 @@ the target; the command named in the table is a hand-off for the owner.
 
 | Code | Evidence to report | Closing command to name |
 | --- | --- | --- |
+| `pf-readme-invalid` | The README path and why it cannot be read. | The target owner's repair, then `proof_write(verb="readme", write=true)`. |
 | `pf-unlayered` | Test modules outside every declared layer, with their paths and counts. | The target owner's layer declaration, then `/quenching-components layer-new` for each new layer. |
 | `pf-empty-layer` | The declared layer, its reach, budget, and absence of collected tests. | The target owner's layer or test change, or `/quenching-components layer-new` when the layer is being reminted. |
 | `pf-unmeasured-surface` | Each product surface outside measured roots or exclusions, with the consequence for the coverage number. | The target owner's reviewed measurement or exclusion change, then `/quenching-align proof`. |
@@ -64,13 +67,13 @@ rest of the report reduce to the gate findings.
 
 ## The complete mapping
 
-The fifteen codes have one and only one disposition:
+Each code has one and only one disposition:
 
 | Band | Codes |
 | --- | --- |
-| Mechanical | none — no proof artifact has a deterministic repair in this contract |
+| Mechanical | `pf-readme-stale` |
 | Structural | `pf-unmarked`, `pf-stop-first`, `pf-loose-fixture`, `pf-fat-conftest`, `pf-no-floor`, `pf-order-unproven` when its non-blocking condition is met |
-| Judgement | `pf-unlayered`, `pf-empty-layer`, `pf-unmeasured-surface`, `pf-no-ci`, `pf-untested-entrypoint`, `pf-cost-undeclared`, `pf-temp-shared`, `pf-scope-wide`, `pf-task-wide`, and `pf-order-unproven` when its structural condition is not met |
+| Judgement | `pf-readme-invalid`, `pf-unlayered`, `pf-empty-layer`, `pf-unmeasured-surface`, `pf-no-ci`, `pf-untested-entrypoint`, `pf-cost-undeclared`, `pf-temp-shared`, `pf-scope-wide`, `pf-task-wide`, and `pf-order-unproven` when its structural condition is not met |
 
 <!-- rationale -->
 

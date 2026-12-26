@@ -7,14 +7,40 @@ references, agents or configuration.
 """
 from __future__ import annotations
 
+import glob
 import json
 import os
+from pathlib import Path
+
+from quenching.common.links import _is_link
 
 MANIFEST = os.path.join(".agents", ".quenching-deploy.json")
 PAYLOAD = os.path.join(".agents", "quenching")
 SKILLS = os.path.join(".agents", "skills")
 # Beside the payload's `cq` while a deploy writes: a stale MCP server starts no child then.
 DEPLOYING = ".deploying"
+
+
+#: What Python compiles and rewrites on its own, so a recorded one is never anyone's edit.
+COMPILED = (".pyc", ".pyo")
+
+
+def is_bytecode(path: Path) -> bool:
+    """Python bytecode: never a skill's content, nor anything the deploy or the bridge copies."""
+    return "__pycache__" in path.parts or path.suffix in COMPILED
+
+
+def drop_bytecode(source: Path) -> None:
+    """Remove the bytecode Python wrote for a generated `.py` that just left: it is no one's file
+    any more and would keep its folder from emptying. A linked `__pycache__` itself stays."""
+    cache = source.parent / "__pycache__"
+    if source.suffix != ".py":
+        return
+    for stale in cache.glob(f"{glob.escape(source.stem)}.*.pyc"):
+        if stale.is_file() or stale.is_symlink():  # a folder so named is not bytecode
+            stale.unlink()
+    if not _is_link(str(cache)) and cache.is_dir() and not any(cache.iterdir()):
+        cache.rmdir()
 
 
 def manifest_path(root: str) -> str:

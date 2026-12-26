@@ -2,7 +2,7 @@
 
 **The conducting spec**: `spec:<id>` of the input; else the `window.spec` of
 `git_read(verb="window_show")` under the integration flow; else the open spec titled
-`Release <YYYY-MM-DD> — <n>` (`specs_read(verb="list")`), asked when there are several; else none.
+`Release <YYYY-MM-DD> — <n>` (`specs_read(verb="list", limit=200)`, all pages); ask if several.
 
 ```text
 git_read(verb="release_status", spec=<id>, remote="<remote>")   # no spec= when there is none

@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from quenching.controls.evaluate import community_file
 from quenching.opensource.aggregate import TEMPLATES, load_sources
 
 
@@ -53,9 +54,10 @@ def apply(root: str, artifact: str, values: dict[str, str], dry_run: bool = Fals
     for key, token in placeholders.items():
         content = content.replace(token.encode("utf-8"), values[key].encode("utf-8"))
     target = os.path.join(root, entry["target"])
-    if os.path.lexists(target):
-        raise Refusal("os-target-exists", f"{entry['target']} already exists; apply never overwrites",
-                      target=entry["target"])
+    existing = entry["target"] if os.path.lexists(target) else community_file(root, artifact)
+    if existing:
+        raise Refusal("os-target-exists", f"{existing} already exists; apply never overwrites or shadows it",
+                      target=existing)
     if not dry_run:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         with open(target, "xb") as handle:
