@@ -44,6 +44,7 @@ tenant_id = "t"
 client_id = "c"
 client_secret_env = "BI_TEST"
 """
+WORKSPACE = '[portal]\nprofile = "free"\nwarehouse = "w"\n'
 PROVIDER = '[ai.providers.a]\nkind = "openai"\nbase_url = "http://x"\nmodel = "m"\n'
 #: The program is one no machine has, so no test starts a real one.
 CLI = '[ai.providers.sub]\nkind = "claude-cli"\nexecutable = "no-such-program-here"\n'
@@ -197,7 +198,7 @@ def test_a_secret_in_a_setting_leaves_the_server_nowhere(
 ) -> None:
     caplog.set_level(logging.INFO)
     if "[portal]\n" not in text:
-        text = f'[portal]\nprofile = "free"\nwarehouse = "w"\n{text}'
+        text = WORKSPACE + text
     app = _portal(secrets_machine, text)
     portal, chat = app.state.portal, app.state.assistant
     portal.local = Identity("ana@example.com", "viewer")
@@ -343,7 +344,7 @@ def test_the_monitoring_api_repeats_no_value_of_the_environment(
 def test_a_wrong_setting_of_a_provider_is_told_by_the_provider_and_the_key(
     secrets_machine: Path, text: str, key: str, said: str, value: str
 ) -> None:
-    app = _portal(secrets_machine, _set(text, key, json.dumps(value)))
+    app = _portal(secrets_machine, WORKSPACE + _set(text, key, json.dumps(value)))
     app.state.portal.local = Identity("bo@example.com", "approver")
     with TestClient(app, base_url="http://testserver", cookies={COOKIE: TOKEN}) as client:
         asked = client.post("/api/panels/genie/suggest", json=BODIES["genie/suggest"], headers=SAME)
@@ -360,7 +361,7 @@ def test_a_provider_that_does_not_answer_is_told_by_the_provider_and_the_key(
         raise TimeoutError
 
     monkeypatch.setattr("socket.create_connection", wait)
-    app = _portal(secrets_machine, _set(PROVIDER, "base_url", f'"http://{SECRET}.example/v1"'))
+    app = _portal(secrets_machine, WORKSPACE + _set(PROVIDER, "base_url", f'"http://{SECRET}.example/v1"'))
     app.state.portal.local = Identity("bo@example.com", "approver")
     with TestClient(app, base_url="http://testserver", cookies={COOKIE: TOKEN}) as client:
         asked = client.post("/api/panels/genie/suggest", json=BODIES["genie/suggest"], headers=SAME)
