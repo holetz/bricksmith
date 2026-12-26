@@ -462,29 +462,20 @@ def test_a_name_with_half_a_character_still_draws_the_overview_and_the_detail(
     assert session.console == []
 
 
-@pytest.mark.parametrize(
-    ("address", "title"),
-    [
-        ("/#/50%", None),
-        ("/#/model/50%", "50%"),
-        ("/#/model/50%25", "50%"),
-        ("/#/%E0%A4%A", None),
-        ("/#/model/%ED%A0%80", "%ED%A0%80"),
-    ],
-)
 def test_an_address_that_cannot_be_decoded_is_used_as_written_and_the_app_goes_on(
-    session: Session, harness: Harness, address: str, title: str | None
+    session: Session, harness: Harness
 ) -> None:
     page = session.page
     errors: list[str] = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    _open(session, harness, address)
-    if title is None:  # an address it does not know: the first monitor's overview
-        expect(page.locator("[data-test=status-card]")).to_have_count(2)
-    else:
-        expect(page.locator("[data-test=detail-title]")).to_have_text(title)
-    page.evaluate("location.hash = '#/stability/orders'")
-    expect(page.locator("[data-test=detail-title]")).to_have_text("orders")
-    page.evaluate("location.hash = '#/model/100%'")
-    expect(page.locator("[data-test=detail-title]")).to_have_text("100%")
+    title = page.locator("[data-test=detail-title]")
+    _open(session, harness, "/#/model/50%")
+    expect(title).to_have_text("50%")
+    for address, shown in (("#/50%", None), ("#/model/50%25", "50%"), ("#/%E0%A4%A", None),
+                           ("#/model/%ED%A0%80", "%ED%A0%80"), ("#/stability/orders", "orders")):  # fmt: skip
+        page.evaluate("(to) => { location.hash = to; }", address)
+        if shown is None:  # an address it does not know: the first monitor's overview
+            expect(page.locator("[data-test=status-card]")).to_have_count(2)
+        else:
+            expect(title).to_have_text(shown)
     assert errors == []

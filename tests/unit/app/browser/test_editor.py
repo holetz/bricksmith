@@ -566,37 +566,27 @@ def test_a_limits_value_a_read_did_not_reach_is_told_unknown_with_the_real_bound
     expect(form.locator("[data-test=editor-unknown]")).to_have_count(0)
 
 
-@pytest.mark.parametrize(
-    ("setting", "held", "proposed"),
-    [
-        (("limits", "psi"), "the default", "not judged"),
-        (("rule", "churn-psi"), "the default", "the default"),
-    ],
-    ids=["limits", "rule"],
-)
-def test_the_preview_and_the_card_of_a_null_value_say_what_it_does(
-    session: Session, harness: Harness, setting: tuple[str, str], held: str, proposed: str
-) -> None:
-    _seed(harness, "model", "churn", (*setting, None))
-    harness.settings.held[-1]["state"] = "proposed"
-    panel = _preview_json(session, harness, setting, "null")
-    for box in (
-        panel.locator("[data-test=preview-compare]"),
-        session.page.locator("[data-test=proposal-card] .compare"),
+def test_a_null_value_says_what_it_does_in_the_preview_and_on_the_card(session: Session, harness: Harness) -> None:
+    for setting in (("limits", "ks"), ("rule", "churn-psi")):  # removals in effect
+        _seed(harness, "model", "churn", (*setting, None))
+    for setting in (("limits", "psi"), ("rule", "churn-psi")):  # removals that wait
+        _seed(harness, "model", "churn", (*setting, None))
+        harness.settings.held[-1]["state"] = "proposed"
+    form = _open(session, harness, "model/churn")
+    cards = session.page.locator("[data-test=proposal-card] .compare")
+    expect(cards.filter(has_text="not judged")).to_have_text("In effectthe defaultProposednot judged")
+    expect(cards.filter(has_not_text="not judged")).to_have_text("In effectthe defaultProposedthe default")
+    form.locator("[data-test=editor-advanced]").click()
+    form.locator("[name=reason]").fill("review")
+    sides = session.page.locator("[data-test=preview-compare] > div")
+    for kind, key, held, proposed in (
+        ("limits", "psi", "the default", "not judged"),
+        ("limits", "ks", "not judged", "not judged"),
+        ("rule", "churn-psi", "the default", "the default"),
     ):
-        expect(box.locator("> div").first).to_have_text("In effect" + held)
-        expect(box.locator("> div").last).to_have_text("Proposed" + proposed)
-
-
-@pytest.mark.parametrize(
-    ("setting", "words"),
-    [(("limits", "psi"), "not judged"), (("rule", "churn-psi"), "the default")],
-    ids=["limits", "rule"],
-)
-def test_a_null_value_in_effect_says_what_it_does(
-    session: Session, harness: Harness, setting: tuple[str, str], words: str
-) -> None:
-    _seed(harness, "model", "churn", (*setting, None))
-    panel = _preview_json(session, harness, setting, "null")
-    for side in panel.locator("[data-test=preview-compare] > div").all():
-        expect(side).to_contain_text(words)
+        form.locator("[name=kind]").select_option(kind)
+        form.locator("[name=key]").fill(key)
+        form.locator("[name=body]").fill("null")
+        form.get_by_role("button", name="Preview").click()
+        expect(sides.first).to_have_text("In effect" + held)
+        expect(sides.last).to_have_text("Proposed" + proposed)
