@@ -276,14 +276,24 @@ waiting for approval come first, each with the value in effect beside the propos
 **Approve** and **Reject**; the server's refusal of the author (`403`) shows on the
 card. The history is a timeline.
 Reads need only `SELECT` on the table; `GET /api/settings?monitor=<monitor>&name=<entity>` returns the same lists.
-One read takes the newest 10,000 changes, of one entity on its tab and of every entity for an approval and for the
-portal's inbox. When the table holds more, the tab and the preview say from which date the changes were read (`cut` in
-`GET /api/settings`, `settings_cut` in the preview): an older change may still be in effect or waiting. For a value with
-nothing in effect among them, the card of a proposal, the preview and the form then say that nothing was found among the
-changes that were read, not that the default applies. The preview of a removal then says that the difference is not known,
-and every preview says when its alerts were replayed with the default persistence because none was found
-(`persistence_found`). An older proposal cannot be approved there, and the project portal
-counts it as not read. A run of a monitor reads the whole table.
+The table only grows, so its length does not decide what is found: the value in effect is asked as the newest applied or
+approved change of each parameter, a waiting proposal as one that no approval or rejection names, and an approval asks for
+its proposal by id. The history lists the newest 200 changes, and past them says from which date (`history_cut` in
+`GET /api/settings`). The first two reads keep a bound of 10,000 rows: that many parameters in effect of one entity, or
+that many proposals waiting. Past it the tab and the preview say from which date the changes were read (`cut`, with
+`effective_cut` and `pending_cut` for each list; `settings_cut` in the preview): an older change may still be in effect or
+waiting. For a value with nothing in effect among them, the card of a proposal, the preview and the form then say that
+nothing was found among the changes that were read, not that the default applies. The preview of a removal then says that
+the difference is not known, and every preview says which alerts were replayed with the default persistence because none
+was found (`persistence_found`). The project portal says when it left older proposals unread. A run of a monitor reads
+the whole table.
+
+A proposal keeps the keys of the value in effect that the form has no field for, such as a limit's `kind`, `center` and
+`reference`; keys typed in **Advanced (JSON)** stay after going back to the fields. When the value in effect is not known,
+the form says so before anything is sent, and the preview names the keys the change would drop if that value has them. With
+the value known, the preview names the ones it does drop. A `null` for a metric's limits turns its judgment off: the
+preview then says that the colors change although no field differs.
+
 Without `--settings-table` the panel is hidden and the routes answer `404`. See
 [decision 0025](../decisions/0025-monitoring-parameters-as-data.md).
 

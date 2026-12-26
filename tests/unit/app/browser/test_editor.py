@@ -9,7 +9,9 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from playwright.sync_api import expect
 
+from bricksmith.monitor import settings_ops
 from bricksmith.monitor.settings import Change, propose
+from tests.fixtures.settings_table import change
 
 if TYPE_CHECKING:
     from tests.fixtures.app_browser import Session
@@ -24,7 +26,7 @@ def _seed(harness: Harness, monitor: str, entity: str, setting: tuple[str, str, 
     kind, key, body = setting
     change = Change(monitor=monitor, entity=entity, kind=kind, key=key, body=body, reason="seed", effective_from="")
     row = propose(harness.settings.rows(), change, author="seed@example.org", created_at="2026-01-01T00:00:00+00:00")
-    harness.settings.table.append({**row, "state": "applied"})
+    harness.settings.held.append({**row, "state": "applied"})
 
 
 def _open(session: Session, harness: Harness, entity: str = "stability/orders") -> Any:  # noqa: ANN401 - the form locator
@@ -189,6 +191,30 @@ def test_a_settings_table_longer_than_one_read_says_so_and_claims_no_default(
     expect(session.page.locator("[data-test=settings-preview] [data-test=settings-cut]")).to_be_visible()
 
 
+@pytest.mark.parametrize("limit", [4, 3, 1], ids=["whole", "cut", "one"])
+def test_a_long_table_lists_a_part_of_its_history_and_all_that_applies_and_waits(
+    session: Session, harness: Harness, monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    orders = ("stability", "orders")
+    harness.settings.held.extend([
+        change(orders, "amount-psi", "applied", "2026-01-01"), change(orders, "old", "proposed", "2026-01-02"),
+        *(change(orders, "noise", "rejected", f"2026-01-0{day}") for day in (3, 4)),
+    ])  # fmt: skip
+    monkeypatch.setattr(settings_ops, "_LIMIT", limit)
+    form = _open(session, harness)
+    page = session.page
+    expect(page.locator("[data-test=settings-history] li")).to_have_count(limit)
+    expect(page.locator("[data-test=history-cut]")).to_have_count(0 if limit == 4 else 1)
+    if limit < 4:
+        expect(page.locator("[data-test=history-cut]")).to_contain_text("Only the changes written since")
+        expect(page.locator("[data-test=history-cut]")).to_contain_text("are listed: there are older ones.")
+    expect(page.locator("[data-test=settings-cut]")).to_have_count(0)
+    expect(page.locator("[data-test=settings-effective] tbody tr")).to_have_count(1)
+    expect(page.locator("[data-test=proposal-card]")).to_have_count(1)
+    form.locator("[name=key]").fill("amount-psi")
+    expect(form.locator("[data-field=red]")).to_have_value("0.5")
+
+
 _CUT = "2026-01-05T00:00:00+00:00"
 _READ = "among the changes that were read"
 
@@ -196,7 +222,7 @@ _READ = "among the changes that were read"
 def _open_a_first_value(session: Session, harness: Harness, since: str) -> Any:  # noqa: ANN401 - the form locator
     """Open the tab where a proposal waits for a value with nothing in effect, the form on that value."""
     _seed(harness, "model", "churn", ("limits", "psi", {"green": 0.2, "red": 0.35, "reference": None}))
-    harness.settings.table[-1]["state"] = "proposed"
+    harness.settings.held[-1]["state"] = "proposed"
     harness.settings.since = since
     form = _open(session, harness, "model/churn")
     form.locator("[name=kind]").select_option("limits")
@@ -287,15 +313,37 @@ _SAME = "No difference from the value in effect."
 _UNKNOWN = f"Nothing in effect was found {_READ}, so the difference is not known."
 
 
-@pytest.mark.parametrize(("since", "said"), [("", _SAME), (_CUT, _UNKNOWN)], ids=["whole", "cut"])
-@pytest.mark.parametrize("setting", [("rule", "churn-psi"), ("limits", "psi")], ids=["rule", "limits"])
+_UNJUDGED = "No field differs from the value in effect, but the colours do: with null this metric is not judged."
+
+
+@pytest.mark.parametrize(
+    ("setting", "since", "said"),
+    [
+        (("rule", "churn-psi"), "", _SAME),
+        (("rule", "churn-psi"), _CUT, _UNKNOWN),
+        (("limits", "psi"), "", _UNJUDGED),  # the replay takes the colour of every stored result
+        (("limits", "psi"), _CUT, _UNKNOWN),
+        (("limits", "ks"), "", _SAME),  # no stored result has this metric, so no colour changes
+    ],
+    ids=["rule-whole", "rule-cut", "limits-whole", "limits-cut", "limits-no-result"],
+)
 def test_a_removal_with_nothing_found_is_no_difference_only_after_a_whole_read(
     session: Session, harness: Harness, setting: tuple[str, str], since: str, said: str
 ) -> None:
     harness.settings.since = since
     panel = _preview_json(session, harness, setting, "null")
     expect(panel).to_contain_text(said)
-    expect(panel).not_to_contain_text(_SAME if since else _UNKNOWN)
+    for other in {_SAME, _UNKNOWN, _UNJUDGED} - {said}:
+        expect(panel).not_to_contain_text(other)
+
+
+def test_null_limits_with_no_series_read_do_not_say_that_nothing_differs(
+    session: Session, harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(harness.model, "read_series", None)
+    panel = _preview_json(session, harness, ("limits", "psi"), "null")
+    expect(panel).to_contain_text("No field differs from the value in effect. Whether the colours do is not known.")
+    expect(panel).not_to_contain_text(_SAME)
 
 
 def test_a_removal_of_a_removal_found_in_a_cut_read_is_no_difference(session: Session, harness: Harness) -> None:
@@ -355,8 +403,10 @@ def test_the_alerts_name_the_default_persistence_when_a_cut_read_found_none(  # 
     note = panel.locator("[data-test=preview-persistence]")
     expect(note).to_have_count(1 if said else 0)
     if said:
+        whose = "The alerts before the change" if setting[0] == "persistence" else "The alerts"
+        after = " The ones after it were replayed with the proposed one." if setting[0] == "persistence" else ""
         expect(note).to_have_text(
-            f"The alerts were replayed with the default persistence: none in effect was found {_READ}."
+            f"{whose} were replayed with the default persistence: none in effect was found {_READ}.{after}"
         )
 
 
@@ -368,3 +418,149 @@ def test_an_empty_choice_is_unchanged_only_after_a_whole_read(
     form = _open(session, harness)
     form.locator("[name=key]").fill("amount-psi")
     expect(form.locator("[data-field=direction] option").first).to_have_text(words)
+
+
+# ---- the keys the form does not show -------------------------------------------------------------------------------
+
+SCALED = {
+    "green": -0.1,
+    "red": -0.2,
+    "direction": "lower",
+    "kind": "relative",
+    "center": 0.0,
+    "reference": "development",
+}
+SCOPED = {
+    **RULE,
+    "segment": "web",
+    "valid_from": "2025-01-01",
+    "limits": {**RULE["limits"], "kind": "absolute", "center": 0},
+}
+DIGEST = {"on": ["opened", "escalated"], "digest": True, "top": 3}
+
+
+def _sent_body(session: Session, form: Any) -> Any:  # noqa: ANN401 - a locator and a JSON value
+    """Preview the form and return the value it sent."""
+    form.locator("[name=reason]").fill("review")
+    form.get_by_role("button", name="Preview").click()
+    expect(session.page.locator("[data-test=settings-preview]")).to_be_visible()
+    return json.loads(session.sent("/api/settings/preview")[-1]["body"])
+
+
+@pytest.mark.parametrize(
+    ("entity", "setting", "edit", "sent"),
+    [
+        ("model/churn", ("limits", "psi", SCALED), {"red": "-0.3"}, {**SCALED, "red": -0.3}),
+        (
+            "stability/orders",
+            ("rule", "amount-psi", SCOPED),
+            {"red": "0.4"},
+            {**SCOPED, "limits": {**SCOPED["limits"], "red": 0.4}},
+        ),
+        ("stability/orders", ("notify", "", DIGEST), {}, DIGEST),
+    ],
+    ids=["limits", "rule", "notify"],
+)
+def test_a_proposal_keeps_the_keys_the_form_does_not_show(  # noqa: PLR0913, PLR0917 - the cases of a table
+    session: Session, harness: Harness, entity: str, setting: tuple[str, str, Any], edit: dict[str, str], sent: object
+) -> None:
+    _seed(harness, *entity.split("/"), setting)  # pyright: ignore[reportCallIssue, reportArgumentType]
+    form = _open(session, harness, entity)
+    form.locator("[name=kind]").select_option(setting[0])
+    if setting[1]:
+        form.locator("[name=key]").fill(setting[1])
+    for name, value in edit.items():
+        form.locator(f"[data-field={name}]").fill(value)
+    assert _sent_body(session, form) == sent
+    expect(session.page.locator("[data-test=preview-gone]")).to_have_count(0)
+    expect(session.page.locator("[data-test=editor-unknown]")).to_have_count(0)
+
+
+def test_keys_typed_as_json_stay_after_going_back_to_the_fields(session: Session, harness: Harness) -> None:
+    _seed(harness, "model", "churn", ("limits", "psi", {"green": 0.1, "red": 0.25}))
+    form = _open(session, harness, "model/churn")
+    form.locator("[name=kind]").select_option("limits")
+    form.locator("[name=key]").fill("psi")
+    form.locator("[data-test=editor-advanced]").click()
+    form.locator("[name=body]").fill(json.dumps(SCALED))
+    form.locator("[data-test=editor-advanced]").click()
+    form.locator("[data-field=red]").fill("-0.4")
+    assert _sent_body(session, form) == {**SCALED, "red": -0.4}
+    form.locator("[name=key]").fill("auc")  # another parameter starts again from its own value
+    form.locator("[data-field=green]").fill("0.8")
+    form.locator("[data-field=red]").fill("0.7")
+    form.locator("[data-field=direction]").select_option("lower")
+    assert _sent_body(session, form) == {"green": 0.8, "red": 0.7, "direction": "lower"}
+
+
+def test_turning_a_notification_off_names_the_keys_that_go_with_it(session: Session, harness: Harness) -> None:
+    _seed(harness, "stability", "orders", ("notify", "", DIGEST))
+    form = _open(session, harness)
+    form.locator("[name=kind]").select_option("notify")
+    form.locator("[data-field=enabled]").select_option("false")
+    assert _sent_body(session, form) is False
+    expect(session.page.locator("[data-test=preview-gone]")).to_have_text(
+        "This change drops these keys of the value in effect, which the form does not show: on, digest, top."
+    )
+
+
+def test_a_change_whose_json_leaves_out_a_key_in_effect_names_it(session: Session, harness: Harness) -> None:
+    _seed(harness, "model", "churn", ("limits", "psi", SCALED))
+    panel = _preview_json(session, harness, ("limits", "psi"), '{"green": 0.1, "red": 0.2, "center": 0}')
+    expect(panel.locator("[data-test=preview-gone]")).to_have_text(
+        "This change drops these keys of the value in effect, which the form does not show: kind, reference."
+    )
+
+
+@pytest.mark.parametrize("since", ["", _CUT], ids=["whole", "cut"])
+def test_a_value_in_effect_that_is_not_known_is_said_in_the_form_and_the_preview_names_the_keys(
+    session: Session, harness: Harness, since: str
+) -> None:
+    form = _open_a_first_value(session, harness, since)
+    told, gone = form.locator("[data-test=editor-unknown]"), session.page.locator("[data-test=preview-gone]")
+    _fill(form, green="0.05", red="0.08")
+    if since:  # before anything is sent
+        expect(told).to_contain_text("The value in effect is not known, so this form does not start from it")
+        expect(told).to_contain_text("(JSON): kind, center, reference.")
+    else:
+        expect(told).to_have_count(0)
+    assert _sent_body(session, form) == {"green": 0.05, "red": 0.08}
+    if since:
+        expect(gone).to_have_text(
+            "The value in effect is not known. If it has any of these keys, this change drops them: "
+            "kind, center, reference."
+        )
+    else:
+        expect(gone).to_have_count(0)
+    form.locator("[data-test=editor-advanced]").click()
+    form.locator("[name=body]").fill('{"green": 0.05, "red": 0.08, "kind": "control"}')  # a key that is written stays
+    if since:
+        expect(told).to_contain_text("(JSON): center, reference.")
+    form.locator("[name=body]").fill('{"green": 0.05, "re')
+    expect(told).to_have_count(1 if since else 0)
+
+
+def test_a_limits_value_a_read_did_not_reach_is_told_unknown_with_the_real_bound(
+    session: Session, harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    churn = ("model", "churn")
+    old = {**change(churn, "psi", "applied", "2026-01-01"), "kind": "limits", "body": json.dumps(SCALED)}
+    harness.settings.held.extend([old, change(churn, "other", "applied", "2026-01-02")])
+    monkeypatch.setattr(settings_ops, "_LIMIT", 1)
+    form = _open(session, harness, "model/churn")
+    form.locator("[name=kind]").select_option("limits")
+    expect(form.locator("[data-test=editor-unknown]")).to_have_count(0)  # no metric was chosen yet
+    form.locator("[name=key]").fill("psi")
+    told = form.locator("[data-test=editor-unknown]")
+    expect(told).to_be_visible()
+    form.locator("[name=kind]").select_option("persistence")  # a kind with no hidden key: a short text, on its own line
+    expect(told).to_contain_text("what you leave empty is left out of the proposal.")
+    expect(told).not_to_contain_text("(JSON)")
+    text, button = told.bounding_box(), form.locator("[data-test=editor-advanced]").bounding_box()
+    assert text and button and button["y"] >= text["y"] + text["height"]
+    monkeypatch.setattr(settings_ops, "_LIMIT", 2)
+    session.page.reload()
+    form.locator("[name=kind]").select_option("limits")
+    form.locator("[name=key]").fill("psi")
+    expect(form.locator("[data-field=green]")).to_have_value("-0.1")
+    expect(form.locator("[data-test=editor-unknown]")).to_have_count(0)

@@ -13,7 +13,6 @@ from bricksmith.app.access import Access
 from bricksmith.monitor import settings_ops
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.model.ops import ModelOperations
-from bricksmith.monitor.operations import SeriesRead
 from bricksmith.monitor.settings_ops import SettingsOperations
 from bricksmith.monitor.stability.ops import Operations
 from bricksmith.portal import monitoring
@@ -24,6 +23,7 @@ from bricksmith.portal.panels.stability import PANEL as STABILITY
 from bricksmith.portal.registry import BUILTINS, Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
+from tests.fixtures.settings_table import SettingsTable, change
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -77,32 +77,19 @@ class Sql:
         return []
 
 
-class Settings:
-    """A settings table holding one proposal awaiting an approver."""
-
-    def __init__(self) -> None:
-        self.appended: list[dict[str, Any]] = []
-
-    def read(self, monitor: str | None = None, entity: str | None = None) -> SeriesRead:
-        return SeriesRead(self.rows(monitor, entity))
-
-    def rows(self, monitor: str | None = None, entity: str | None = None) -> list[dict[str, Any]]:
-        every = [
-            {"change_id": "c1", "monitor": "stability", "entity": "orders", "kind": "limits", "key": "psi",
-             "state": "proposed", "created_at": NOW, "author": "bo", "body": "{}"},
-            {"change_id": "c2", "monitor": "model", "entity": "churn", "kind": "limits", "key": "auc",
-             "state": "applied", "created_at": NOW, "author": "bo", "body": "{}"},
-        ]  # fmt: skip
-        return [r for r in every if (not monitor or r["monitor"] == monitor) and (not entity or r["entity"] == entity)]
-
-    def append(self, row: dict[str, Any]) -> None:
-        self.appended.append(row)
+def _settings() -> SettingsOperations:
+    """A settings table holding one proposal awaiting an approver, its statements run by SQLite."""
+    row = {"monitor": "stability", "entity": "orders", "kind": "limits", "state": "proposed", "created_at": NOW,
+           "author": "bo", "body": "{}", "effective_from": "2026-02-01"}  # fmt: skip
+    model = {**row, "monitor": "model", "entity": "churn", "state": "applied"}
+    held = [{**row, "change_id": "c1", "key": "psi"}, {**model, "change_id": "c2", "key": "auc"}]
+    return SettingsOperations(SettingsTable(held), "main.mon.settings")
 
 
 @pytest.fixture
 def portal_monitoring_sql(monkeypatch: pytest.MonkeyPatch) -> Sql:
     """Put the fake warehouse behind both monitors (the real operations over fake SQL) and the settings table."""
-    fake, table = Sql(), Settings()
+    fake, table = Sql(), _settings()
 
     def ops(config: PortalConfig, settings: monitoring.Settings, token: str | None) -> Mapping[str, Any]:
         return {
@@ -188,7 +175,7 @@ def test_alerts_that_were_read_stay_when_the_proposals_cannot_be_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, portal_monitoring_sql: Sql, broken: str
 ) -> None:
     if broken == "rows":
-        monkeypatch.setattr(Settings, "rows", _refused)
+        monkeypatch.setattr(SettingsOperations, "open_proposals", _refused)
     else:
         monkeypatch.setattr(monitoring, "build_settings", _refused)
     registry = Registry.load(enabled=["stability", "model-monitoring"])
@@ -484,41 +471,58 @@ def test_the_summary_keeps_the_domain_the_state_and_the_open_alerts_of_each_data
     assert [d["state"] for d in kept.value["datasets"]] == ["unknown"] * 3  # no dataset is known to be well
 
 
-class Long(Sql):
-    """A warehouse whose settings table is longer than one read: it sorts and cuts as the statement says."""
+ORDERS = ("stability", "orders")
 
-    def run(self, statement: str, params: Any = None) -> list[dict[str, Any]]:  # noqa: ANN401
-        found = super().run(statement, params)
-        if "main.mon.settings" not in statement:
-            return found
-        assert "ORDER BY `created_at` DESC, `change_id` DESC LIMIT " in statement
-        rows = [
-            {"change_id": f"c{day}", "monitor": "stability", "entity": "orders", "kind": "limits", "key": f"k{day}",
-             "state": "proposed", "created_at": f"2026-01-0{day}T00:00:00+00:00", "author": "bo", "body": "{}"}
-            for day in range(5, 0, -1)
-        ]  # fmt: skip
-        return rows[: int(statement.rsplit(" ", 1)[1])]
+
+def _panel_over(rows: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch, status: str = "green") -> None:
+    """Put one dataset with no alert behind the stability panel, over a settings table that holds ``rows``."""
+
+    class One(Sql):
+        def run(self, statement: str, params: Any = None) -> list[dict[str, Any]]:  # noqa: ANN401
+            super().run(statement, params)
+            found = [{"dataset": "orders", "status": status, "open_alerts": 0}]
+            return found if "stability_datasets" in statement else []
+
+    monkeypatch.setattr(monitoring, "build_ops", lambda *_a: {"stability": Operations(One(), "main.mon")})
+    table = SettingsOperations(SettingsTable(rows), "main.mon.settings")
+    monkeypatch.setattr(monitoring, "build_settings", lambda *_a: table)
+
+
+def test_a_green_dataset_is_ok_however_long_the_settings_table_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings_ops, "_LIMIT", 3)
+    rows: list[dict[str, Any]] = []
+    for day in range(1, 9):
+        asked = change(ORDERS, "a", "proposed", f"2026-01-0{day}")
+        rows += [asked, change(ORDERS, "a", "approved", f"2026-01-0{day}", of=asked["change_id"])]
+    _panel_over(rows, monkeypatch)
+    summary = STABILITY.summary(_ctx(tmp_path))
+    assert (summary.state, summary.partial, summary.text) == ("ok", False, "1 datasets: 0 red, 0 yellow")
+    assert STABILITY.inbox(_ctx(tmp_path)) == []
+    rows.insert(0, change(ORDERS, "old", "proposed", "2025-01-01"))  # the oldest row of the table still waits
+    _panel_over(rows, monkeypatch)
+    summary = STABILITY.summary(_ctx(tmp_path))
+    assert (summary.state, summary.partial) == ("attention", False) and "1 proposal waiting" in summary.text
+    assert [i.id for i in STABILITY.inbox(_ctx(tmp_path))] == [f"proposal:{rows[0]['change_id']}"]
 
 
 @pytest.mark.parametrize(("limit", "cut"), [(5, False), (3, True)])
-def test_proposals_older_than_one_read_are_said_to_be_unread(
+def test_proposals_past_one_read_are_said_to_be_unread(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     limit: int,
     cut: bool,  # noqa: FBT001 - a case of the table
 ) -> None:
     monkeypatch.setattr(settings_ops, "_LIMIT", limit)
-    fake = Long()
-    monkeypatch.setattr(
-        monitoring, "build_ops", lambda *_a: {"stability": Operations(fake, "main.mon", now=lambda: NOW)}
-    )
-    monkeypatch.setattr(monitoring, "build_settings", lambda *_a: SettingsOperations(fake, "main.mon.settings"))
+    rows = [change(ORDERS, f"k{day}", "proposed", f"2026-01-0{day}") for day in range(1, 6)]
+    _panel_over(rows, monkeypatch)
     ids = [i.id for i in STABILITY.inbox(_ctx(tmp_path))]
     summary = STABILITY.summary(_ctx(tmp_path))
     assert ("unread:older-proposals" in ids) is cut and summary.partial is cut
     assert ("older limit proposals not read" in summary.text) is cut
-    read = 3 if cut else 5
-    assert [i for i in ids if i.startswith("proposal:")] == [f"proposal:c{d}" for d in range(6 - read, 6)]
+    read = rows[2:] if cut else rows
+    assert [i for i in ids if i.startswith("proposal:")] == [f"proposal:{r['change_id']}" for r in read]
     if cut:
         items = {i.id: i for i in STABILITY.inbox(_ctx(tmp_path))}
         assert items["unread:older-proposals"].title == (

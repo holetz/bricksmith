@@ -3,6 +3,8 @@
 :class:`SettingsOperations` holds an injected SQL runner (``run(statement, params) -> rows``, see
 :mod:`bricksmith.monitor.stability.sql`) and the table's three-part name. The rules of a change — validation, the
 relax-or-tighten classification, approvals — live in :mod:`bricksmith.monitor.settings`; this layer only moves rows.
+The table only grows, so what is in effect and what waits are asked of it by what they are, never looked for among the
+newest rows. Each read keeps a bound and says when it reached it.
 Every value travels as a named parameter and only the validated table name is part of a statement.
 """
 
@@ -14,7 +16,16 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.operations import SeriesRead, newest_periods
-from bricksmith.monitor.settings import SETTINGS_COLUMNS, SETTINGS_SCHEMA, table_missing
+from bricksmith.monitor.settings import (
+    APPROVED,
+    IN_FORCE,
+    PROPOSED,
+    REJECTED,
+    SETTINGS_COLUMNS,
+    SETTINGS_SCHEMA,
+    day_of,
+    table_missing,
+)
 from bricksmith.monitor.stability.sql import write_row
 
 if TYPE_CHECKING:
@@ -24,6 +35,8 @@ if TYPE_CHECKING:
 
 _TABLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){2}$")
 _LIMIT = 10000
+_COLUMNS = ", ".join(f"`{c}`" for c in SETTINGS_COLUMNS)
+_NEWEST_FIRST = "ORDER BY `created_at` DESC, `change_id` DESC"  # the order of the fold, newest first
 
 
 def _now() -> str:
@@ -71,22 +84,70 @@ class SettingsOperations:
         """
         return self.read(monitor, entity).points
 
-    def read(self, monitor: str | None = None, entity: str | None = None) -> SeriesRead:
-        """Return the newest rows, oldest first, with their first ``created_at`` when older ones were left out."""
+    def read(self, monitor: str | None = None, entity: str | None = None, *, limit: int = _LIMIT) -> SeriesRead:
+        """Return the newest rows, oldest first, with their first ``created_at`` when older ones were left out.
+
+        This is the history. What is in effect or waits is asked by :meth:`in_force` and :meth:`open_proposals`: a row
+        that decides either may be older than every row here.
+        """
         where = {k: v for k, v in (("monitor", monitor), ("entity", entity)) if v}
-        clauses = " AND ".join(f"`{c}` = :{c}" for c in where)
-        text = (
-            f"SELECT {', '.join(f'`{c}`' for c in SETTINGS_COLUMNS)} FROM {self.table}"  # noqa: S608 - validated name
-            + (f" WHERE {clauses}" if clauses else "")
-            + f" ORDER BY `created_at` DESC, `change_id` DESC LIMIT {_LIMIT + 1}"
+        return self._newest(self.table, [f"`{c}` = :{c}" for c in where], where, limit)
+
+    def in_force(self, monitor: str, entity: str, on: str) -> SeriesRead:
+        """Return the row in effect on the date ``on`` of each parameter of one entity, however old, oldest first.
+
+        They are the rows :func:`bricksmith.monitor.settings.effective` finds over the whole table. Past the limit the
+        parameters changed last are kept, and the read says from when.
+        """
+        states = ", ".join(f"'{s}'" for s in IN_FORCE)
+        ranked = (
+            f"(SELECT {_COLUMNS},"  # noqa: S608 - validated name
+            f" row_number() OVER (PARTITION BY `kind`, coalesce(`key`, '') {_NEWEST_FIRST}) AS `place`"
+            f" FROM {self.table} WHERE `monitor` = :monitor AND `entity` = :entity AND `state` IN ({states})"
+            " AND (`effective_from` IS NULL OR date(`effective_from`) <= date(:day))) AS `ranked`"
         )
+        params = {"monitor": monitor, "entity": entity, "day": day_of(on, "the date")}
+        return self._newest(ranked, ["`place` = 1"], params)
+
+    def open_proposals(
+        self, monitor: str | None = None, entity: str | None = None, *, change_id: str | None = None
+    ) -> SeriesRead:
+        """Return the proposals no approved or rejected row refers to, however old, oldest first.
+
+        They are the rows :func:`bricksmith.monitor.settings.pending` finds over the whole table; ``change_id`` asks for
+        one of them. Past the limit the newest ones are kept, and the read says from when.
+        """
+        where = {k: v for k, v in (("monitor", monitor), ("entity", entity), ("change_id", change_id)) if v is not None}
+        undecided = (
+            f"NOT EXISTS (SELECT 1 FROM {self.table} AS `decision`"  # noqa: S608 - validated name
+            f" WHERE `decision`.`refers_to` = `proposal`.`change_id`"
+            f" AND `decision`.`state` IN ('{APPROVED}', '{REJECTED}'))"
+        )
+        clauses = [f"`state` = '{PROPOSED}'", *(f"`{c}` = :{c}" for c in where), undecided]
+        return self._newest(f"{self.table} AS `proposal`", clauses, where)
+
+    def newest_of(self, monitor: str, entity: str, kind: str, key: str) -> dict[str, Any] | None:
+        """Return the newest row of any state of one parameter, or ``None``: the version a change must have seen."""
+        where = {"monitor": monitor, "entity": entity, "kind": kind, "key": key}
+        clauses = ["`monitor` = :monitor", "`entity` = :entity", "`kind` = :kind", "coalesce(`key`, '') = :key"]
+        found = self._select(self.table, clauses, where, 1)
+        return found[0] if found else None
+
+    def _newest(self, source: str, clauses: list[str], params: dict[str, str], limit: int = _LIMIT) -> SeriesRead:
+        """Return the newest rows of ``source``, oldest first, and where they start when older ones were left out."""
+        most = min(limit, _LIMIT)
+        return newest_periods(self._select(source, clauses, params, most + 1), "created_at", most)
+
+    def _select(self, source: str, clauses: list[str], params: dict[str, str], limit: int) -> list[dict[str, Any]]:
+        """Return at most ``limit`` rows, newest first; none while the table does not exist."""
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        text = f"SELECT {_COLUMNS} FROM {source}{where} {_NEWEST_FIRST} LIMIT {limit}"  # noqa: S608 - validated name
         try:
-            found = self.sql.run(text, where)
+            return self.sql.run(text, params)
         except MonitorError as error:
             if _missing(error):
-                return SeriesRead([])
+                return []
             raise
-        return newest_periods(found, "created_at", _LIMIT)
 
     def append(self, row: Mapping[str, Any]) -> dict[str, Any]:
         """Append one settings row (built by :mod:`bricksmith.monitor.settings`); the first write creates the table."""

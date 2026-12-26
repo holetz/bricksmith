@@ -473,6 +473,7 @@ tr.pick:hover td { background: var(--surface-2); }
 .share { display: grid; grid-template-columns: minmax(0, 1fr) 90px 44px; gap: 8px; align-items: center; font-size: 12px; }
 .share strong { text-align: right; font-variant-numeric: tabular-nums; }
 .entries { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.entries-note { margin-bottom: 12px; }
 .entries li { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .entries li:first-child { padding-top: 0; }
 .entries li:last-child { padding-bottom: 0; border-bottom: 0; }
