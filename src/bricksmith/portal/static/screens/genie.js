@@ -160,6 +160,9 @@ function TriageForm({ space, message, classes, off, onDone }) {
   const [instruction, setInstruction] = useState(current.instruction || "");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
+  // One key for what the form holds: sent again it is written once, and a changed form is another triage.
+  const [formKey, setFormKey] = useState(press);
+  const edit = (set) => (value) => { set(value); setFormKey(press()); };
   const run = async (fn) => {
     setBusy(true);
     try { await fn(); } catch (e) { setNotice({ error: true, text: e.message }); }
@@ -168,7 +171,7 @@ function TriageForm({ space, message, classes, off, onDone }) {
   const suggest = () => run(async () => {
     const done = await api(`${BASE}/suggest`, { method: "POST", body: {
       question: message.question, answer: message.answer, sql: message.sql, error: message.error } });
-    if (done.class) { setCls(done.class); setNotice({ text: `Suggested: ${done.class}. Review before saving.` }); }
+    if (done.class) { if (done.class !== cls) edit(setCls)(done.class); setNotice({ text: `Suggested: ${done.class}. Review before saving.` }); }
     else setNotice({ text: "The assistant proposed no class." });
   });
   const save = (event) => {
@@ -176,21 +179,21 @@ function TriageForm({ space, message, classes, off, onDone }) {
     return run(async () => {
       const done = await api(`${BASE}/triage`, { method: "POST", body: {
         space, conversation: message.conversation.id, message: message.id, class: cls, decision, note,
-        question: message.question, sql, instruction } });
+        question: message.question, sql, instruction, form_key: formKey } });
       setNotice({ text: done.row.spec ? `Saved; spec #${done.row.spec} captured.` : "Saved." });
       onDone();
     });
   };
   return html`<form class="capture-form" onSubmit=${save} data-test="triage-form">
-    <label>Class <select value=${cls} required data-test="triage-class" onChange=${(e) => setCls(e.target.value)}>
+    <label>Class <select value=${cls} required data-test="triage-class" onChange=${(e) => edit(setCls)(e.target.value)}>
       <option value="">Choose…</option>
       ${Object.entries(classes).map(([name, text]) => html`<option value=${name} selected=${name === cls}>${name}: ${text}</option>`)}</select></label>
-    <label>Decision <select value=${decision} data-test="triage-decision" onChange=${(e) => setDecision(e.target.value)}>
+    <label>Decision <select value=${decision} data-test="triage-decision" onChange=${(e) => edit(setDecision)(e.target.value)}>
       ${[["fix", "fix: capture a spec"], ["backlog", "backlog: keep waiting"], ["discard", "discard: close it"]].filter(([d]) => !off || d !== "fix").map(([d, text]) => html`<option value=${d} selected=${d === decision}>${text}</option>`)}</select></label>
     ${off ? html`<p class="note" data-test="writes-off">${off[0].toUpperCase() + off.slice(1)}</p>` : null}
-    <label>Note <textarea rows="2" value=${note} data-test="triage-note" onInput=${(e) => setNote(e.target.value)} /></label>
-    <label>Corrected SQL <textarea rows="3" value=${sql} data-test="triage-sql" onInput=${(e) => setSql(e.target.value)} /></label>
-    <label>Instruction line <input value=${instruction} data-test="triage-instruction" onInput=${(e) => setInstruction(e.target.value)} /></label>
+    <label>Note <textarea rows="2" value=${note} data-test="triage-note" onInput=${(e) => edit(setNote)(e.target.value)} /></label>
+    <label>Corrected SQL <textarea rows="3" value=${sql} data-test="triage-sql" onInput=${(e) => edit(setSql)(e.target.value)} /></label>
+    <label>Instruction line <input value=${instruction} data-test="triage-instruction" onInput=${(e) => edit(setInstruction)(e.target.value)} /></label>
     ${hidden ? html`<p class="note" data-test="hidden-form">Saving records a new triage under your name, which becomes the current one; that one stays in the log.</p>` : null}
     <div class="page-actions">
       <button type="submit" class="btn strong" disabled=${busy || !cls} data-test="triage-save">Save triage</button>

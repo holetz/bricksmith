@@ -4,7 +4,7 @@
 import { encoded } from "/static/app/js/address.js";
 import {
   html, useState, useResource, ResourceView, api, plural, PageHead, Card, Split, Table, Chips, Facts, KpiRow, Kpi, Tag,
-  Notice, StateBadge, ErrorState, Behind, atLeast, stylesheet,
+  Notice, StateBadge, ErrorState, Behind, atLeast, press, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/models.css");
@@ -36,15 +36,19 @@ function Review({ name, done }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // One key for each opening of the form and each text in it: sent again it is written once.
+  const [formKey, setFormKey] = useState(press);
+  const show = () => { setFormKey(press()); setOpen(true); };
+  const edit = (value) => { setReason(value); setFormKey(press()); };
   const send = async (event) => {
     event.preventDefault();
     setBusy(true);
     setError("");
     try {
-      const answer = await api("/api/panels/models/review", { method: "POST", body: { name, reason } });
+      const answer = await api("/api/panels/models/review", { method: "POST", body: { name, reason, form_key: formKey } });
       done(answer.spec);
       setOpen(false);
-      setReason("");
+      edit("");
     } catch (failure) {
       setError(failure.message);
     }
@@ -53,10 +57,10 @@ function Review({ name, done }) {
   return html`<div data-test="review">
     ${open ? html`<form class="capture-form" onSubmit=${send}>
       <label>Why a review? <textarea rows="3" maxlength="2000" value=${reason} data-test="review-reason"
-        onInput=${(e) => setReason(e.target.value)}></textarea></label>
+        onInput=${(e) => edit(e.target.value)}></textarea></label>
       <div class="page-actions"><button type="submit" class="btn strong" disabled=${busy} data-test="review-send">Capture review spec</button>
         <button type="button" class="btn" onClick=${() => setOpen(false)}>Cancel</button></div>
-    </form>` : html`<button type="button" class="btn strong" data-test="review-open" onClick=${() => setOpen(true)}>Open review</button>`}
+    </form>` : html`<button type="button" class="btn strong" data-test="review-open" onClick=${show}>Open review</button>`}
     ${error ? html`<p class="ink-critical" role="alert" data-test="review-error">${error}</p>` : null}
   </div>`;
 }
