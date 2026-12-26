@@ -50,6 +50,7 @@ def walker(request: pytest.FixtureRequest, browser: Any, filled_portal: Everythi
     """One signed-in page per theme, moved from route to route as a person does."""
     context = new_context(browser)
     page = Page(context, filled_portal, filled_portal.shots)
+    page.page.clock.set_fixed_time(filled_portal.today)  # midnight may pass before a test reads the run of that day
     page.sign_in()
     page.page.evaluate("(t) => localStorage.setItem('portal-theme', t)", request.param)
     page.page.reload()
