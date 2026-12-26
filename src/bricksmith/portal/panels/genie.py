@@ -266,7 +266,7 @@ class Genie(Panel):
             for r in _backlog(rows)
         ]
         if unread:
-            title = f"Genie: {_lines(ctx, unread)}, so more may wait"
+            title = f"Genie: {unread} triage log line{'' if unread == 1 else 's'} not read"
             items.append(InboxItem(self.id, "unread:triage", title, "unknown", "#/genie", kind=NOT_READ))
         return items
 
