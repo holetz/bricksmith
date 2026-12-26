@@ -1,0 +1,4 @@
+{"actor": null, "at": "2026-12-24T11:23:52Z", "fields": [], "id": "20261224T112352900471Z-f1f6178bcf00-00", "kind": "create", "spec": 655, "via": null}
+{"actor": null, "at": "2026-12-24T11:25:14Z", "fields": ["Alternatives Considered", "Design", "Handoff", "Impact", "Open Decisions", "Out of Scope", "Proposal", "Risks", "Tasks", "Validation"], "id": "20261224T112514153164Z-f1f6178bcf00-00", "kind": "section", "spec": 655, "via": null}
+{"actor": null, "at": "2026-12-24T11:25:14Z", "fields": ["refined"], "id": "20261224T112514311633Z-f1f6178bcf00-00", "kind": "record", "spec": 655, "via": null}
+{"actor": null, "at": "2026-12-24T11:25:18Z", "fields": ["approved"], "id": "20261224T112518667777Z-f1f6178bcf00-00", "kind": "record", "spec": 655, "via": null}

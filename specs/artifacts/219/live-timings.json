@@ -1,0 +1,14 @@
+{
+  "bulk_decision_52_alerts_s": 0.152,
+  "detail_model_credit_risk_api_reads": 5.0,
+  "detail_model_credit_risk_cold_or_first_s": 1.372,
+  "detail_model_credit_risk_warm_s": 0.86,
+  "detail_stability_workspace_bricksmith_monitoring_demo_customer_activity_api_reads": 6.0,
+  "detail_stability_workspace_bricksmith_monitoring_demo_customer_activity_cold_or_first_s": 2.891,
+  "detail_stability_workspace_bricksmith_monitoring_demo_customer_activity_warm_s": 0.844,
+  "detail_stability_workspace_bricksmith_monitoring_demo_sales_monthly_api_reads": 6.0,
+  "detail_stability_workspace_bricksmith_monitoring_demo_sales_monthly_cold_or_first_s": 1.854,
+  "detail_stability_workspace_bricksmith_monitoring_demo_sales_monthly_warm_s": 0.839,
+  "overview_cold_s": 4.453,
+  "overview_warm_s": 0.105
+}
