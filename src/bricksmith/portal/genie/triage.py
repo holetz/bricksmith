@@ -31,6 +31,10 @@ CLASSES: dict[str, str] = {
 DECISIONS = ("fix", "backlog", "discard")
 MAX_NOTE = 2000
 FILE_NAME = "genie-triage.jsonl"
+#: What stands for each text of a row that another person recorded, in a Databricks App.
+HIDDEN = "Hidden: another person recorded this triage, and only they see its text."
+_TEXTS = ("question", "sql", "instruction", "note")
+_FACTS = ("at", "space", "conversation", "message", "class", "decision", "spec", "by")
 _LOCK = threading.Lock()
 
 
@@ -95,6 +99,11 @@ def make_row(  # noqa: PLR0913 - the fields of one row
         "decision": decision, "note": note, "spec": spec, "by": by, "question": question[:300],
         "sql": sql, "instruction": instruction,
     }  # fmt: skip
+
+
+def without_text(row: dict[str, Any]) -> dict[str, Any]:
+    """Return the facts of ``row`` with :data:`HIDDEN` for its texts, marked ``hidden``; a key not known is left out."""
+    return {**{key: row[key] for key in _FACTS if key in row}, **dict.fromkeys(_TEXTS, HIDDEN), "hidden": True}
 
 
 def parse_class(text: str) -> str | None:
