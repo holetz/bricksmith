@@ -8,6 +8,7 @@ import sqlite3
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from bricksmith.portal.agent_sessions.model import Scan, Session, spec_of
 from bricksmith.portal.agent_sessions.scan import under
@@ -21,6 +22,26 @@ _QUERY = (
     "select id, parent_id, directory, title, cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read,"
     " tokens_cache_write, time_updated, time_archived from session"
 )
+
+
+def web_address(url: str) -> str:
+    """Return the scheme, host, port and path of ``url``: a user, a password, a query or a fragment never go in a link.
+
+    An address that does not parse cleanly raises ``ValueError``, with no part of it in the text: a password with an
+    unescaped ``/``, ``#`` or ``?`` would otherwise end in the path, or be cut with half of it kept.
+    """
+    said = "it is not a web address"
+    if not url.isprintable() or any(c.isspace() or c == "\\" for c in url):
+        raise ValueError(said)
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        raise ValueError(said) from None
+    if parts.scheme not in ("http", "https") or not parts.hostname or "@" in parts.path + parts.query + parts.fragment:
+        raise ValueError(said)
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    return f"{parts.scheme}://{host}{'' if port is None else f':{port}'}{parts.path.rstrip('/')}"
 
 
 def branch_of(directory: str) -> str:
@@ -42,8 +63,9 @@ class OpenCode:
     name = "opencode"
 
     def __init__(self, db: Path | None = None, url: str = "", active_seconds: int = ACTIVE_SECONDS) -> None:
-        """Keep the database path, the optional web URL and the seconds a session stays ``active``."""
-        self.db, self.url, self.active_seconds = db or DEFAULT_DB, url.rstrip("/"), active_seconds
+        """Keep the database path, the optional web URL (its safe parts) and the seconds a session stays ``active``."""
+        self.db, self.active_seconds = db or DEFAULT_DB, active_seconds
+        self.url = web_address(url) if url else ""
 
     def exists(self) -> bool:
         """Return whether the database file is present."""

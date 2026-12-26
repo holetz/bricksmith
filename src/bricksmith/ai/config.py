@@ -62,7 +62,7 @@ class AIConfig:
             raise ConfigError(msg)
         if chosen not in self.providers:
             known = ", ".join(sorted(self.providers)) or "none configured"
-            msg = f"unknown AI provider {chosen!r} (configured: {known})"
+            msg = f"that AI provider is not configured (configured: {known})"
             raise ConfigError(msg)
         return self.providers[chosen]
 

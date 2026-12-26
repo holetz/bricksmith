@@ -170,22 +170,20 @@ def test_a_declared_milestones_file_that_is_not_there_measures_no_delivery(
     rows = page.page.locator("[data-test=delivery]")
     expect(rows).to_have_count(2)
     expect(rows).to_contain_text(["not measured", "not measured"], use_inner_text=True)
-    expect(page.page.locator("[data-test=deliveries]")).to_contain_text("milestones file milestones.json not found")
+    expect(page.page.locator("[data-test=deliveries]")).to_contain_text("the milestones file was not found")
     expect(page.page.locator("[data-test=counts]")).not_to_contain_text("Deliveries late")
     page.shot("quality-unmeasured")
     assert page.console == []
 
 
-def test_a_milestones_file_that_cannot_be_parsed_is_an_error_with_its_path(
+def test_a_milestones_file_that_cannot_be_parsed_is_an_error_that_says_why(
     page: Page, quality_portal: QualityHarness
 ) -> None:
     (quality_portal.project / "milestones.json").write_text("[")
     page.sign_in("#/quality")
     rows = page.page.locator("[data-test=delivery]")
     expect(rows).to_contain_text(["not measured", "not measured"], use_inner_text=True)
-    expect(page.page.locator("[data-test=unmeasured]")).to_have_text(
-        "milestones file milestones.json is not valid JSON"
-    )
+    expect(page.page.locator("[data-test=unmeasured]")).to_have_text("the milestones file is not valid JSON")
     expect(page.page.locator("[data-test=deliveries]")).not_to_contain_text("overdue")
     expect(page.page.locator("[data-test=counts]")).not_to_contain_text("Deliveries late")
     page.shot("quality-unparsable")

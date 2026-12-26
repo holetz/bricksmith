@@ -15,6 +15,7 @@ from bricksmith.ai.base import (
     AIAuthError,
     AIError,
     AIProviderError,
+    AISettingError,
     AITimeoutError,
     Completion,
     Message,
@@ -23,7 +24,7 @@ from bricksmith.ai.base import (
     Usage,
     collect,
 )
-from bricksmith.errors import ConfigError, UsageError
+from bricksmith.errors import UsageError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
@@ -75,7 +76,7 @@ class ClaudeSubscriptionProvider:
         found = shutil.which(self.executable)
         if found is None:
             msg = f"Claude Code CLI not found ({self.executable!r} is not on PATH); install it and {_LOGIN_ADVICE}"
-            raise ConfigError(msg)
+            raise AISettingError(msg, setting=f"[ai.providers.{self.name}] executable")
         return found
 
     def argv(self, executable: str, model: str, system: str | None) -> list[str]:

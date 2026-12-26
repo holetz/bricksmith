@@ -50,6 +50,13 @@ def portal_jobs_frozen_now(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(module.JobsSource, "__init__", init)
 
 
+@pytest.fixture(autouse=True)
+def _portal_jobs_profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """One profile, ``free``, on this machine."""
+    (tmp_path / "databrickscfg").write_text("[free]\n", encoding="utf-8")
+    monkeypatch.setenv("DATABRICKS_CONFIG_FILE", str(tmp_path / "databrickscfg"))
+
+
 @pytest.fixture
 def portal_jobs_project(tmp_path: Path) -> Path:
     (tmp_path / "databricks.yml").write_text("bundle:\n  name: demo\n", encoding="utf-8")

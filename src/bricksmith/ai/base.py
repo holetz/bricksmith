@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, Protocol
 
-from bricksmith.errors import EXIT_CONFIG, EXIT_RUN_FAILED, BricksmithError
+from bricksmith.errors import EXIT_CONFIG, EXIT_RUN_FAILED, BricksmithError, ConfigError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
@@ -114,10 +114,27 @@ def collect(events: Iterator[StreamEvent]) -> Completion:
 
 
 class AIError(BricksmithError):
-    """A call to an LLM provider failed; messages never carry a token or a key."""
+    """A call to an LLM provider failed; messages never carry a token or a key.
+
+    ``setting`` names the key of the provider's table to look at, when there is one, and never its value.
+    """
 
     code = "ai_error"
     exit_code = EXIT_RUN_FAILED
+
+    def __init__(self, message: str, *, setting: str = "") -> None:
+        """Store the message and the key that explains the failure (``[ai.providers.<name>] <key>``)."""
+        super().__init__(message)
+        self.setting = setting
+
+
+class AISettingError(ConfigError):
+    """A provider cannot start with a value of its table; ``setting`` names the key, never its value."""
+
+    def __init__(self, message: str, *, setting: str) -> None:
+        """Store the message, which may quote the value for the person at the terminal, and the key."""
+        super().__init__(message)
+        self.setting = setting
 
 
 class AIAuthError(AIError):

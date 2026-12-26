@@ -167,6 +167,14 @@ def test_timeout_from_the_transport_propagates() -> None:
         _provider(transport).complete(HELLO)
 
 
+@pytest.mark.parametrize("url", ["s3cr3t", "http://someone:s3cr3t@host.example/v1"])
+def test_an_address_that_is_no_url_is_a_provider_error_that_names_the_key(url: str) -> None:
+    with pytest.raises(AIProviderError, match="not a valid URL") as refused:
+        OpenAICompatibleProvider(url, model="m", name="local").complete(HELLO)
+    assert refused.value.setting == "[ai.providers.local] base_url"
+    assert "s3cr3t" not in refused.value.message
+
+
 def test_missing_key_variable_names_the_variable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ABSENT_KEY", raising=False)
     with pytest.raises(AIAuthError, match="ABSENT_KEY"):

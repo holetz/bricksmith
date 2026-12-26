@@ -192,3 +192,26 @@ def test_a_cut_made_by_the_server_is_said_too(page: Page) -> None:
     expect(page.page.locator("[data-test=assistant-cut]")).to_be_visible()
     expect(page.page.locator(".assistant-assistant")).to_contain_text("You asked")
     assert "more characters not shown" in fake(page).calls[0]["messages"][-1].content
+
+
+def test_the_project_file_and_its_diff_never_go_with_a_message(page: Page, tmp_path: Path) -> None:
+    pasted = "hunter2-invented"
+    text = f'# mine\n[portal]\nwarehouse = "{pasted}"\nrefresh_seconds = 600\n'
+    (tmp_path / "demo-project" / "bricksmith.toml").write_text(text, encoding="utf-8")
+    page.sign_in("#/settings")
+    page.page.fill("[name=refresh_seconds]", "45")
+    page.page.click("[data-test=preview]")
+    expect(page.page.locator("[data-test=diff]")).to_contain_text(pasted)
+    page.page.click("[data-pick=file]")
+    expect(page.page.locator("[data-test=file]")).to_contain_text(pasted)
+    page.page.click("[data-test=assistant-open]")
+    ask(page, "hello")
+    expect(page.page.locator(".assistant-assistant")).to_contain_text("You asked")
+    [sent] = [m.content for m in fake(page).calls[0]["messages"] if "Screen context" in m.content]
+    assert "are never sent" in sent
+    assert "Preview" in sent
+    assert pasted not in str(fake(page).calls)
+    assert "# mine" not in sent
+    expect(page.page.locator("[data-test=file]")).to_be_visible()  # the screen itself did not change
+    expect(page.page.locator("[data-test=diff]")).to_be_visible()
+    assert page.page.locator("[data-private][style]").count() == 0

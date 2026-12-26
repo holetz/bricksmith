@@ -269,7 +269,12 @@ repository and never rewritten; the latest row of a message is its current triag
 `fix` refused by the work source (a read-only store, a viewer role) appends nothing. `[portal.genie]` accepts
 `triage_path` (another file), `provider` (an `[ai]` provider name) and `limit` (conversations listed per space). A wrong
 value there makes the panel *not known* with the reason; an empty string is a wrong value, so leave the key out to keep
-its default. The same holds for `claude_home`, `opencode_db` and `opencode_url` in `[portal.sessions]`.
+its default. The same holds for `claude_home`, `opencode_db` and `opencode_url` in `[portal.sessions]`. The link to a
+session keeps the scheme, host, port and path of `opencode_url`; a user, a password or a query in it is left out, and the
+browser asks for the login.
+
+The reason of a wrong value names the key and the form it expects, and never repeats the value: open `bricksmith.toml` to
+see it.
 
 ## Configure it in `bricksmith.toml`
 
@@ -330,7 +335,9 @@ The **Support** section holds these screens, which need no workspace, and **Abou
   comments, other tables and key order stay yours, and a value that would not load (the `DEFAULT` profile, a refresh
   below 5, an unknown panel or provider) is refused with the reason and nothing is written. Only names are stored, never
   a credential, and provider definitions stay in the file. Saved settings apply the next time the portal starts; the
-  screen says so while they differ from the running ones.
+  screen says so while they differ from the running ones. The file as it is, and the diff, show only to a person who can
+  save: an approver, or everybody when roles are off. Others see it with what looks like a secret hidden, and the screen
+  says so.
 - **States** is a gallery of the shared states (the five state words, loading, empty, error, offline, refused and
   unavailable), each naming the problem and the remedy, rendered by the same components every screen uses; the browser
   tests pin it.
@@ -535,7 +542,8 @@ OpenAI-compatible endpoint. Without a provider the drawer says how to add one.
 - **Context.** With *Attach this screen's context* on (the default), each message carries the panel id, the view, the
   panel's summary and the first 4000 characters of the visible text of the screen; the whole context is capped at 8000. A
   cut ends with a mark that tells the model how much is missing, and the drawer says that only part of the screen was
-  sent. Switch it off to send the question alone.
+  sent. Switch it off to send the question alone. The text of `bricksmith.toml` and the diff of a change, on *Settings*,
+  are never sent, with your role or any other.
 - **Read-only tools.** The assistant may ask for the portal's own reads (the same data the screens load, for the panels
   that are available to you, with your role). It cannot change anything.
 - **Usage and caps.** Each answer shows its tokens and model, and the conversation a running total. `[portal.assistant]`

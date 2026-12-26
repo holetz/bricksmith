@@ -57,8 +57,9 @@ function Brand({ brand }) {
 }
 
 // One group's card; only the chosen one is shown, and every field stays in the form.
-function Group({ id, current, children, ...rest }) {
-  const [, title, lead] = GROUPS.find((g) => g[0] === id);
+function Group({ id, current, children, lead: other, ...rest }) {
+  const [, title, usual] = GROUPS.find((g) => g[0] === id);
+  const lead = other || usual;
   return html`<section class="card card-flush group" data-group=${id} hidden=${current !== id} ...${rest}>
     <header class="group-head"><h2>${title}</h2>${lead ? html`<p>${lead}</p>` : null}</header>
     <div class="group-body">${children}</div></section>`;
@@ -141,8 +142,9 @@ function Form({ data, reload, notice, setNotice, group, setGroup }) {
         <${Group} id="brand" current=${group} data-test="brand-settings">
           <${Brand} brand=${data.brand} />
         <//>
-        <${Group} id="file" current=${group}>
-          ${data.exists ? html`<pre data-test="file" tabindex="0" aria-label="Current bricksmith.toml">${data.text}</pre>`
+        <${Group} id="file" current=${group} lead=${data.hidden ? "bricksmith.toml with what looks like a secret hidden." : undefined}>
+          ${data.hidden && data.exists ? html`<p class="note" data-test="file-hidden">You cannot save settings, so what looks like a secret is hidden here and in the fields. A person who can save sees the file as it is.</p>` : null}
+          ${data.exists ? html`<pre data-test="file" data-private tabindex="0" aria-label="Current bricksmith.toml">${data.text}</pre>`
             : html`<p class="muted" data-test="no-file">There is no bricksmith.toml yet; a save creates it.</p>`}
         <//>
         <div class="actions">
@@ -152,7 +154,7 @@ function Form({ data, reload, notice, setNotice, group, setGroup }) {
         </div>
       </form>
       <${Notice} notice=${notice && { kind: notice.ok ? "ok" : "error", text: notice.text }} onClose=${() => setNotice(null)} />
-      ${diff !== null ? html`<${Card} title="Preview">${diff ? html`<pre data-test="diff" tabindex="0" aria-label="Change to bricksmith.toml">${diff}</pre>`
+      ${diff !== null ? html`<${Card} title="Preview">${diff ? html`<pre data-test="diff" data-private tabindex="0" aria-label="Change to bricksmith.toml">${diff}</pre>`
         : html`<p data-test="no-change">No change to write.</p>`}<//>` : null}
     </div>
   </div>`;

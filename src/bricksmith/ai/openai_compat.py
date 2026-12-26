@@ -8,6 +8,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from http.client import InvalidURL
 from typing import TYPE_CHECKING, Protocol
 
 from bricksmith._http import OPENER
@@ -33,6 +34,7 @@ HTTP_TOO_MANY = 429
 HTTP_BAD_REQUEST = 400
 HTTP_OK_MAX = 299
 _CONTENT_FILTER = "content_filter"
+_NOT_AN_ADDRESS = "the configured address of the provider is not a valid URL"
 
 
 class HttpResponse(Protocol):
@@ -76,11 +78,16 @@ class UrllibTransport:
 
     def post(self, url: str, headers: Mapping[str, str], body: bytes, *, timeout: float) -> HttpResponse:
         """Send the request; a socket timeout becomes ``AITimeoutError``."""
-        request = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")  # noqa: S310 - the URL is the configured endpoint
+        try:
+            request = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")  # noqa: S310 - the URL is the configured endpoint
+        except ValueError:
+            raise AIProviderError(_NOT_AN_ADDRESS) from None
         try:
             raw = OPENER.open(request, timeout=timeout)
         except urllib.error.HTTPError as error:
             return _UrllibResponse(error.code, dict(error.headers.items()), error)
+        except InvalidURL:
+            raise AIProviderError(_NOT_AN_ADDRESS) from None
         except TimeoutError as error:
             raise AITimeoutError(_no_answer(url, timeout)) from error
         except urllib.error.URLError as error:
@@ -151,6 +158,9 @@ def iter_sse(lines: Iterator[bytes]) -> Iterator[dict[str, object]]:
 class OpenAICompatibleProvider:
     """Chat completions against ``<base_url>/chat/completions``."""
 
+    #: The key of the provider's table that gives the address.
+    address_key = "base_url"
+
     def __init__(  # noqa: PLR0913 - one keyword per documented setting
         self,
         base_url: str,
@@ -179,7 +189,7 @@ class OpenAICompatibleProvider:
             key = os.environ.get(self.api_key_env)
             if not key:
                 msg = f"{self.name}: environment variable {self.api_key_env} is not set"
-                raise AIAuthError(msg)
+                raise AIAuthError(msg, setting=f"[ai.providers.{self.name}] api_key_env")
             headers["Authorization"] = f"Bearer {key}"
         return headers
 
@@ -205,7 +215,12 @@ class OpenAICompatibleProvider:
         return json.dumps(body).encode("utf-8")
 
     def _post(self, body: bytes) -> HttpResponse:
-        response = self.transport.post(f"{self.base_url}/chat/completions", self._headers(), body, timeout=self.timeout)
+        url, headers = f"{self.base_url}/chat/completions", self._headers()
+        try:
+            response = self.transport.post(url, headers, body, timeout=self.timeout)
+        except (AIProviderError, AITimeoutError) as error:  # nothing answered at the address
+            error.setting = f"[ai.providers.{self.name}] {self.address_key}"
+            raise
         raise_for_status(response, self.name)
         return response
 

@@ -41,9 +41,11 @@ from bricksmith.app.guards import Guards, Refused, reply
 from bricksmith.failures import trail
 from bricksmith.portal import brand, find
 from bricksmith.portal.answers import Answers
+from bricksmith.portal.config import profile_state, shown_profile
 from bricksmith.portal.panel import SECTIONS, Partial, PortalContext
 from bricksmith.portal.registry import Registry, Unavailable
 from bricksmith.portal.session import LocalSession, Session
+from bricksmith.portal.shown import clean
 from bricksmith.portal.summaries import Summaries
 
 if TYPE_CHECKING:
@@ -190,14 +192,18 @@ class Portal:
             "sections": list(SECTIONS),
             "refresh_seconds": self.config.refresh_seconds,
             "read_only": self.read_only,
-            "connection": {"profile": self.config.profile, "warehouse": self.config.warehouse},
+            "connection": {
+                "profile": shown_profile(self.config),
+                "profile_state": profile_state(self.config),
+                "warehouse": clean(self.config.warehouse),
+            },
             "panels": [{**p.describe(ctx), "summary": found[p.id]} for p in self.registry.panels],
         }
 
     def brand(self) -> dict[str, str | None]:
         """Return what the top bar shows: the name, the accent in effect (``None``: default) and the logo's route."""
         return {
-            "name": self.config.brand.name or self.project.name,
+            "name": clean(self.config.brand.name) or self.project.name,
             "accent": self.config.brand.accent,
             "logo": "/brand/logo" if self.config.logo else None,
         }
@@ -248,9 +254,10 @@ class Portal:
 
         if self.cache is None:
             return compute()
+        # the role is part of the key: an answer made for an approver never reaches the same person with a lower role
         version = getattr(panel, "version", None)
         probe = (lambda: version(ctx)) if callable(version) else (lambda: "")
-        key = Key(ctx.identity, panel_id, name, "", tuple(sorted(query.items())))
+        key = Key(ctx.identity, panel_id, name, ctx.role or "", tuple(sorted(query.items())))
         value, how = self.cache.get(key, probe, compute, keep=lambda value: not isinstance(value, Partial))
         request.state.cache = how
         return value

@@ -80,9 +80,23 @@ def test_lowest_check_resolves_the_lowest_direct_versions_with_every_extra() -> 
     withs = {command[i + 1] for i, arg in enumerate(command) if arg == "--with"}
     assert set(lowest_check.TEST_TOOLS) <= withs
     assert all(">=" in tool for tool in lowest_check.TEST_TOOLS)
-    # Every extra's and the remote group's requirement is a direct one, so its floor is what gets resolved.
+    # Every extra's and remote-only requirement is a direct one, so its floor is what gets resolved.
     assert {"databricks-sdk>=0.171", "databricks-connect>=17.3,<20", "mlflow>=3.18"} <= withs
     assert all(">=" in requirement for requirement in lowest_check.declared_requirements())
+    # The lock's higher Connect floor in the remote group does not replace the spark extra's.
+    assert "databricks-connect>=18.3.9,<20" not in withs
+
+
+def test_lowest_check_keeps_the_extras_floor_and_the_remote_only_packages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[project.optional-dependencies]\nspark = ["shared[extra]>=1"]\n'
+        '[dependency-groups]\nremote = ["shared>=2", "only>=3"]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(lowest_check, "ROOT", tmp_path)
+    assert lowest_check.declared_requirements() == ["shared[extra]>=1", "only>=3"]
 
 
 def test_lowest_check_runs_in_the_repository_and_returns_the_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:

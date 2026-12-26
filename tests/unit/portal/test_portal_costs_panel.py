@@ -283,6 +283,7 @@ def test_the_overview_names_the_scope_and_the_profile(
     assert found["portal_reads"]["statements"] == 4
 
 
+@pytest.mark.usefixtures("portal_costs_panel_profile")
 def test_the_cli_names_the_profile(portal_costs_panel_panel: Costs, portal_costs_panel_project: Path) -> None:
     assert portal_costs_panel_panel.describe(_ctx(portal_costs_panel_project))["cli"].endswith("--profile free")
     assert portal_costs_panel_panel.describe(_ctx(portal_costs_panel_project, None))["cli"].endswith(

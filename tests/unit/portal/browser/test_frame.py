@@ -137,8 +137,10 @@ class Framed(Harness):
 
 
 @pytest.fixture
-def framed(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
-    """The framed portal; ``read_only`` by indirect parametrization."""
+def framed(request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    """The framed portal on a machine with the profile ``free``; ``read_only`` by indirect parametrization."""
+    (tmp_path / "databrickscfg").write_text("[free]\n", encoding="utf-8")
+    monkeypatch.setenv("DATABRICKS_CONFIG_FILE", str(tmp_path / "databrickscfg"))
     started = Framed(tmp_path, read_only=getattr(request, "param", False)).start()
     yield started
     started.stop()
@@ -207,6 +209,20 @@ def test_the_foot_shows_the_connection_and_notices_open_the_inbox(page: Page) ->
     bell.click()
     menu.get_by_text("Release the held run").click()
     expect(page.page).to_have_url(re.compile(r"#/kit/states$"))
+
+
+def test_the_foot_never_shows_a_profile_this_machine_does_not_have(framed: Framed, page: Page, tmp_path: Path) -> None:
+    assert framed.port
+    (tmp_path / "databrickscfg").write_text("[another]\n", encoding="utf-8")
+    page.sign_in("#/kit")
+    foot = page.page.locator("[data-test=connection]")
+    expect(foot).to_contain_text("wrong setting")
+    expect(foot).not_to_contain_text("free")
+    page.shot("foot-wrong-profile")
+    (tmp_path / "databrickscfg").write_text("no section\n", encoding="utf-8")
+    page.page.reload()
+    page.ready()
+    expect(foot).to_contain_text("not checked")
 
 
 @pytest.mark.parametrize("framed", [False, True], indirect=True)
