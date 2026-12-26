@@ -139,6 +139,7 @@ class SettingsDesk:
             "preview": report,
             "cut": series.cut if series else None,  # the preview judged only the periods the read brought
             "settings_cut": read.cut,  # the value in effect was looked for among these changes only
+            "persistence_found": held is not None,  # else the alerts were replayed with the default policy
             "seen": (latest(rows, change.monitor, change.entity, change.kind, change.key) or {}).get("change_id", ""),
         }
 

@@ -109,11 +109,11 @@ export function fieldOf(kind, message) {
   return KEYED[kind] && /\b(id|key)\b/.test(words) ? "key" : "body";
 }
 
-function Input({ spec, value, onChange, error }) {
+function Input({ spec, value, onChange, error, empty }) {
   const id = "f-" + spec.name;
   const input = spec.type === "select"
     ? html`<select id=${id} data-field=${spec.name} value=${value} onChange=${(e) => onChange(e.target.value)} aria-invalid=${Boolean(error)}>
-        ${spec.options.map((o) => html`<option value=${o}>${o || "(unchanged)"}</option>`)}</select>`
+        ${spec.options.map((o) => html`<option value=${o}>${o || empty}</option>`)}</select>`
     : spec.type === "check"
       ? html`<input id=${id} data-field=${spec.name} type="checkbox" checked=${value === "true"}
           onChange=${(e) => onChange(e.target.checked ? "true" : "")} />`
@@ -148,7 +148,7 @@ export function EditorFields({ kinds, state, change, current, cut, keys, errors,
           onInput=${(e) => change({ raw: e.target.value })} aria-invalid=${Boolean(errors.body)}></textarea>
         ${errors.body ? html`<span class="field-error" role="alert" data-test="error-body">${errors.body}</span>` : null}</label>`
       : html`<div class="fields" data-test="editor-fields">${fields.map((spec) => html`<${Input} spec=${spec}
-          value=${values[spec.name] ?? ""} error=${errors[spec.name]}
+          value=${values[spec.name] ?? ""} error=${errors[spec.name]} empty=${!current && cut ? "(left out)" : "(unchanged)"}
           onChange=${(v) => change({ edits: { ...state.edits, [spec.name]: v } })} />`)}
         ${errors.body ? html`<span class="field-error" role="alert" data-test="error-body">${errors.body}</span>` : null}</div>`}`;
 }

@@ -6,7 +6,7 @@ import { scaled } from "./readings.js";
 import { ChartFrame } from "./charts/core.js";
 import { columnsFor, seriesOption, seriesRows, SERIES_COLUMNS } from "./charts/series-chart.js";
 import { label } from "./format.js";
-import { Compare, Direction } from "./settings-form.js";
+import { AMONG_READ, Compare, Direction } from "./settings-form.js";
 
 const show = (v) => (v === null || v === undefined ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v));
 const where = (a) => [a.column, a.metric, a.segment].filter(Boolean).join(" · ") || "all";
@@ -46,15 +46,23 @@ export function Preview({ assessed, kind, setting, body, series, theme }) {
   const rows = useMemo(() => seriesRows(entries), [overlay]);
   const changes = preview.changes || [];
   const changed = preview.changed ?? changes.length;
+  // The settings were cut and the value in effect was not among them: no sentence may take it for a default or an equal.
+  const lost = Boolean(assessed.settings_cut) && !assessed.current;
+  const covered = lost && kind === "rule"; // the replay matched the results by the proposed rule alone
+  const note = !preview.supported ? preview.note : covered && body === null
+    ? `What the removal would do to the colours and the alerts is not known: no rule in effect was found${AMONG_READ}.` : "";
   return html`<div class="preview" data-test="settings-preview">
     <p class=${"direction " + assessed.direction} data-test="preview-direction"><${Direction} value=${assessed.direction} /> <strong>Direction: ${assessed.direction}</strong>
       ${relax ? " — needs an approver who is not the author" : assessed.direction === "tighten" ? " — applies at once" : ""}</p>
     <${Compare} current=${assessed.current} proposed=${body} cut=${assessed.settings_cut} testid="preview-compare" />
     ${assessed.diff.length ? html`<div class="table-wrap"><table data-test="preview-diff"><thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
-      <tbody>${assessed.diff.map((d) => html`<tr><td>${d.field}</td><td>${show(d.before)}</td><td>${show(d.after)}</td></tr>`)}</tbody></table></div>` : html`<p class="hint">No difference from the value in effect.</p>`}
+      <tbody>${assessed.diff.map((d) => html`<tr><td>${d.field}</td><td>${show(d.before)}</td><td>${show(d.after)}</td></tr>`)}</tbody></table></div>` : html`<p class="hint">${lost
+        ? `Nothing in effect was found${AMONG_READ}, so the difference is not known.` : "No difference from the value in effect."}</p>`}
     <${SettingsCut} cut=${assessed.settings_cut} />
-    ${!preview.supported ? html`<p class="hint" data-test="preview-note">${preview.note}</p>` : html`
+    ${note ? html`<p class="hint" data-test="preview-note">${note}</p>` : html`
       <${CutNote} cut=${assessed.cut} />
+      ${covered ? html`<p class="hint" data-test="preview-only-covered">Only the results the proposed rule covers were replayed: no rule in effect was found${AMONG_READ}.</p>` : null}
+      ${assessed.settings_cut && !assessed.persistence_found ? html`<p class="hint" data-test="preview-persistence">The alerts were replayed with the default persistence: none in effect was found${AMONG_READ}.</p>` : null}
       <div class="effects">
         <div data-test="preview-opened"><h5>Alerts opened (${preview.opened.length})</h5>
           ${preview.opened.length ? html`<ul>${preview.opened.map((a) => html`<li>${where(a)}</li>`)}</ul>` : html`<p class="subtle">none</p>`}</div>

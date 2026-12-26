@@ -217,3 +217,13 @@ def test_a_cut_of_the_settings_table_is_said_where_the_settings_are_used(monkeyp
     )
     assert refused.status_code == 400 and f"written since {NOW}" in refused.json()["error"]
     assert len(sql.tables[TABLE]) == 2  # nothing was written
+
+
+def test_the_preview_says_whether_a_persistence_in_effect_was_found() -> None:
+    client, _sql = _client()
+    asked = _change(_rule(0.1, 0.2))
+    assert client.post("/api/settings/preview", json=asked, headers=_as("ana")).json()["persistence_found"] is False
+    policy = {"monitor": "stability", "name": DATASET, "kind": "persistence", "key": "", "body": '{"red": 1}'}
+    row = client.post("/api/settings/propose", json={**policy, "reason": "review"}, headers=_as("ana")).json()["change"]
+    client.post("/api/settings/approve", json={"change_id": row["change_id"], "reason": "ok"}, headers=_as("bo"))
+    assert client.post("/api/settings/preview", json=asked, headers=_as("ana")).json()["persistence_found"] is True
