@@ -361,7 +361,7 @@ class Workspace:
             if not hasattr(ops, "read_replay"):
                 return {name: ops.replay(entity or "", as_of=as_of)}
             replayed = ops.read_replay(entity or "", as_of=as_of)
-            return {name: replayed.alerts, "cut": replayed.cut, "decisions_cut": replayed.decisions_cut}
+            return {name: replayed.alerts, "cut": replayed.cut}
         return {name: getattr(ops, name)().payload()}
 
     @staticmethod

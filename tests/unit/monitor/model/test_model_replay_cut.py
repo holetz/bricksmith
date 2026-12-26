@@ -14,6 +14,7 @@ import pytest
 from bricksmith.monitor.model import ops as ops_module
 from bricksmith.monitor.model.ops import ModelOperations
 from bricksmith.monitor.model.tables import ACTIONS, RESULTS, RUNS, SCHEMAS
+from bricksmith.monitor.operations import SERIES_LIMIT
 
 NOW = "2026-02-01T10:00:00+00:00"
 _TYPES = {"DOUBLE": "REAL", "INT": "INTEGER", "BIGINT": "INTEGER"}
@@ -92,7 +93,6 @@ def test_results_are_read_newest_first_and_a_cut_is_said(extra: int) -> None:
         assert read.cut == {"since": _period(2), "partial": False} and _period(1) not in periods
     else:
         assert read.cut is None and _period(1) in periods
-    assert read.decisions_cut is None
 
 
 @pytest.mark.parametrize("extra", [0, 1], ids=["at the limit", "one past it"])
@@ -104,55 +104,46 @@ def test_a_period_longer_than_one_read_is_said_to_be_read_in_part(extra: int) ->
     assert read.cut == ({"since": _period(1), "partial": True} if extra else None) and read.alerts == []
 
 
-@pytest.mark.parametrize("extra", [0, 1], ids=["at the limit", "one past it"])
-def test_runs_left_out_cut_the_periods_they_judged(extra: int) -> None:
+@pytest.mark.parametrize("extra", [0, 1], ids=["at the series limit", "one past it"])
+def test_runs_are_read_whole(extra: int) -> None:
     warehouse = Warehouse()
-    total = ops_module.SERIES_LIMIT + extra
-    warehouse.add(RESULTS, [_result(n, run=f"r{n}", light="red" if n in (1, total) else "green")
-                            for n in range(1, total + 1)])  # fmt: skip
+    total = SERIES_LIMIT + extra
+    warehouse.add(RESULTS, [_result(n, run=f"r{n}", light="red" if n == 1 else "green") for n in range(1, total + 1)])
+    # a failed run with rows of the oldest period, whose finished run is the oldest of all
+    warehouse.add(RESULTS, [_result(1, run="bad")])
     warehouse.add(RUNS, [_run(f"r{n}", _finished(n)) for n in range(1, total + 1)])
+    warehouse.add(RUNS, [{**_run("bad", "2026-02-01T00:00:00+00:00"), "status": "failed"}])
     read = _ops(warehouse).read_replay("m")
-    periods = {a["monitoring_period"] for a in read.alerts}
-    assert _period(total) in periods
-    assert read.cut == ({"since": _period(2), "partial": False} if extra else None)
-    assert (_period(1) in periods) is not bool(extra)
+    assert read.cut is None and _period(1) in {a["monitoring_period"] for a in read.alerts}
 
 
-def test_a_superseded_run_left_out_cuts_nothing() -> None:
-    warehouse = Warehouse()
-    total = ops_module.SERIES_LIMIT
-    warehouse.add(RESULTS, [_result(n, run=f"r{n}") for n in range(1, total + 1)] + [_result(1, run="old")])
-    warehouse.add(RUNS, [_run("old", "2025-01-01T00:00:00+00:00")])
-    warehouse.add(RUNS, [_run(f"r{n}", _finished(n)) for n in range(1, total + 1)])
-    assert _ops(warehouse).read_replay("m").cut is None
-
-
-def test_a_newest_period_whose_run_was_not_read_is_not_said_to_be_read_whole() -> None:
-    warehouse = Warehouse()
-    total = ops_module.SERIES_LIMIT + 1
-    warehouse.add(RESULTS, [_result(1, run="r1"), _result(2, run="old", light="red")])
-    warehouse.add(RUNS, [_run("old", "2025-01-01T00:00:00+00:00")])
-    warehouse.add(RUNS, [_run(f"r{n}", _finished(n)) for n in range(1, total)])
-    read = _ops(warehouse).read_replay("m")
-    assert read.cut == {"since": _period(2), "partial": True} and read.alerts == []
-
-
-@pytest.mark.parametrize("extra", [0, 1], ids=["at the limit", "one past it"])
-def test_actions_are_read_newest_first_and_a_cut_is_said(extra: int) -> None:
+@pytest.mark.parametrize("extra", [0, 1], ids=["at the series limit", "one past it"])
+def test_actions_are_read_whole(extra: int) -> None:
     warehouse = Warehouse()
     warehouse.add(RESULTS, [_result(1, light="red")])
     warehouse.add(RUNS, [_run("r")])
     alert = _ops(warehouse).replay("m")[0]["alert_id"]
-    total = ops_module.SERIES_LIMIT + extra
-    actions = [
-        {"action_id": f"a{n:05d}", "model": "m", "alert_id": "other", "action": "analysis", "created_at": _finished(n)}
-        for n in range(1, total)
+    oldest = {"action_id": "a", "model": "m", "alert_id": alert, "action": "closed", "created_at": _finished(0)}
+    others = [
+        {"action_id": f"b{n:05d}", "model": "m", "alert_id": "other", "action": "analysis", "created_at": _finished(n)}
+        for n in range(1, SERIES_LIMIT + extra)
     ]
-    newest = {"action_id": "z", "model": "m", "alert_id": alert, "action": "closed", "created_at": _finished(total)}
-    warehouse.add(ACTIONS, [*actions, newest])
+    warehouse.add(ACTIONS, [oldest, *others])
+    assert _ops(warehouse).read_replay("m").alerts[0]["state"] == "closed"
+
+
+@pytest.mark.parametrize("partial", [False, True], ids=["periods", "one period in part"])
+def test_a_cut_read_with_no_finished_run_is_not_said_to_be_judged(
+    monkeypatch: pytest.MonkeyPatch,
+    partial: bool,  # noqa: FBT001 - a case of the table
+) -> None:
+    warehouse = Warehouse()
+    rows = [_result(2, column=f"c{n}") for n in range(3)] if partial else [_result(n) for n in (1, 2, 3)]
+    warehouse.add(RESULTS, rows)
+    warehouse.add(RUNS, [{**_run("r"), "status": "failed"}])
+    monkeypatch.setattr(ops_module, "_RESULT_LIMIT", 2)
     read = _ops(warehouse).read_replay("m")
-    assert read.alerts[0]["state"] == "closed" and read.cut is None
-    assert read.decisions_cut == ({"since": _finished(2), "partial": False} if extra else None)
+    assert read.alerts == [] and read.cut == {"since": _period(2), "partial": partial, "unjudged": True}
 
 
 def _series(column: str, lights: str) -> list[dict[str, Any]]:
@@ -163,14 +154,14 @@ def _series(column: str, lights: str) -> list[dict[str, Any]]:
 def test_an_alert_that_depends_on_periods_left_out_says_what_it_could_not_see(monkeypatch: pytest.MonkeyPatch) -> None:
     warehouse = Warehouse()
     # period 1 is left out; in what is read, `late` opens after three greens and `early` right away
-    warehouse.add(RESULTS, _series("early", "r" + "rr" + "g" * 13) + _series("late", "g" + "ggg" + "g" * 9 + "rrg"))
+    warehouse.add(RESULTS, _series("early", "r" + "rr" + "g" * 16) + _series("late", "g" * 16 + "rrg"))
     warehouse.add(RUNS, [_run("r")])
-    monkeypatch.setattr(ops_module, "_RESULT_LIMIT", 31)
+    monkeypatch.setattr(ops_module, "_RESULT_LIMIT", 37)
     read = _ops(warehouse).read_replay("m")
     assert read.cut == {"since": _period(2), "partial": False}
     spans = {a["column"]: a for a in read.alerts if a["kind"] == "persistence"}
     assert spans["early"]["unseen"] == ["start", "recurrence"]
-    assert "unseen" not in spans["late"]  # three greens closed whatever was open, and twelve periods passed
+    assert "unseen" not in spans["late"]  # twelve periods passed since the three greens that closed whatever was open
     assert all("unseen" not in a for a in read.alerts if a["kind"] == "light")  # one period is all a light needs
     plain = _ops(warehouse).replay("m")
     assert [a["alert_id"] for a in plain] == [a["alert_id"] for a in read.alerts]
@@ -188,3 +179,18 @@ def test_an_alert_soon_after_the_first_period_read_may_be_a_recurrence(monkeypat
     monkeypatch.setattr(ops_module, "_RESULT_LIMIT", 5)
     span = next(a for a in _ops(warehouse).read_replay("m").alerts if a["kind"] == "persistence")
     assert span["unseen"] == ["recurrence"]
+
+
+def test_an_alert_closed_in_view_may_make_the_next_one_a_recurrence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    warehouse = Warehouse()
+    warehouse.add(RESULTS, _series("score", "rr" + "g" * 12 + "rr"))
+    warehouse.add(RUNS, [_run("r")])
+    whole = next(
+        a for a in _ops(warehouse).replay("m") if a["kind"] == "persistence" and a["opened_period"] > _period(2)
+    )
+    assert whole["recurrence"]
+    monkeypatch.setattr(ops_module, "_RESULT_LIMIT", 14)
+    span = next(a for a in _ops(warehouse).read_replay("m").alerts if a["kind"] == "persistence")
+    assert not span["recurrence"] and span["unseen"] == ["recurrence"]

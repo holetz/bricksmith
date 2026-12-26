@@ -47,7 +47,7 @@ _STATUS_COLUMNS = (
     "model", "model_version", "monitoring_period", "period_date", "light_rank", "light", "red", "yellow", "errors",
     "row_count",
 )  # fmt: skip
-_RESULT_LIMIT = 100_000  # the most results one replay reads; runs and actions take SERIES_LIMIT
+_RESULT_LIMIT = 100_000  # the most results one replay reads
 _NUMERIC = {"DOUBLE": float, "INT": int, "BIGINT": int}
 
 
@@ -57,38 +57,17 @@ def _now() -> str:
 
 @dataclass(frozen=True)
 class ReplayRead:
-    """The alerts a replay rebuilds and what its reads left out.
+    """The alerts a replay rebuilds and what the limit of its results left out.
 
-    ``cut`` is ``None`` when every result was judged; otherwise ``{"since", "partial"}``: ``since`` is the first
-    monitoring period read whole, or, with ``partial``, the only period read, and only in part. ``decisions_cut`` says
-    the same of the actions, by ``created_at``. In a cut read an alert whose persistence depends on the periods left
-    out has an ``unseen`` list (see :func:`bricksmith.monitor.model.engine.unseen_history`).
+    ``cut`` is ``None`` when every result was read; otherwise ``{"since", "partial"}``: ``since`` is the first
+    monitoring period read whole, or, with ``partial``, the only period read, and only in part. It also has
+    ``unjudged`` when no result read comes from a finished run, so that no alert says nothing. In a cut read an alert
+    whose persistence depends on the periods left out has an ``unseen`` list (see
+    :func:`bricksmith.monitor.model.engine.unseen_history`).
     """
 
     alerts: list[dict[str, Any]]
     cut: dict[str, Any] | None = None
-    decisions_cut: dict[str, Any] | None = None
-
-
-def _judged_tail(results: SeriesRead, runs: list[dict[str, Any]]) -> SeriesRead:
-    """Return the results from the first period after the newest one whose run was left out of the runs read.
-
-    A period with no run to judge it would vanish from the replay, and the periods around it would count as consecutive.
-    """
-    known = {(r["run_id"], r["model"]) for r in runs}
-    of_run: dict[tuple[Any, ...], bool] = {}
-    for r in results.points:
-        key = (r.get("model_version"), r["monitoring_period"])
-        of_run[key] = of_run.get(key, False) or (r["run_id"], r["model"]) in known
-    lost = {period for (_version, period), found in of_run.items() if not found}
-    if not lost:
-        return results
-    last = max(i for i, r in enumerate(results.points) if r["monitoring_period"] in lost)
-    period = results.points[last]["monitoring_period"]
-    tail = [r for r in results.points[last + 1 :] if r["monitoring_period"] != period]
-    if tail:
-        return SeriesRead(tail, str(tail[0]["monitoring_period"]))
-    return SeriesRead([], str(period), partial=True)
 
 
 def _select(table: str, columns: tuple[str, ...]) -> str:
@@ -285,7 +264,7 @@ class ModelOperations:
         return [{k: v for k, v in a.items() if k != "unseen"} for a in alerts]
 
     def read_replay(self, model: str, *, config: ModelMonitorConfig | None = None, as_of: str = "") -> ReplayRead:
-        """Replay as :meth:`replay` does, and say what the reads of results, runs and actions left out."""
+        """Replay as :meth:`replay` does, and say what the read of the results left out."""
         _need(model, "model")
         where = {"model": model}
         newest = (
@@ -293,21 +272,19 @@ class ModelOperations:
             f" LIMIT {_RESULT_LIMIT + 1}"
         )
         found = self._read(self._t(RESULTS), tuple(SCHEMAS[RESULTS]), where, newest)
-        # By finish: a run left out then finished before every run read, so a period with a run read has its latest.
-        tail = f" ORDER BY `finished_at` DESC, `run_id` DESC LIMIT {SERIES_LIMIT + 1}"
-        runs = self._read(self._t(RUNS), tuple(SCHEMAS[RUNS]), where, tail)
         results = newest_periods(found, "monitoring_period", _RESULT_LIMIT)
-        if len(runs) > SERIES_LIMIT:
-            runs = runs[:SERIES_LIMIT]
-            results = _judged_tail(results, runs)
-        actions = self.read_actions(model)
+        runs = self._read(self._t(RUNS), tuple(SCHEMAS[RUNS]), where)
+        stored = self._read(self._t(ACTIONS), tuple(SCHEMAS[ACTIONS]), where)
         rows, alerts = replay_alerts(
             [_typed(RESULTS, r) for r in results.points], [_typed(RUNS, r) for r in runs], config=config,
-            created_at=self._now(), actions=actions.points, as_of=as_of,
+            created_at=self._now(), actions=stored, as_of=as_of,
         )  # fmt: skip
-        if results.cut:
+        cut = results.cut
+        if cut:
             alerts = unseen_history(rows, alerts, config)
-        return ReplayRead(alerts, results.cut, actions.cut)
+            if not rows:
+                cut = {**cut, "unjudged": True}
+        return ReplayRead(alerts, cut)
 
     def rerun(self, job_id: str | int) -> dict[str, Any]:
         """Start a run of the project's job, which re-judges the models and folds the decisions; return its run id."""

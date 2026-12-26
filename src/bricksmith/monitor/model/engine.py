@@ -1032,9 +1032,10 @@ def unseen_history(
     """Return ``alerts`` replayed from a history whose older periods are missing, each with what it could not see.
 
     ``results`` are the replayed rows. A persistence or trend alert gets an ``unseen`` list when the periods left out
-    could change it: ``start`` when no run of ``close_after`` green periods comes before its opening, so it may have
-    been open already (with another opening, severity, id and decision); ``recurrence`` when it opened too early to
-    tell whether it is one; ``trend`` for a trend ``config`` fitted again on the periods read.
+    could change it. ``start``: no run of ``close_after`` green periods comes before its opening, so it may have been
+    open already, with another opening, severity, id and decision. ``recurrence``: it opened too soon after the first
+    such run (or there is none) to tell whether it is one, since the alert that run closed may not have been seen.
+    ``trend``: its trend was fitted again, by ``config``, on the periods read.
     """
     series: dict[tuple[str, ...], dict[str, Mapping[str, Any]]] = {}
     for row in results:
@@ -1051,12 +1052,16 @@ def unseen_history(
         rows = series[_series(alert)]
         before = [str(rows[p].get(field_name)) for p in sorted(rows) if p < str(alert["opened_period"])]
         before = [status for status in before if status in (GREEN, YELLOW, RED)]
-        greens = longest = 0
-        for status in before:
+        greens, known = 0, None  # ``known``: the periods up to the first run of greens that closes whatever was open
+        for number, status in enumerate(before, start=1):
             greens = greens + 1 if status == GREEN else 0
-            longest = max(longest, greens)
-        unseen = [] if longest >= policy.close_after else ["start"]
-        if not alert.get("recurrence") and len(before) < policy.recurrence:
+            if greens >= policy.close_after:
+                known = number
+                break
+        unseen = ["start"] if known is None else []
+        # An alert open at the cut closes by ``known`` at the latest, maybe unseen: the window counts from there.
+        near = known is None or len(before) + 1 - known <= policy.recurrence
+        if policy.recurrence and not alert.get("recurrence") and near:
             unseen.append("recurrence")
         if field_name == "trend_status" and mine and config is not None and config.trend is not None:
             unseen.append("trend")

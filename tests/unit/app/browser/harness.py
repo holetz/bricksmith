@@ -278,7 +278,6 @@ class FakeModel(Fake):
         super().__init__(probe, "model", status, alerts)
         # set by a test: what the replay reads left out, and whether it rebuilds any alert
         self.replay_cut: dict[str, Any] | None = None
-        self.decisions_cut: dict[str, Any] | None = None
         self.replay_unseen: list[str] = []
         self.replay_empty = False
 
@@ -298,7 +297,7 @@ class FakeModel(Fake):
         alerts = [] if self.replay_empty else self.replay(name, as_of=as_of)
         if self.replay_unseen:
             alerts = [{**a, "unseen": self.replay_unseen} for a in alerts]
-        return ReplayRead(alerts, self.replay_cut, self.decisions_cut)
+        return ReplayRead(alerts, self.replay_cut)
 
     def rerun(self, job_id: str | int) -> dict[str, Any]:
         """Pretend to start the project's job."""

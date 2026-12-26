@@ -182,7 +182,7 @@ def test_the_model_rerun_starts_the_job_and_the_replay_previews_the_stored_rows(
     unset, _, _ = _client()
     assert "no job" in unset.post("/api/model/rerun", json={}, headers=WHO).json()["error"]
     assert client.get("/api/model/replay?name=churn&as_of=2026-02-01").json() == {
-        "replay": [], "cut": None, "decisions_cut": None,
+        "replay": [], "cut": None,
     }  # fmt: skip
     assert "model is required" in client.get("/api/model/replay").json()["error"]
     assert client.get("/api/stability/replay?name=orders").status_code == 404
