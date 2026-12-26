@@ -152,3 +152,49 @@ def test_a_capture_is_born_with_its_problem(made_store: MadeStore, old: bool) ->
     held = made_store.cq("section", str(done.spec_id), "Problem")["sections"][0]
     assert held["body"].strip("\n") == text
     assert made_store.titles() == ["Sort the seeds", "--Seeds: 'quoted' & more"]
+
+
+def order(store: MadeStore) -> list[str]:
+    return [str(s["id"]) for s in store.cq("rank")["specs"]]
+
+
+def levels(store: MadeStore) -> dict[str, object]:
+    return {str(s["id"]): (s["priority"] or {}).get("level") for s in store.cq("rank")["specs"]}
+
+
+def test_a_move_writes_the_fewest_levels_and_the_ranking_keeps_it(made_store: MadeStore) -> None:
+    for title in ("Second", "Third", "Fourth"):
+        made_store.ready(title)
+    work = source(made_store)
+    assert order(made_store) == ["1", "2", "3", "4"]
+    assert work.rank("4", before="1").detail["changed"] == ["4"]
+    assert order(made_store) == ["4", "1", "2", "3"]
+    assert work.rank("3", after="4").detail["changed"] == ["3"]
+    assert order(made_store) == ["4", "3", "1", "2"]
+    assert work.rank("3", after="4").detail["changed"] == []
+    held = levels(made_store)
+    assert (held["1"], held["2"]) == (None, None)
+
+
+def test_a_move_past_another_class_of_service_writes_nothing(made_store: MadeStore) -> None:
+    for title in ("Second", "Third"):
+        made_store.ready(title)
+    made_store.cq("service", "3", "expedite")
+    work = source(made_store)
+    assert order(made_store) == ["3", "1", "2"]
+    with pytest.raises(WorkRefusedError) as refused:
+        work.rank("2", before="3")
+    assert refused.value.message == (
+        "#2 cannot pass #3. The ranking goes by class of service before the rank: #2 is standard and #3 is expedite. "
+        "Nothing was moved."
+    )
+    assert levels(made_store) == {"1": None, "2": None, "3": None}
+    assert work.rank("2", after="3").detail["changed"] == ["2"]  # the first place of its own class
+    assert order(made_store) == ["3", "2", "1"]
+
+
+def test_a_launcher_that_does_not_say_its_groups_gets_no_move(made_store: MadeStore) -> None:
+    made_store.ready("Second")
+    with pytest.raises(WorkRefusedError, match="does not say what it orders before the rank"):
+        source(made_store, old=True).rank("2", before="1")
+    assert levels(made_store) == {"1": None, "2": None}

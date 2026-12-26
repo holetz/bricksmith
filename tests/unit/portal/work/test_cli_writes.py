@@ -31,8 +31,10 @@ def specs_args(fake: FakeCq) -> list[list[str]]:
 def rank_reply(fake: FakeCq, levels: dict[int, int]) -> None:
     fake.reply(
         "rank",
-        {**ENVELOPE, "specs": [{"rank": r, "id": i, "stage": "ready"} for i, r in levels.items()]},
-    )
+        {**ENVELOPE, "specs": [{"rank": r, "id": i, "stage": "ready", "group": [3], "priority": {"level": r}}
+                               for i, r in levels.items()]},
+    )  # fmt: skip
+    fake.reply("list --full", {**ENVELOPE, "specs": []})
 
 
 def test_capture_is_one_write_that_carries_the_problem(fake_cq: FakeCq, tmp_path: Path) -> None:
@@ -151,15 +153,25 @@ def test_note_runs_discover(fake_cq: FakeCq, tmp_path: Path) -> None:
     assert specs_args(fake_cq)[0][:3] == ["discover", "7", "a finding"]
 
 
-def test_rank_changes_only_priority_levels(fake_cq: FakeCq, tmp_path: Path) -> None:
+def test_rank_writes_one_level_for_the_spec_that_moves(fake_cq: FakeCq, tmp_path: Path) -> None:
     rank_reply(fake_cq, {1: 1, 2: 2, 3: 3})
     fake_cq.reply("record", {"ok": True})
-    result = source(fake_cq, tmp_path).rank("3", before="1")
-    assert result.detail["order"] == ["3", "1", "2"]
+    with pytest.raises(WorkRefusedError, match="the ranking kept #3 where it was"):  # this one never moves anything
+        source(fake_cq, tmp_path).rank("3", before="1")
     writes = [a for a in specs_args(fake_cq) if a[0] == "record"]
-    assert writes
-    assert all(w[2] == "priority" and w[3] == "--set" and w[4].startswith("level=") for w in writes)
-    assert {w[1] for w in writes} == {"1", "2", "3"}
+    assert [w[:5] for w in writes] == [["record", "3", "priority", "--set", "level=-9"]]
+
+
+def test_a_move_cut_in_the_middle_says_how_much_was_written(fake_cq: FakeCq, tmp_path: Path) -> None:
+    rows = [{"rank": n, "id": n, "group": [3], "priority": None} for n in (1, 2, 3)]
+    fake_cq.reply("rank", {**ENVELOPE, "specs": rows})
+    fake_cq.reply("list --full", {**ENVELOPE, "specs": []})
+    fake_cq.reply("record 1 priority --set level=10", {"ok": True})
+    fake_cq.reply("record", {"ok": False, "code": "sp-git-stale-write", "message": SECRET}, code=2)
+    with pytest.raises(WorkRefusedError) as refused:
+        source(fake_cq, tmp_path).rank("3", after="1")
+    assert refused.value.message.startswith("Only 1 of 2 levels were written (sp-git-stale-write), so #3 may not be")
+    assert SECRET not in refused.value.message
 
 
 def test_rank_after_and_noop(fake_cq: FakeCq, tmp_path: Path) -> None:

@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
     from bricksmith.portal.work.models import WaitingItem
 
+from bricksmith.portal.work.order import fewest_levels, level_of, passed
 from bricksmith.portal.work.source import WorkConflictError, WorkError, WorkRefusedError, WorkUnknownError, code_of
 
 CONTRACT = "management/v1"
@@ -72,6 +73,22 @@ PROBLEM_FAULTS = {
 }
 #: The refusals of a capture whose text speaks of the store and never of what was typed.
 STORE_CODES = ("sp-role-forbidden", "sp-no-subject")
+#: The classes of service, the first rule of the ranking, as the launcher names them.
+CLASSES = frozenset({"expedite", "fixed-date", "standard", "intangible"})
+
+
+def _service(row: Mapping[str, Any], name: str) -> object:
+    service = row.get("service")
+    return service.get(name) if isinstance(service, dict) else None
+
+
+#: The rules the ranking applies before the priority level, in its order, and what each reads in a row.
+RULES: tuple[tuple[str, Callable[[Mapping[str, Any]], object]], ...] = (
+    ("class of service", lambda row: row.get("classOfService")),
+    ("due date", lambda row: row.get("due")),
+    ("milestone", lambda row: row.get("milestone")),
+    ("cost of delay", lambda row: _service(row, "wsjf")),
+)
 NOT_COUNTED = "the launcher did not count its tasks"
 NO_COMMITS = "the launcher does not send the commits of the tasks"
 
@@ -714,28 +731,74 @@ class QuenchingCliSource:
             raise self._approved(sid)
         raise refusal
 
+    def _ranking(self) -> dict[str, Mapping[str, Any]]:
+        """Read the ranking now, past the answers kept: the rows by id, in its order."""
+        self.forget()
+        rows = sorted(self._read(["rank"])["specs"], key=lambda r: r["rank"])
+        return {str(r["id"]): r for r in rows}
+
     def rank(self, spec_id: str, *, before: str | None = None, after: str | None = None) -> WriteResult:
-        """Move a spec before or after another by rewriting priority levels."""
+        """Move a spec before or after another with the fewest priority levels, when the ranking would keep it there."""
         if (before is None) == (after is None):
             _fail("work-bad-rank", "give exactly one of before or after")
         anchor = str(before if before is not None else after)
-        sid = str(spec_id)
-        self.forget()
-        order = [str(r["id"]) for r in sorted(self._read(["rank"])["specs"], key=lambda r: r["rank"])]
-        if sid not in order or anchor not in order:
+        sid, rows = str(spec_id), self._ranking()
+        if sid not in rows or anchor not in rows:
             _fail("work-unknown-spec", f"{sid} or {anchor} is not in the ranking")
         if sid == anchor:
             _fail("work-bad-rank", "a spec cannot be ranked against itself")
-        order.remove(sid)
-        index = order.index(anchor) + (0 if before is not None else 1)
-        order.insert(index, sid)
+        order = list(rows)
+        wanted = [i for i in order if i != sid]
+        wanted.insert(wanted.index(anchor) + (0 if before is not None else 1), sid)
         changed: list[str] = []
-        current = {str(r["id"]): r["rank"] for r in self._read(["rank"])["specs"]}
-        for level, other in enumerate(order, 1):
-            if current.get(other) != level:
-                self._write(["record", other, "priority", "--set", f"level={level}"])
-                changed.append(other)
-        return WriteResult(ok=True, spec_id=sid, detail={"order": order, "changed": changed})
+        if wanted != order:
+            self._would_hold(sid, sorted(passed(order, sid, wanted), key=lambda i: i != anchor), rows)
+            mates = [i for i in wanted if rows[i].get("group") == rows[sid]["group"]]
+            dates = {str(r["id"]): str(r.get("date") or "") for r in self._read(["list", "--full"]).get("specs", [])}
+            keys = [(level_of(rows[i]), dates.get(i, ""), i) for i in mates]
+            self._relevel(sid, {mates[at]: level for at, level in fewest_levels(keys).items()}, changed)
+            self._landed(sid, anchor, first=before is not None)
+        return WriteResult(ok=True, spec_id=sid, detail={"order": wanted, "changed": changed})
+
+    @staticmethod
+    def _would_hold(sid: str, others: Sequence[str], rows: Mapping[str, Mapping[str, Any]]) -> None:
+        """Refuse a move past a spec that the ranking places by a rule that comes before the priority level."""
+        if any("group" not in rows[i] for i in (sid, *others)):
+            text = ("The launcher of this project does not say what it orders before the rank, so it is not known "
+                    "whether this move would hold. Nothing was moved.")  # fmt: skip
+            _say("work-rank-unknown", text)
+        moved = rows[sid]
+        other = next((i for i in others if rows[i]["group"] != moved["group"]), None)
+        if other is None:
+            return
+        rule = next((word for word, value in RULES if value(moved) != value(rows[other])), "another rule")
+        classes = [str(rows[i].get("classOfService")) for i in (sid, other)]
+        told = f": #{sid} is {classes[0]} and #{other} is {classes[1]}" if set(classes) <= CLASSES and \
+            classes[0] != classes[1] else ""  # fmt: skip
+        text = f"#{sid} cannot pass #{other}. The ranking goes by {rule} before the rank{told}. Nothing was moved."
+        _say("work-rank-not-honoured", text)
+
+    def _relevel(self, sid: str, levels: Mapping[str, int], changed: list[str]) -> None:
+        for spec, level in levels.items():
+            try:
+                self._write(["record", spec, "priority", "--set", f"level={level}"])
+            except WorkError as error:
+                if not changed:
+                    raise
+                text = (f"Only {len(changed)} of {len(levels)} levels were written ({code_of(error)}), so #{sid} may "
+                        "not be where you asked. Look at the board and move it again.")  # fmt: skip
+                raise WorkRefusedError(error.code, text) from None
+            changed.append(spec)
+
+    def _landed(self, sid: str, anchor: str, *, first: bool) -> None:
+        """Read the ranking again and say so when the levels written did not put the spec where it was asked."""
+        try:
+            order = list(self._ranking())
+        except WorkError:
+            return  # the levels were written, and the board says what it could not read
+        if sid in order and anchor in order and (order.index(sid) < order.index(anchor)) is not first:
+            text = f"The levels were written, but the ranking kept #{sid} where it was. Look at the board."
+            _say("work-rank-not-kept", text, 409)
 
     def note(self, spec_id: str, text: str) -> WriteResult:
         """Append a discovery line to a spec."""
