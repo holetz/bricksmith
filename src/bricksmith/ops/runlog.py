@@ -461,12 +461,15 @@ def reap_runs(  # noqa: PLR0913 - the store, the liveness inputs and the write s
 
 
 def read_runs(path: Path | str, limit: int | None = None) -> RunLog:
-    """Read the store at ``path`` (missing → no runs) and rebuild its runs."""
-    store = Path(path)
-    if not store.is_file():
+    """Read the store at ``path`` (missing → no runs) and rebuild its runs.
+
+    Any other :class:`OSError` is raised: a store that is there and cannot be opened is not one with no runs.
+    """
+    try:
+        with Path(path).open(encoding="utf-8") as stream:
+            return parse_runs(stream, limit)
+    except FileNotFoundError:
         return RunLog([])
-    with store.open(encoding="utf-8") as stream:
-        return parse_runs(stream, limit)
 
 
 __all__ = [

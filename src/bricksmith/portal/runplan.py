@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
-from bricksmith.errors import PlanError, ValidationError
+from bricksmith.errors import PlanError, UsageError, ValidationError
 from bricksmith.failures import trail
 from bricksmith.portal.reasons import short_reason
 
@@ -145,9 +145,13 @@ def _saved(project: Path, record: RunRecord) -> RunPlan | str:
         FileFingerprintStore,
     )
 
-    path = project / DEFAULT_DIR / f"{record.run_id}.json"
+    store = FileFingerprintStore(project / DEFAULT_DIR)
     try:
-        found = FileFingerprintStore(path.parent).load(record.run_id)
+        path = store.path(record.run_id)
+    except UsageError:  # a run id that cannot name a file: nothing was saved under it, and no file is looked for
+        return NOT_SAVED
+    try:
+        found = store.load(record.run_id)
     except Exception as error:  # noqa: BLE001 - whatever is in the file, the run is only left without this source
         # the kind of the error only: its text can quote a value of the record, or a path
         LOG.warning("the saved plan of run %s could not be read: %s", record.run_id, type(error).__name__)
@@ -160,14 +164,15 @@ def _saved(project: Path, record: RunRecord) -> RunPlan | str:
 
 
 def _wrong_record(path: Path, versions: tuple[int, int]) -> str:
-    """Tell what is wrong with a record that did not load: none there, another version's, or one nobody can read."""
+    """Tell what is wrong with a record that did not load: a file nobody can open, another version's, or no record."""
     try:
-        # a run id that cannot name a file is refused before any file is looked for
-        if not path.is_file():
-            return NOT_SAVED
         data = json.loads(path.read_text(encoding="utf-8"))
         other = data["version"] != versions[0] or data["plan"]["version"] != versions[1]
-    except Exception:  # noqa: BLE001 - a folder that may not be entered, or not a record at all
+    except FileNotFoundError:  # removed since the first read
+        return NOT_SAVED
+    except OSError as error:  # its text holds the path
+        return f"{UNREADABLE_RECORD} ({type(error).__name__})"
+    except Exception:  # noqa: BLE001 - not a record at all
         return UNREADABLE_RECORD
     return OTHER_VERSION if other else UNREADABLE_RECORD
 

@@ -150,7 +150,8 @@ class FileFingerprintStore:
         """Keep records under ``directory`` (created on the first save)."""
         self.directory = Path(directory)
 
-    def _path(self, run_id: str) -> Path:
+    def path(self, run_id: str) -> Path:
+        """Return the file of the run's record; a run id that cannot name one is refused."""
         if not _RUN_ID.fullmatch(run_id) or ".." in run_id:
             msg = f"run id {run_id!r} cannot name a fingerprint file: use letters, digits and . _ = -"
             raise UsageError(msg)
@@ -158,14 +159,17 @@ class FileFingerprintStore:
 
     def save(self, record: FingerprintRecord) -> None:
         """Write the record, replacing the run's earlier one."""
-        path = self._path(record.run_id)
+        path = self.path(record.run_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(record.to_json(), encoding="utf-8")
 
     def load(self, run_id: str) -> FingerprintRecord | None:
-        """Return the run's record, or ``None`` when the file is absent."""
-        path = self._path(run_id)
-        return FingerprintRecord.from_json(path.read_text(encoding="utf-8")) if path.is_file() else None
+        """Return the run's record, or ``None`` when the file is absent; one that cannot be opened raises."""
+        try:
+            text = self.path(run_id).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        return FingerprintRecord.from_json(text)
 
 
 def external_inputs(plan: Plan) -> tuple[str, ...]:
