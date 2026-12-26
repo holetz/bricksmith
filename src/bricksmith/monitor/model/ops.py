@@ -10,13 +10,14 @@ parameters, and only validated table names are part of a statement.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.model.actions import action_row
 from bricksmith.monitor.model.alerts import replay_alerts
+from bricksmith.monitor.model.engine import unseen_history
 from bricksmith.monitor.model.serving import SERVING_COLUMNS
 from bricksmith.monitor.model.tables import ACTIONS, ALERTS, RESULTS, RUNS, SCHEMAS, first_seen_select, table_name
 from bricksmith.monitor.operations import (
@@ -46,12 +47,27 @@ _STATUS_COLUMNS = (
     "model", "model_version", "monitoring_period", "period_date", "light_rank", "light", "red", "yellow", "errors",
     "row_count",
 )  # fmt: skip
-_LIMIT = 5000
+_RESULT_LIMIT = 100_000  # the most results one replay reads
 _NUMERIC = {"DOUBLE": float, "INT": int, "BIGINT": int}
 
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+@dataclass(frozen=True)
+class ReplayRead:
+    """The alerts a replay rebuilds and what the limit of its results left out.
+
+    ``cut`` is ``None`` when every result was read; otherwise ``{"since", "partial"}``: ``since`` is the first
+    monitoring period read whole, or, with ``partial``, the only period read, and only in part. It also has
+    ``unjudged`` when no result read comes from a finished run, so that no alert says nothing. In a cut read an alert
+    whose persistence depends on the periods left out has an ``unseen`` list (see
+    :func:`bricksmith.monitor.model.engine.unseen_history`).
+    """
+
+    alerts: list[dict[str, Any]]
+    cut: dict[str, Any] | None = None
 
 
 def _select(table: str, columns: tuple[str, ...]) -> str:
@@ -242,17 +258,33 @@ class ModelOperations:
         """Return the alerts rebuilt from the model's stored results, runs and actions on the date ``as_of``.
 
         Nothing is written; ``config`` recolors the stored values with its current limits and persistence policy.
+        A history longer than one read keeps its newest periods; :meth:`read_replay` also says what was left out.
         """
+        alerts = self.read_replay(model, config=config, as_of=as_of).alerts
+        return [{k: v for k, v in a.items() if k != "unseen"} for a in alerts]
+
+    def read_replay(self, model: str, *, config: ModelMonitorConfig | None = None, as_of: str = "") -> ReplayRead:
+        """Replay as :meth:`replay` does, and say what the read of the results left out."""
         _need(model, "model")
         where = {"model": model}
-        results = self._read(self._t(RESULTS), tuple(SCHEMAS[RESULTS]), where, f" LIMIT {_LIMIT * 20}")
+        newest = (
+            " ORDER BY `period_date` DESC, `monitoring_period` DESC, `computed_at` DESC, `light_rank` DESC"
+            f" LIMIT {_RESULT_LIMIT + 1}"
+        )
+        found = self._read(self._t(RESULTS), tuple(SCHEMAS[RESULTS]), where, newest)
+        results = newest_periods(found, "monitoring_period", _RESULT_LIMIT)
         runs = self._read(self._t(RUNS), tuple(SCHEMAS[RUNS]), where)
         stored = self._read(self._t(ACTIONS), tuple(SCHEMAS[ACTIONS]), where)
-        _, alerts = replay_alerts(
-            [_typed(RESULTS, r) for r in results], [_typed(RUNS, r) for r in runs], config=config,
+        rows, alerts = replay_alerts(
+            [_typed(RESULTS, r) for r in results.points], [_typed(RUNS, r) for r in runs], config=config,
             created_at=self._now(), actions=stored, as_of=as_of,
         )  # fmt: skip
-        return alerts
+        cut = results.cut
+        if cut:
+            alerts = unseen_history(rows, alerts, config)
+            if not rows:
+                cut = {**cut, "unjudged": True}
+        return ReplayRead(alerts, cut)
 
     def rerun(self, job_id: str | int) -> dict[str, Any]:
         """Start a run of the project's job, which re-judges the models and folds the decisions; return its run id."""
@@ -275,4 +307,4 @@ def _need(value: str, what: str) -> str:
     return value
 
 
-__all__ = ["ModelOperations"]
+__all__ = ["ModelOperations", "ReplayRead"]

@@ -357,7 +357,11 @@ class Workspace:
         if not hasattr(ops, name):
             raise Refused(404, f"{kind} has no {name}")
         if name == "replay":
-            return {name: ops.replay(entity or "", as_of=query.get("as_of") or "")}
+            as_of = query.get("as_of") or ""
+            if not hasattr(ops, "read_replay"):
+                return {name: ops.replay(entity or "", as_of=as_of)}
+            replayed = ops.read_replay(entity or "", as_of=as_of)
+            return {name: replayed.alerts, "cut": replayed.cut}
         return {name: getattr(ops, name)().payload()}
 
     @staticmethod
