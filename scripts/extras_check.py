@@ -2,8 +2,10 @@
 
 Usage: ``uv sync --locked --group remote && uv run python scripts/extras_check.py``. The CI ``extras`` job runs this
 before its tests: an integration that is lost there is named here, even when no test would skip or fail for it. The
-list is ``[project.optional-dependencies]`` of ``pyproject.toml``. A requirement missing from both tables below fails
-the check, so a new extra cannot go unchecked.
+list is ``[project.optional-dependencies]`` of ``pyproject.toml``. A requirement with its own extras
+(``psycopg[binary]``) is checked once for itself and once for each extra, since the plain import can pass without it
+(with the system's libpq). A requirement missing from both tables below fails the check, so a new extra cannot go
+unchecked.
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ MODULES = {
     "mlflow": "mlflow",
     "numpy": "numpy",
     "psycopg": "psycopg",
+    # Importable only after ``psycopg``, which sorts first; its C module is what loads the bundled libpq.
+    "psycopg[binary]": "psycopg_binary.pq",
     "psycopg-pool": "psycopg_pool",
     "pyarrow": "pyarrow",
     "scikit-learn": "sklearn",
@@ -42,10 +46,23 @@ NOT_INSTALLED = {
 
 
 def requirements() -> list[str]:
-    """Read the distribution names the extras declare, without version ranges or their own extras."""
+    """Read the distribution names the extras declare, each with one more entry for every extra of its own."""
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    declared = (entry for extra in project["optional-dependencies"].values() for entry in extra)
-    return sorted({re.split(r"[^A-Za-z0-9._-]", entry, maxsplit=1)[0].lower() for entry in declared})
+    return names_of(entry for extra in project["optional-dependencies"].values() for entry in extra)
+
+
+def names_of(entries: Iterable[str]) -> list[str]:
+    """Names of the requirements, without version ranges and markers: ``name`` and ``name[extra]`` for each extra."""
+    found: set[str] = set()
+    for entry in entries:
+        match = re.match(r"\s*([A-Za-z0-9._-]+)\s*(?:\[([^\]]*)\])?", entry)
+        if match is None:
+            found.add(entry)  # unreadable: kept whole, so the check fails on it
+            continue
+        name, extras = match[1].lower(), match[2] or ""
+        found.add(name)
+        found.update(f"{name}[{extra.strip().lower()}]" for extra in extras.split(",") if extra.strip())
+    return sorted(found)
 
 
 def failures(names: Iterable[str], load: Callable[[str], object]) -> list[str]:

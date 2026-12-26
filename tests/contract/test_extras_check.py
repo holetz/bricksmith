@@ -72,3 +72,17 @@ def test_a_requirement_neither_table_knows_fails_the_check(
     monkeypatch.setattr(extras_check, "requirements", lambda: declared)
     assert extras_check.main() == 1
     assert "new-integration: add its module to MODULES" in capsys.readouterr().out
+
+
+def test_each_extra_of_a_requirement_is_its_own_entry() -> None:
+    entries = [
+        'Some-Pkg [Binary, pool] >=3.3,<4; python_version >= "3.12"',
+        "some-pkg>=3",
+        "other; sys_platform == 'linux'",
+    ]
+    assert extras_check.names_of(entries) == ["other", "some-pkg", "some-pkg[binary]", "some-pkg[pool]"]
+
+
+def test_the_binary_extra_of_psycopg_is_checked_after_psycopg_itself() -> None:
+    names = extras_check.requirements()
+    assert names.index("psycopg") < names.index("psycopg[binary]")
