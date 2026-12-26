@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from bricksmith.cli.common import context_from_args, emit, global_parent
+from bricksmith.cli.common import context_from_args, emit, global_parent, read_input
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError
 from bricksmith.ops.backup import (
     SdkWorkspaceSource,
@@ -142,8 +142,8 @@ def _explain(args: argparse.Namespace) -> int:
 
 
 def _calibrate(args: argparse.Namespace) -> int:
-    log = read_runs(args.log)
-    plan = read_plan(args.plan) if args.plan else None
+    log = read_input(args.log, read_runs)
+    plan = read_input(args.plan, read_plan) if args.plan else None
     result = propose(
         log, plan, runs=args.runs, drift_ratio=args.drift_ratio, cpu_heavy=args.cpu_heavy, cpu_light=args.cpu_light
     )
