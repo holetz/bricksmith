@@ -18,6 +18,7 @@ from bricksmith.portal.panels.tasks import Tasks
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
+from bricksmith.portal.work.approval import text_version
 from bricksmith.portal.work.models import Epic, EpicMember, Progress, SpecDetail
 from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.harness import TOKEN, Harness
@@ -54,8 +55,8 @@ class Point:
 class TasksHarness(Harness):
     """The portal with only the tasks panel, over an in-memory work source."""
 
-    def __init__(self, root: Path, *, read_only: bool = False) -> None:
-        self.work = Changing()
+    def __init__(self, root: Path, *, read_only: bool = False, work: Changing | None = None) -> None:
+        self.work = work or Changing()
         project = root / "demo-project"
         project.mkdir()
         registry = Registry.load(builtins=(), plugins=[Point(Tasks(self.work, today=lambda: date(2025, 3, 3)))])  # type: ignore[arg-type]
@@ -278,6 +279,7 @@ def test_the_spec_view_renders_safe_markdown_tasks_discoveries_links_and_actions
     page.page.click("[data-test=note-save]")
     page.page.wait_for_selector("[data-test=notice]:has-text('Note added to #12')")
     assert _work(page).calls == [("approve", "12"), ("note", ("12", "Checked with the team."))]
+    assert _work(page).approved_text == text_version(_work(page).spec("12"))
     assert page.console == []
 
 
@@ -480,20 +482,22 @@ def test_edges_of_different_specs_never_share_a_run(page: Page) -> None:
     assert page.console == []
 
 
-def test_the_decide_view_approves_and_notes(page: Page) -> None:
+def test_the_decide_view_opens_the_text_to_approve_and_notes(page: Page) -> None:
     page.sign_in("#/tasks/decide")
     page.page.wait_for_selector(".decide-item")
     kinds = [i.get_attribute("data-kind") for i in page.page.locator(".decide-item").all()]
     assert kinds == ["approval", "decision"]
     expect(page.page.locator(".decide-item[data-spec='14'] [data-test=decide-approve]")).to_have_count(0)
     page.page.click(".decide-item[data-spec='12'] [data-test=decide-approve]")
-    page.page.click("[data-test=confirm-yes]")
-    page.page.wait_for_selector("[data-test=notice]:has-text('#12 approved')")
+    page.page.wait_for_selector("[data-test=spec-title]:has-text('Spec view')")
+    expect(page.page.locator("[data-test=approve]")).to_have_count(1)
+    page.page.go_back()
+    page.page.wait_for_selector(".decide-item")
     page.page.click(".decide-item[data-spec='14'] [data-test=decide-note]")
     page.page.fill(".decide-item[data-spec='14'] [data-test=note-text]", "Unblock by splitting it.")
     page.page.click(".decide-item[data-spec='14'] [data-test=note-save]")
     page.page.wait_for_selector("[data-test=notice]:has-text('Note added to #14')")
-    assert _work(page).calls == [("approve", "12"), ("note", ("14", "Unblock by splitting it."))]
+    assert _work(page).calls == [("note", ("14", "Unblock by splitting it."))]
     page.shot("tasks-decide")
     assert page.console == []
 

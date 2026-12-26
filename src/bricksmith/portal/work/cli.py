@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from bricksmith.portal.work.approval import AGENT, COMMAND, changes, is_version, text_version
 from bricksmith.portal.work.days import age_of, day_of, start_of, today
 from bricksmith.portal.work.health import NOT_KNOWN, day
 from bricksmith.portal.work.models import (
@@ -42,7 +43,8 @@ if TYPE_CHECKING:
 
     from bricksmith.portal.work.models import WaitingItem
 
-from bricksmith.portal.work.source import WorkConflictError, WorkError, code_of
+from bricksmith.portal.work.order import fewest_levels, level_of, passed
+from bricksmith.portal.work.source import WorkConflictError, WorkError, WorkRefusedError, WorkUnknownError, code_of
 
 CONTRACT = "management/v1"
 CONFLICT_MARKERS = ("stale", "conflict", "write-once", "changed")
@@ -54,8 +56,48 @@ ACTIVITY_LIMIT = 5000
 LAUNCHER_ENV = "QUENCHING_CQ"
 #: The most ids one `status --specs` call takes.
 STATUS_BATCH = 20
+#: The code of a verb or an option that this project's launcher does not have, and how its parser says so.
+LACKS = "work-launcher-lacks"
+_LACKS = re.compile(r"unrecognized arguments|invalid choice|unknown verb")
+#: The ends of a launcher whose answer was lost: a write may have been done.
+CUT_OFF = ("work-timeout", "work-bad-json", "work-output-too-large")
+#: What is wrong with a problem by the code of its refusal: the launcher's own words quote the text.
+HEADING = "has a line that starts with ##, which would open another section: write ### there"
+PROBLEM_FAULTS = {
+    "sp-stray-heading": HEADING,
+    "sp-write-nested-heading": HEADING,
+    "sp-write-duplicate-heading": HEADING,
+    "sp-write-unclosed-fence": "opens a code block and does not close it",
+    "sp-write-mojibake": "has garbled letters: paste it again as UTF-8",
+    "sp-write-omitted-notice": "has the notice of a text that was cut: paste the whole text",
+}
+#: The refusals of a capture whose text speaks of the store and never of what was typed.
+STORE_CODES = ("sp-role-forbidden", "sp-no-subject")
+#: The classes of service, the first rule of the ranking, as the launcher names them.
+CLASSES = frozenset({"expedite", "fixed-date", "standard", "intangible"})
+
+
+def _service(row: Mapping[str, Any], name: str) -> object:
+    service = row.get("service")
+    return service.get(name) if isinstance(service, dict) else None
+
+
+#: The rules the ranking applies before the priority level, in its order, and what each reads in a row.
+RULES: tuple[tuple[str, Callable[[Mapping[str, Any]], object]], ...] = (
+    ("class of service", lambda row: row.get("classOfService")),
+    ("due date", lambda row: row.get("due")),
+    ("milestone", lambda row: row.get("milestone")),
+    ("cost of delay", lambda row: _service(row, "wsjf")),
+)
 NOT_COUNTED = "the launcher did not count its tasks"
 NO_COMMITS = "the launcher does not send the commits of the tasks"
+
+
+#: What a person approves, by the names the launcher gives the parts that changed.
+APPROVED_PARTS = (
+    "title", "Problem", "Proposal", "Out of Scope", "Impact", "Validation", "Design", "Alternatives Considered",
+    "Open Decisions", "Risks", "Tasks", "Handoff", "Outcome",
+)  # fmt: skip
 
 
 def _why(error: WorkError) -> str:
@@ -86,6 +128,10 @@ def _fail(code: str, message: str = "", cause: BaseException | None = None) -> N
     raise WorkError(code, message) from cause
 
 
+def _say(code: str, text: str, status: int = 422) -> NoReturn:
+    raise WorkRefusedError(code, text, status)
+
+
 def _age(row: Mapping[str, Any], service: object) -> int | None:
     """Count the age from the row's ``date``: the launcher's own is of the UTC day, kept only for a row without one."""
     sent = service.get("ageDays") if isinstance(service, dict) else None
@@ -96,6 +142,24 @@ def _age(row: Mapping[str, Any], service: object) -> int | None:
 def _slug(title: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
     return slug[:60] or "spec"
+
+
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def _opens_a_section(text: str) -> bool:
+    """Tell whether a line outside a code block starts a ``##`` heading: in the store it ends the problem."""
+    fence = ""
+    for line in text.splitlines():
+        if mark := _FENCE.match(line):
+            if not fence:
+                fence = mark[1]
+            elif mark[1].startswith(fence):
+                fence = ""
+        elif not fence and re.match(r"##(?!#)\s", line):
+            return True
+    return False
 
 
 class QuenchingCliSource:
@@ -122,6 +186,8 @@ class QuenchingCliSource:
         self.ttl = ttl
         self._clock = clock
         self._cache: dict[tuple[str, ...], tuple[float, str | None, Any]] = {}
+        self._agent: bool | None = None  # whether an agent runs this process
+        self._agent_asked = False  # the launcher said it, or has no way to
         self._dropped = 0  # how many times the cache was dropped: an answer asked before a drop is not kept
 
     # -- plumbing -----------------------------------------------------------------------
@@ -160,6 +226,8 @@ class QuenchingCliSource:
             _fail("work-launcher-failed", type(exc).__name__, cause=exc)
         if len(done.stdout) > self.output_cap:
             _fail("work-output-too-large", f"more than {self.output_cap} bytes")
+        if done.returncode and not done.stdout.strip() and _LACKS.search(done.stderr):
+            _fail(LACKS, "the launcher of this project does not have this verb or option")
         try:
             payload = json.loads(done.stdout) if done.stdout.strip() else None
         except ValueError as exc:
@@ -205,10 +273,24 @@ class QuenchingCliSource:
         cls = WorkConflictError if any(m in refusal for m in CONFLICT_MARKERS) else WorkError
         return cls(refusal, text)
 
+    def _change(self, args: Sequence[str], stdin: str | None = None) -> tuple[int, dict[str, Any]]:
+        """Run a write and return its exit code and its answer; one that gave no answer may have been written."""
+        try:
+            code, payload = self._run([*args, "--json"], stdin)
+        except WorkError as error:
+            if error.code in CUT_OFF:
+                raise WorkUnknownError(error.code) from None
+            raise
+        finally:
+            self.forget()
+        if not isinstance(payload, dict):
+            lost = f"work-exit-{code}"
+            raise WorkUnknownError(lost)
+        return code, payload
+
     def _write(self, args: Sequence[str], stdin: str | None = None) -> dict[str, Any]:
-        code, payload = self._run([*args, "--json"], stdin)
-        self.forget()
-        if code != 0 or payload is None or payload.get("ok") is False:
+        code, payload = self._change(args, stdin)
+        if code != 0 or payload.get("ok") is False:
             raise self._refusal(code, payload)
         return payload
 
@@ -510,42 +592,216 @@ class QuenchingCliSource:
     # -- writes -------------------------------------------------------------------------
 
     def capture(self, title: str, problem: str) -> WriteResult:
-        """Create a spec holding a problem."""
-        created = self._write(["new", _slug(title), "--title", title])
-        spec_id = str(created["id"])
-        self._write(["section", spec_id, "Problem", "--write"], stdin=problem.rstrip() + "\n")
-        return WriteResult(ok=True, spec_id=spec_id, detail=created)
+        """Create a spec holding a problem, in one write: it is born with its text or not at all."""
+        text = problem.strip("\r\n").rstrip()
+        if not title.strip():
+            _say("work-empty-title", "The title is empty. Nothing was written.")
+        if not _COMMENT.sub("", text).strip():
+            _say("work-empty-problem", "The problem is empty. Nothing was written.")
+        if _opens_a_section(text):
+            _say("sp-write-nested-heading", f"The problem {HEADING}. Nothing was written.")
+        try:
+            created = self._write(["new", _slug(title), f"--title={title}"], stdin=f"## Problem\n\n{text}\n")
+        except WorkRefusedError:
+            raise
+        except WorkError as error:
+            raise self._not_captured(error, title, text) from None
+        if created.get("id") is None:
+            raise WorkUnknownError(CUT_OFF[1])
+        return WriteResult(ok=True, spec_id=str(created["id"]), detail=created)
 
-    def approve(self, spec_id: str) -> WriteResult:
-        """Stamp the human approval once the ready gate is met."""
-        detail = self.spec(spec_id)
+    def _not_captured(self, error: WorkError, title: str, text: str) -> WorkError:
+        """Say which field a refused capture is about, never what the field holds."""
+        fault = PROBLEM_FAULTS.get(error.code)
+        if error.code == "sp-bad-title":
+            said = "The title has a line break or a control character."
+        elif error.code == "sp-leak":
+            fields = [name for name, found in (("title", self._leaks(title, "x")), ("problem", self._leaks("x", text)))
+                      if found]  # fmt: skip
+            who = " and the ".join(fields) if fields else "title or the problem"
+            said = (f"The {who} {'have' if len(fields) > 1 else 'has'} what looks like a secret or a private name, "
+                    "which the store does not keep: take it out.")  # fmt: skip
+        elif fault:
+            said = f"The problem {fault}."
+        elif error.code in STORE_CODES:
+            return error
+        else:
+            return type(error)(error.code)
+        return WorkRefusedError(error.code, f"{said} Nothing was written.")
+
+    def _leaks(self, title: str, text: str) -> bool:
+        """Ask the launcher, which writes nothing for it, whether its check of secrets refuses these two."""
+        try:
+            _, answer = self._run(["new", "check", f"--title={title}", "--check", "--json"], f"## Problem\n\n{text}\n")
+        except WorkError:
+            return False  # an older launcher does not check without writing: the field is not known
+        return isinstance(answer, dict) and answer.get("code") == "sp-leak"
+
+    def agent_run(self) -> bool | None:
+        """Ask the launcher whether an agent runs this process; an answer holds for the life of the portal."""
+        if not self._agent_asked:
+            try:
+                actor = self._read(["roles"], contract=False).get("actor")
+            except WorkError as error:
+                self._agent_asked = error.code == LACKS
+                return None
+            agent = actor.get("agent") if isinstance(actor, dict) else None
+            self._agent, self._agent_asked = agent if isinstance(agent, bool) else None, True
+        return self._agent
+
+    def approve(self, spec_id: str, version: object = None) -> WriteResult:
+        """Stamp the human approval of the text ``version`` names, once the ready gate is met.
+
+        The launcher's own version is taken before the text is read again: what changes until then is seen by the
+        comparison here, and what changes later by the launcher, as it stamps. A launcher that has no such version
+        stamps right after the comparison.
+        """
+        sid = str(spec_id)
+        if self.agent_run():
+            raise self._not_a_person(sid)
+        self.forget()
+        held = self._held_version(sid)
+        self._same_text(sid, version)
+        stamp = ["record", sid, "approved", "--set", f"date={today()}", "--set", "by=human"]
+        try:
+            done = self._stamp(sid, stamp if held is None else [*stamp, "--expect", json.dumps(held)])
+        except WorkError as error:
+            if held is None or error.code != LACKS:
+                raise
+            self._same_text(sid, version)
+            done = self._stamp(sid, stamp)
+        return WriteResult(ok=True, spec_id=sid, detail=done)
+
+    @staticmethod
+    def _not_a_person(sid: str) -> WorkRefusedError:
+        return WorkRefusedError("work-agent-approve", f"{AGENT} {COMMAND.format(spec=sid)}", 403)
+
+    def _held_version(self, sid: str) -> dict[str, Any] | None:
+        """Return the version the launcher gives the spec's text now, or ``None`` when it gives none."""
+        try:
+            data = self._read(["waiting", "--versions"], contract=False)
+        except WorkError as error:
+            if error.code == LACKS:
+                return None
+            raise
+        for group in data.get("groups", []):
+            for item in group.get("items", []):
+                if str(item.get("spec")) == sid and item.get("kind") == "approval":
+                    found = item.get("version")
+                    return found if isinstance(found, dict) else None
+        return None
+
+    def _same_text(self, sid: str, version: object) -> None:
+        """Read the spec from the store and refuse unless its text is the one ``version`` names, ready and open."""
+        if not isinstance(version, dict) or not is_version(version):
+            text = f"This page does not say which text of #{sid} it showed. Nothing was approved: read the spec again."
+            _say("work-version-missing", text, 409)
+        self.forget()
+        detail = self.spec(sid)
+        now = text_version(detail)
+        if now is None:
+            text = f"Part of #{sid} could not be read, so nothing was approved. Read the spec again."
+            _say("work-text-unread", text, 409)
+        if changed := changes(version, now):
+            # the version is the caller's: a heading that only it has is counted and not repeated
+            raise self._changed(sid, [c for c in changed if c in now["sections"] or c in APPROVED_PARTS])
+        if detail.approved:
+            raise self._approved(sid)
         if not detail.ready:
             _fail("work-not-ready", "missing sections: " + (", ".join(detail.missing) or "unknown"))
-        done = self._write(["record", str(spec_id), "approved", "--set", f"date={today()}", "--set", "by=human"])
-        return WriteResult(ok=True, spec_id=str(spec_id), detail=done)
+
+    @staticmethod
+    def _changed(sid: str, changed: Sequence[str]) -> WorkRefusedError:
+        what = f" ({', '.join(changed)})" if changed else ""
+        text = f"#{sid} changed after you read it{what}. Nothing was approved: read it as it is now and approve again."
+        return WorkRefusedError("work-text-changed", text, 409)
+
+    @staticmethod
+    def _approved(sid: str) -> WorkRefusedError:
+        return WorkRefusedError("work-already-approved", f"#{sid} is already approved. Nothing was written.", 409)
+
+    def _stamp(self, sid: str, args: Sequence[str]) -> dict[str, Any]:
+        """Run the approval, and say the launcher's refusals of it in words."""
+        code, payload = self._change(args)
+        if code == 0 and payload.get("ok") is not False:
+            return payload
+        refusal = self._refusal(code, payload)
+        if refusal.code == "sp-approve-changed":
+            raise self._changed(sid, [c for c in payload.get("changed") or () if c in APPROVED_PARTS])
+        if refusal.code == "sp-approved-agent-human":
+            raise self._not_a_person(sid)
+        if refusal.code == "sp-record-write-once":
+            raise self._approved(sid)
+        raise refusal
+
+    def _ranking(self) -> dict[str, Mapping[str, Any]]:
+        """Read the ranking now, past the answers kept: the rows by id, in its order."""
+        self.forget()
+        rows = sorted(self._read(["rank"])["specs"], key=lambda r: r["rank"])
+        return {str(r["id"]): r for r in rows}
 
     def rank(self, spec_id: str, *, before: str | None = None, after: str | None = None) -> WriteResult:
-        """Move a spec before or after another by rewriting priority levels."""
+        """Move a spec before or after another with the fewest priority levels, when the ranking would keep it there."""
         if (before is None) == (after is None):
             _fail("work-bad-rank", "give exactly one of before or after")
         anchor = str(before if before is not None else after)
-        sid = str(spec_id)
-        self.forget()
-        order = [str(r["id"]) for r in sorted(self._read(["rank"])["specs"], key=lambda r: r["rank"])]
-        if sid not in order or anchor not in order:
+        sid, rows = str(spec_id), self._ranking()
+        if sid not in rows or anchor not in rows:
             _fail("work-unknown-spec", f"{sid} or {anchor} is not in the ranking")
         if sid == anchor:
             _fail("work-bad-rank", "a spec cannot be ranked against itself")
-        order.remove(sid)
-        index = order.index(anchor) + (0 if before is not None else 1)
-        order.insert(index, sid)
+        order = list(rows)
+        wanted = [i for i in order if i != sid]
+        wanted.insert(wanted.index(anchor) + (0 if before is not None else 1), sid)
         changed: list[str] = []
-        current = {str(r["id"]): r["rank"] for r in self._read(["rank"])["specs"]}
-        for level, other in enumerate(order, 1):
-            if current.get(other) != level:
-                self._write(["record", other, "priority", "--set", f"level={level}"])
-                changed.append(other)
-        return WriteResult(ok=True, spec_id=sid, detail={"order": order, "changed": changed})
+        if wanted != order:
+            self._would_hold(sid, sorted(passed(order, sid, wanted), key=lambda i: i != anchor), rows)
+            mates = [i for i in wanted if rows[i].get("group") == rows[sid]["group"]]
+            dates = {str(r["id"]): str(r.get("date") or "") for r in self._read(["list", "--full"]).get("specs", [])}
+            keys = [(level_of(rows[i]), dates.get(i, ""), i) for i in mates]
+            self._relevel(sid, {mates[at]: level for at, level in fewest_levels(keys).items()}, changed)
+            self._landed(sid, anchor, first=before is not None)
+        return WriteResult(ok=True, spec_id=sid, detail={"order": wanted, "changed": changed})
+
+    @staticmethod
+    def _would_hold(sid: str, others: Sequence[str], rows: Mapping[str, Mapping[str, Any]]) -> None:
+        """Refuse a move past a spec that the ranking places by a rule that comes before the priority level."""
+        if any("group" not in rows[i] for i in (sid, *others)):
+            text = ("The launcher of this project does not say what it orders before the rank, so it is not known "
+                    "whether this move would hold. Nothing was moved.")  # fmt: skip
+            _say("work-rank-unknown", text)
+        moved = rows[sid]
+        other = next((i for i in others if rows[i]["group"] != moved["group"]), None)
+        if other is None:
+            return
+        rule = next((word for word, value in RULES if value(moved) != value(rows[other])), "another rule")
+        classes = [str(rows[i].get("classOfService")) for i in (sid, other)]
+        told = f": #{sid} is {classes[0]} and #{other} is {classes[1]}" if set(classes) <= CLASSES and \
+            classes[0] != classes[1] else ""  # fmt: skip
+        text = f"#{sid} cannot pass #{other}. The ranking goes by {rule} before the rank{told}. Nothing was moved."
+        _say("work-rank-not-honoured", text)
+
+    def _relevel(self, sid: str, levels: Mapping[str, int], changed: list[str]) -> None:
+        for spec, level in levels.items():
+            try:
+                self._write(["record", spec, "priority", "--set", f"level={level}"])
+            except WorkError as error:
+                if not changed:
+                    raise
+                text = (f"Only {len(changed)} of {len(levels)} levels were written ({code_of(error)}), so #{sid} may "
+                        "not be where you asked. Look at the board and move it again.")  # fmt: skip
+                raise WorkRefusedError(error.code, text) from None
+            changed.append(spec)
+
+    def _landed(self, sid: str, anchor: str, *, first: bool) -> None:
+        """Read the ranking again and say so when the levels written did not put the spec where it was asked."""
+        try:
+            order = list(self._ranking())
+        except WorkError:
+            return  # the levels were written, and the board says what it could not read
+        if sid in order and anchor in order and (order.index(sid) < order.index(anchor)) is not first:
+            text = f"The levels were written, but the ranking kept #{sid} where it was. Look at the board."
+            _say("work-rank-not-kept", text, 409)
 
     def note(self, spec_id: str, text: str) -> WriteResult:
         """Append a discovery line to a spec."""

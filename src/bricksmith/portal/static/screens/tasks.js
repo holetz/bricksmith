@@ -4,10 +4,10 @@
 // Helpers live under /static/screens/tasks/ (the screen itself is served at /screens/tasks.js, so imports are absolute).
 // A move changes rank only, after a confirm; a board that moved since it was loaded answers 409, shown and reloaded.
 import {
-  html, useState, useEffect, useResource, ResourceView, PageHead, FilterBar, Segmented, Select, SearchField, Tag, Dialog, Notice, Behind,
-  plural, stylesheet, atLeast,
+  html, useState, useEffect, useResource, ResourceView, PageHead, FilterBar, Segmented, Select, SearchField, Tag, Dialog, Behind,
+  plural, stylesheet, atLeast, press,
 } from "/static/js/kit.js";
-import { read, write, viewHref, capital, toNotice, Confirm, SpecView, Progress, TasksUnread, ageWord, ageTitle } from "/static/screens/tasks/detail.js";
+import { read, write, viewHref, capital, toNotice, isLost, WriteNotice, Confirm, SpecView, Progress, TasksUnread, ageWord, ageTitle } from "/static/screens/tasks/detail.js";
 import { EpicsView, EpicView } from "/static/screens/tasks/epic.js";
 import { DecideView } from "/static/screens/tasks/decide.js";
 
@@ -90,17 +90,20 @@ const COUNTS = [
 function CaptureDialog({ onClose, onDone }) {
   const [title, setTitle] = useState("");
   const [problem, setProblem] = useState("");
+  const [formKey] = useState(press); // one task for each time this form opens, however often it is sent
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [lost, setLost] = useState(false);
   const save = async (event) => {
     event.preventDefault();
     setBusy(true);
     try {
-      const done = await write("capture", { title, problem });
+      const done = await write("capture", { title, problem, form_key: formKey });
       onDone({ kind: "ok", text: `Created #${done.spec}.`, href: viewHref("spec:" + done.spec) });
       onClose();
     } catch (e) {
       setError(e.message);
+      setLost(isLost(e) && !e.offline); // sent once more, this form only gets the same answer
       setBusy(false);
     }
   };
@@ -113,7 +116,7 @@ function CaptureDialog({ onClose, onDone }) {
       ${error ? html`<p class="notice notice-error" role="alert">${error}</p>` : null}
       <div class="dialog-actions">
         <button type="button" class="btn" onClick=${onClose}>Cancel</button>
-        <button type="submit" class="btn primary" disabled=${busy || !title.trim() || !problem.trim()} data-test="capture-save">Create</button></div>
+        <button type="submit" class="btn primary" disabled=${busy || lost || !title.trim() || !problem.trim()} data-test="capture-save">Create</button></div>
     </form><//>`;
 }
 
@@ -164,15 +167,17 @@ function Board({ panel, tick, create }) {
       setDragging(null);
     },
   };
-  const confirmMove = async () => {
+  const confirmMove = async (formKey) => {
     const { card, target, place } = asking;
     try {
-      await write("rank", { spec: card.id, [place]: target.id, version: data.version });
-      setNotice({ kind: "ok", text: `#${card.id} moved ${place} #${target.id}.` });
+      const done = await write("rank", { spec: card.id, [place]: target.id, version: data.version, form_key: formKey });
+      const still = done.detail && done.detail.changed && !done.detail.changed.length;
+      setNotice({ kind: "ok", text: still ? `#${card.id} was already ${place} #${target.id}.` : `#${card.id} moved ${place} #${target.id}.` });
+      board.reload();
     } catch (error) {
       setNotice(toNotice(error));
+      board.again();
     }
-    board.reload();
   };
   const people = [...new Set([...all.map((c) => c.assignee).filter(Boolean), ...(person ? [person] : [])])].sort();
 
@@ -191,7 +196,7 @@ function Board({ panel, tick, create }) {
         <${SearchField} label="Filter by title or #id" placeholder="Title or #id" value=${text} onInput=${setText} data-test="filter-text" />
         ${d.writable ? html`<button type="button" class="btn primary" data-test="capture-open" onClick=${() => setCapturing(true)}>New task</button>` : null}
       <//>
-      <${Notice} notice=${notice} onClose=${() => setNotice(null)} />
+      <${WriteNotice} notice=${notice} onClose=${() => setNotice(null)} />
       <${TasksUnread} missed=${d.tasks_unread} again=${board.again} />
       ${count ? html`<div class="filter-note" role="status" data-test="filter-note"><span>Showing <strong>${count[3]}</strong> · ${plural(shown.size, "card")}</span>
         <button type="button" class="btn btn-small" onClick=${() => setOnly("")}>Clear filter</button></div>` : null}

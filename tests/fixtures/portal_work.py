@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -117,3 +118,93 @@ def make_store(tmp_path: Path) -> Callable[[dict[str, str]], Path]:
         return repo
 
     return build
+
+
+#: The launcher this repository carries: tests run it over a store of their own, never over the project's.
+REAL_CQ = Path(__file__).parents[2] / ".agents" / "quenching" / "bin" / "cq"
+#: A launcher from before 12.0.0: the options and the verbs that release added are refused as its parser did, and the
+#: ranking does not say its groups.
+OLD_CQ = """
+import json, subprocess, sys
+argv = sys.argv[1:]
+missing = [a for a in argv if a in ("--versions", "--expect", "--check", "roles", "waiting")]
+if missing:
+    sys.exit(print("cq specs: error: unrecognized arguments: " + " ".join(missing), file=sys.stderr) or 3)
+done = subprocess.run([sys.executable, {real!r}, *argv], stdout=subprocess.PIPE)
+if "rank" in argv:
+    data = json.loads(done.stdout)
+    for row in data["specs"]:
+        row.pop("group", None)
+    done.stdout = json.dumps(data).encode()
+sys.stdout.buffer.write(done.stdout)
+sys.exit(done.returncode)
+"""
+DEFINITION = ("Problem", "Proposal", "Out of Scope", "Impact", "Validation", "Design", "Alternatives Considered",
+              "Open Decisions", "Risks")  # fmt: skip
+
+
+class MadeStore:
+    """A store of its own in ``root``, with its remote beside it, written and read by the real launcher.
+
+    It holds one spec, ``first``, with every section an approval needs.
+    """
+
+    first = "1"
+
+    def __init__(self, root: Path) -> None:
+        self.root, self.remote = root / "made", root / "made.git"
+        self.launcher = [sys.executable, str(REAL_CQ)]
+        old = root / "old_cq.py"
+        old.write_text(OLD_CQ.format(real=str(REAL_CQ)), encoding="utf-8")
+        self.old_launcher = [sys.executable, str(old)]
+
+    def build(self) -> MadeStore:
+        """Create the store and its first spec."""
+        self.root.mkdir()
+        subprocess.run(["git", "init", "-q", "--bare", str(self.remote)], check=True)
+        _git(self.root, "init", "-q", "-b", "main")
+        for name, value in (("user.name", "t"), ("user.email", "t@example.invalid"), ("commit.gpgsign", "false")):
+            _git(self.root, "config", name, value)
+        _git(self.root, "commit", "-q", "--allow-empty", "-m", "start")
+        _git(self.root, "remote", "add", "origin", "../made.git")
+        _git(self.root, "push", "-q", "origin", "main")
+        (self.root / ".agents").mkdir()
+        (self.root / ".agents" / "quenching.json").write_text('{"backend": "git"}', encoding="utf-8")
+        assert self.ready("Sort the seeds") == self.first
+        return self
+
+    def cq(self, *args: str, stdin: str = "") -> dict[str, Any]:
+        """Run one verb of ``cq specs`` over this store and return its answer."""
+        argv = [*self.launcher, "--root", str(self.root), "specs", *args, "--json"]
+        done = subprocess.run(argv, input=stdin, capture_output=True, text=True, check=False)
+        assert done.returncode == 0, (args, done.stdout, done.stderr)
+        return json.loads(done.stdout)
+
+    def ready(self, title: str) -> str:
+        """Create a spec with every section an approval needs, and return its id."""
+        text = "".join(f"## {h}\n\n{h} of {title}.\n\n" for h in DEFINITION)
+        text += "## Tasks\n\n### 1. Build\n\n- [ ] 1.1 Do it\n      files: a.py\n      verify: true\n"
+        return str(self.cq("new", "ready", f"--title={title}", stdin=text)["id"])
+
+    def titles(self) -> list[str]:
+        """The titles of the open specs, oldest first."""
+        return [s["title"] for s in sorted(self.cq("list")["specs"], key=lambda s: s["id"])]
+
+
+@pytest.fixture(scope="session")
+def store_template() -> Iterator[Path]:
+    """One made store, built once: each test works on a copy of its own."""
+    with tempfile.TemporaryDirectory(prefix="bricksmith-made-") as name, pytest.MonkeyPatch.context() as patch:
+        patch.setenv("QUENCHING_AGENT", "0")
+        MadeStore(Path(name)).build()
+        yield Path(name)
+
+
+@pytest.fixture
+def made_store(store_template: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MadeStore:
+    """A made store whose launcher takes this process for a person's; a test that needs an agent sets the variable."""
+    monkeypatch.delenv("QUENCHING_CQ", raising=False)
+    monkeypatch.setenv("QUENCHING_AGENT", "0")
+    for name in ("made", "made.git"):
+        shutil.copytree(store_template / name, tmp_path / name)
+    return MadeStore(tmp_path)

@@ -12,6 +12,7 @@ from bricksmith.portal.panel import PortalContext
 from bricksmith.portal.panels.portfolio import Portfolio
 from bricksmith.portal.panels.tasks import Tasks
 from bricksmith.portal.work import GitStoreSource, QuenchingCliSource
+from bricksmith.portal.work.approval import text_version
 from tests.fixtures.portal_clock import AHEAD, BEHIND, clock_at
 
 from . import test_deliveries
@@ -67,9 +68,11 @@ def test_an_approval_is_dated_the_local_day(fake_cq: FakeCq, tmp_path: Path, zon
     # the real launcher refuses a person's approval from an agent's session, so what the portal sends is checked
     fake_cq.reply("status 7", {"ok": True, "id": 7, "ready": {"ok": True, "missing": []}})
     fake_cq.reply("show 7", {"ok": True, "tasks": []})
+    fake_cq.reply("waiting", {"ok": True, "groups": []})
     fake_cq.reply("record", {"ok": True})
+    work = QuenchingCliSource(tmp_path, launcher=fake_cq.launcher)
     with clock_at(tmp_path, zone, now):
-        assert QuenchingCliSource(tmp_path, launcher=fake_cq.launcher).approve("7").ok
+        assert work.approve("7", text_version(work.spec("7"))).ok
     sent = next(c["argv"] for c in fake_cq.calls() if "record" in c["argv"])
     assert [a for a in sent if a.startswith("date=")] == [f"date={now[:10]}"]
 

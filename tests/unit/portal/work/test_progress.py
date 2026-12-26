@@ -363,7 +363,7 @@ def test_a_board_of_sixty_cards_gives_each_its_age_and_progress_in_calls_of_twen
     counted = [args[args.index("--specs") + 1].split(",") for args in asked if "--specs" in args]
     assert [len(ids) for ids in counted] == [20, 20, 20]
     assert sorted(i for ids in counted for i in ids) == sorted(expected)
-    assert sorted(args[0] for args in asked) == ["list", "rank", "status", "status", "status"]  # none per card
+    assert sorted(args[0] for args in asked) == ["list", "rank", "roles", "status", "status", "status"]  # none per card
 
 
 def test_an_unmerged_member_whose_tasks_were_not_read_is_unchecked_for_the_health_too(

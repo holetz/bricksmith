@@ -426,9 +426,13 @@ class GitStoreSource:
         """Refuse: the fallback is read-only."""
         self._refuse(title, problem)
 
-    def approve(self, spec_id: str) -> WriteResult:
+    def agent_run(self) -> bool | None:
+        """Return ``None``: nothing is approved through the store branch, so nobody asks."""
+        return None
+
+    def approve(self, spec_id: str, version: object = None) -> WriteResult:
         """Refuse: the fallback is read-only."""
-        self._refuse(spec_id)
+        self._refuse(spec_id, version)
 
     def rank(self, spec_id: str, *, before: str | None = None, after: str | None = None) -> WriteResult:
         """Refuse: the fallback is read-only."""

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, NoReturn
 
 from bricksmith.app.guards import Refused
 from bricksmith.ops.redact import redact_text
-from bricksmith.portal.work.source import WorkConflictError, WorkError, code_of
+from bricksmith.portal.work.source import WorkConflictError, WorkError, WorkRefusedError, code_of
 
 if TYPE_CHECKING:
     from bricksmith.portal.panel import PortalContext
@@ -53,7 +53,9 @@ def refuse_read(error: Exception) -> NoReturn:
 
 
 def refuse_write(error: Exception) -> NoReturn:
-    """Raise the refusal of a write, with the code and the redacted message."""
+    """Raise the refusal of a write: the portal's own words, else the code and the launcher's message, redacted."""
+    if isinstance(error, WorkRefusedError):
+        raise Refused(error.status, error.message) from error
     text = ""
     if isinstance(error, WorkError):
         text = f"{code_of(error)}: {redact_text(error.message)}" if error.message else code_of(error)

@@ -183,6 +183,20 @@ class Launcher(QuenchingCliSource):
         return 0, {"schema": "management/v1", "version": "1.0", "ok": True, "specs": []}
 
 
+def set_apart(ran: list[str]) -> list[str]:
+    """Leave out who runs the portal: that cannot change while the process lives, so it is asked once."""
+    return [verb for verb in ran if verb != "roles --json"]
+
+
+def test_who_runs_the_portal_is_asked_once_whatever_is_pressed(tmp_path: Path) -> None:
+    source = Launcher(tmp_path)
+    client = _client(tmp_path, Tasks(source))
+    for again in ("", "press-1", "press-2"):
+        _get(client, "/api/panels/tasks/board", again)
+    assert source.ran.count("roles --json") == 1
+    assert source.ran.count("rank --json") >= 3
+
+
 @pytest.mark.parametrize(
     ("panel", "path"),
     [
@@ -205,7 +219,7 @@ def test_read_again_goes_past_the_cache_of_the_spec_launcher(
         before = len(source.ran)
         _get(client, path, again)
         refreshed()
-        return sorted(source.ran[before:])
+        return sorted(set_apart(source.ran[before:]))
 
     first = ran()
     assert "rank --json" in first
@@ -250,7 +264,7 @@ def test_one_press_reaches_the_deliveries_and_the_member_states_once(
         before = len(source.ran)
         for path in paths:
             _get(client, f"/api/panels/{path}", again)
-        return sorted(source.ran[before:])
+        return sorted(set_apart(source.ran[before:]))
 
     first = read()
     assert asked <= {ran.split()[0] for ran in first}
