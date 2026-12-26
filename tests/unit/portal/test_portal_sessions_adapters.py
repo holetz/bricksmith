@@ -152,6 +152,41 @@ def test_claude_ignores_a_transcript_of_another_directory(tmp_path: Path) -> Non
     assert [s.id for s in Claude(tmp_path / "home").read([root]).sessions] == ["s1"]
 
 
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("http://127.0.0.1:4096/", "http://127.0.0.1:4096"),
+        ("HTTPS://ana:hunter2@Web.example:8443/code/?token=hunter2#hunter2", "https://web.example:8443/code"),
+        ("https://hunter2@web.example", "https://web.example"),
+        ("https://ana:p@hunter2@web.example/x", "https://web.example/x"),
+        ("http://ana:hunter2@[::1]:4096/x", "http://[::1]:4096/x"),
+    ],
+)
+def test_the_web_link_keeps_only_the_place(tmp_path: Path, url: str, shown: str) -> None:
+    assert web_address(url) == shown
+    db = tmp_path / "oc.db"
+    make_db(db, [("s1", None, str(tmp_path), "T", 0, 0, 0, 0, 0, 0, 1, None)])
+    [session] = OpenCode(db, url=url).read([tmp_path]).sessions
+    assert session.url.startswith(f"{shown}/")
+    assert session.url.endswith("/session/s1")
+    assert "hunter2" not in repr(session)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "ftp://ana:hunter2@web.example", "hunter2", "http://", "https://ana:hunter2/x@web.example", "https://ana/hunter2@web.example",
+        "https://ana:1#hunter2@web.example", "https://ana:1?hunter2@web.example", "https://ana:hun ter2@web.example",
+        "https://web.example\\@hunter2", "https://[hunter2", "https://web.example:hunter2", "https://web.example\nhunter2",
+    ],
+)  # fmt: skip
+def test_an_address_that_does_not_parse_cleanly_is_refused_without_its_text(url: str) -> None:
+    with pytest.raises(ValueError, match="not a web address") as caught:
+        web_address(url)
+    assert "hunter2" not in str(caught.value)
+    assert caught.value.__suppress_context__ or caught.value.__context__ is None
+
+
 def test_opencode_reads_sessions_of_the_roots(tmp_path: Path) -> None:
     root = tmp_path / "proj"
     (root / ".git").mkdir(parents=True)
@@ -262,38 +297,3 @@ def test_opencode_resume_quotes_a_directory_with_spaces_and_shell_syntax(tmp_pat
     make_db(db, [("s 1", None, str(root), "T", 0, 0, 0, 0, 0, 0, int(time.time() * 1000), None)])
     (session,) = OpenCode(db).read([root]).sessions
     assert shlex.split(session.resume) == ["cd", str(root), "&&", "opencode", "--session", "s 1"]
-
-
-@pytest.mark.parametrize(
-    ("url", "shown"),
-    [
-        ("http://127.0.0.1:4096/", "http://127.0.0.1:4096"),
-        ("HTTPS://ana:hunter2@Web.example:8443/code/?token=hunter2#hunter2", "https://web.example:8443/code"),
-        ("https://hunter2@web.example", "https://web.example"),
-        ("https://ana:p@hunter2@web.example/x", "https://web.example/x"),
-        ("http://ana:hunter2@[::1]:4096/x", "http://[::1]:4096/x"),
-    ],
-)
-def test_the_web_link_keeps_only_the_place(tmp_path: Path, url: str, shown: str) -> None:
-    assert web_address(url) == shown
-    db = tmp_path / "oc.db"
-    make_db(db, [("s1", None, str(tmp_path), "T", 0, 0, 0, 0, 0, 0, 1, None)])
-    [session] = OpenCode(db, url=url).read([tmp_path]).sessions
-    assert session.url.startswith(f"{shown}/")
-    assert session.url.endswith("/session/s1")
-    assert "hunter2" not in repr(session)
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "ftp://ana:hunter2@web.example", "hunter2", "http://", "https://ana:hunter2/x@web.example", "https://ana/hunter2@web.example",
-        "https://ana:1#hunter2@web.example", "https://ana:1?hunter2@web.example", "https://ana:hun ter2@web.example",
-        "https://web.example\\@hunter2", "https://[hunter2", "https://web.example:hunter2", "https://web.example\nhunter2",
-    ],
-)  # fmt: skip
-def test_an_address_that_does_not_parse_cleanly_is_refused_without_its_text(url: str) -> None:
-    with pytest.raises(ValueError, match="not a web address") as caught:
-        web_address(url)
-    assert "hunter2" not in str(caught.value)
-    assert caught.value.__suppress_context__ or caught.value.__context__ is None
