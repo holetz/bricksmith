@@ -9,12 +9,15 @@ set -eu
 cd "$(dirname "$0")/.."
 BASE="${BRICKSMITH_VERIFY_BASE:-origin/main}"
 
-# The most test files one run takes, a browser test file (a "browser" folder) counted as BROWSER_FILE_WEIGHT of them.
+# The most test files one run takes, a browser test file (a "browser" folder) counted as BROWSER_FILE_WEIGHT of them
+# and a file that starts the project's real launcher (scripts/launcher_tests.py) as LAUNCHER_FILE_WEIGHT of them.
 # An agent's command is stopped at 600 s, so the tests have to end in under 8 minutes (480 s). Measured on this
 # machine: the 12 slowest browser files of 36 took 438 s, and 177 files (one a browser one) took 528 s under load.
-# So 150 admits at most 12 browser files, or 150 others. See "Measured" in docs/project/worker-gate.md before raising.
+# The 3 slowest launcher files took 237 s in one run (load 37 to 17), and lint, types and the selector took 268 s
+# before them (load 22 to 37). So 150 admits at most 12 browser files, 3 launcher files, or 150 others. See "Measured" in docs/project/worker-gate.md before raising.
 MAX_TEST_FILES=150
 BROWSER_FILE_WEIGHT=12
+LAUNCHER_FILE_WEIGHT=50
 # The exit status of "only CI can run this": lint, types and the changed files' tests passed, the rest did not run.
 # pytest ends with 0 to 5 and the shell with 126 and above, so 20 is none of theirs.
 CI_ONLY_EXIT=20
@@ -30,17 +33,29 @@ uv run ruff check
 uv run ruff format --check
 uv run pyright
 
-# Decide what pytest runs. Arguments: the file limit, a browser file's weight, the base ref and why there is no report
-# ("" when there is one).
+# Decide what pytest runs. Arguments: the file limit, a browser file's weight, a launcher file's weight, the base ref
+# and why there is no report ("" when there is one).
 # Line 1 is the mode (affected, ci, full or none), line 2 the reason, then one test file per line.
 DECIDE='
 import json, re, subprocess, sys
+from functools import cache
 from pathlib import Path, PurePosixPath
 
-limit, weight, base, failed = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
+sys.dont_write_bytecode = True
+sys.path.insert(0, "scripts")
+import launcher_tests
+
+limit, browser, launcher = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+base, failed = sys.argv[4], sys.argv[5]
+launchers = launcher_tests.Launchers(Path("."))
+
+@cache  # within() sizes the files it kept again for each next one
+def cost(path):
+    of_browser = browser if "browser" in PurePosixPath(path).parts[:-1] else 1
+    return max(of_browser, launcher if launchers.starts(path) else 1)
 
 def size(tests):
-    return sum(weight if "browser" in PurePosixPath(path).parts[:-1] else 1 for path in tests)
+    return sum(map(cost, tests))
 
 def within(tests):
     kept = []
@@ -118,9 +133,9 @@ if [ "${BRICKSMITH_VERIFY_FULL:-}" = "1" ]; then
   decision="full
 forced by BRICKSMITH_VERIFY_FULL=1"
 elif report=$(uv run bricksmith tasks affected --base "$BASE" --json); then
-  decision=$(printf '%s\n' "$report" | python3 -c "$DECIDE" "$MAX_TEST_FILES" "$BROWSER_FILE_WEIGHT" "$BASE" "")
+  decision=$(printf '%s\n' "$report" | python3 -c "$DECIDE" "$MAX_TEST_FILES" "$BROWSER_FILE_WEIGHT" "$LAUNCHER_FILE_WEIGHT" "$BASE" "")
 else
-  decision=$(python3 -c "$DECIDE" "$MAX_TEST_FILES" "$BROWSER_FILE_WEIGHT" "$BASE" "the selector failed against $BASE")
+  decision=$(python3 -c "$DECIDE" "$MAX_TEST_FILES" "$BROWSER_FILE_WEIGHT" "$LAUNCHER_FILE_WEIGHT" "$BASE" "the selector failed against $BASE")
 fi
 mode=$(printf '%s\n' "$decision" | sed -n 1p)
 reason=$(printf '%s\n' "$decision" | sed -n 2p)

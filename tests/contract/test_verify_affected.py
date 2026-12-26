@@ -19,11 +19,14 @@ SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "verify_affected.sh"
 #: The script's own limit and exit status, read from it so the tests follow the named constants.
 CONSTANTS = dict(
     re.findall(
-        r"^(MAX_TEST_FILES|BROWSER_FILE_WEIGHT|CI_ONLY_EXIT)=(\d+)$", SCRIPT.read_text(encoding="utf-8"), re.MULTILINE
+        r"^(MAX_TEST_FILES|BROWSER_FILE_WEIGHT|LAUNCHER_FILE_WEIGHT|CI_ONLY_EXIT)=(\d+)$",
+        SCRIPT.read_text(encoding="utf-8"),
+        re.MULTILINE,
     )
 )
 MAX, CI_ONLY = int(CONSTANTS["MAX_TEST_FILES"]), int(CONSTANTS["CI_ONLY_EXIT"])
 BROWSER = int(CONSTANTS["BROWSER_FILE_WEIGHT"])
+LAUNCHER = int(CONSTANTS["LAUNCHER_FILE_WEIGHT"])
 
 #: A stand-in ``uv`` that logs its arguments and answers the selector call from the environment.
 FAKE_UV = """#!/bin/sh
@@ -58,6 +61,7 @@ def _run(tmp_path: Path, report: object, *, selector_exit: int = 0, env: dict[st
     scripts.mkdir(exist_ok=True)
     gate = scripts / "verify_affected.sh"
     shutil.copy(SCRIPT, gate)
+    shutil.copy(SCRIPT.with_name("launcher_tests.py"), scripts)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     uv = bin_dir / "uv"
@@ -154,6 +158,65 @@ def test_a_browser_file_counts_for_more_than_one(tmp_path: Path, extra: int) -> 
     run = _run(tmp_path, _report(tests=tests, changed=["docs/a.md"]))
     assert run.code == (CI_ONLY if extra else 0)
     assert bool(_runs(run)) is not bool(extra)
+
+
+#: A helper that builds the path of the project's launcher, and a test file that asks for its fixture.
+HELPER = """from pathlib import Path
+import pytest
+
+CQ = Path(__file__).parents[2] / ".agents" / "quenching" / "bin" / "cq"
+
+@pytest.fixture
+def store():
+    return CQ
+"""
+USES = "from tests.fixtures.store import store\n\ndef test_x(store):\n    pass\n"
+#: Names the launcher in a comment and in a text, and starts nothing.
+MENTIONS = "# .agents/quenching/bin/cq, fixture store\ndef test_x():\n    assert 'quenching/bin/cq CQ store'\n"
+
+
+def _launcher_project(tmp_path: Path, count: int, *, browsers: int = 0, text: str = USES) -> list[str]:
+    _write(tmp_path, "tests/fixtures/store.py", HELPER)
+    tests = [f"tests/unit/test_launch_{number}.py" for number in range(count)]
+    for path in tests:
+        _write(tmp_path, path, text)
+    return tests + [f"tests/unit/browser/test_{number}.py" for number in range(browsers)]
+
+
+@pytest.mark.parametrize(
+    ("launchers", "browsers", "runs"),
+    [
+        (1, 0, True),
+        (MAX // LAUNCHER, 0, True),
+        (MAX // LAUNCHER + 1, 0, False),
+        (MAX // LAUNCHER, (MAX % LAUNCHER) // BROWSER, True),
+        (MAX // LAUNCHER, (MAX % LAUNCHER) // BROWSER + 1, False),
+    ],
+)
+def test_a_launcher_file_counts_for_more_than_one(tmp_path: Path, launchers: int, browsers: int, *, runs: bool) -> None:
+    tests = _launcher_project(tmp_path, launchers, browsers=browsers)
+    run = _run(tmp_path, _report(tests=tests, changed=["docs/a.md"]))
+    assert run.code == (0 if runs else CI_ONLY)
+    assert bool(_runs(run)) is runs
+    if not runs:
+        counted = launchers * LAUNCHER + browsers * BROWSER
+        assert f"{len(tests)} affected test files count as {counted}, more than {MAX}" in run.stderr
+        assert "not a pass" in run.stderr
+
+
+def test_the_changed_launcher_files_that_do_not_fit_are_left_to_ci_and_counted(tmp_path: Path) -> None:
+    tests = _launcher_project(tmp_path, MAX // LAUNCHER + 2)
+    run = _run(tmp_path, _report(tests=tests, changed=tests))
+    assert run.code == CI_ONLY
+    assert _runs(run) == ["run pytest " + " ".join(tests[: MAX // LAUNCHER])]
+    assert f"running {MAX // LAUNCHER} of {len(tests)} test file(s) of the changed files" in run.stderr
+
+
+def test_a_file_that_only_names_the_launcher_counts_as_one(tmp_path: Path) -> None:
+    tests = _launcher_project(tmp_path, MAX // LAUNCHER + 1, text=MENTIONS)
+    run = _run(tmp_path, _report(tests=tests, changed=["docs/a.md"]))
+    assert run.code == 0
+    assert _runs(run) == ["run pytest " + " ".join(tests)]
 
 
 @pytest.mark.parametrize("over", [False, True])
