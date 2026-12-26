@@ -65,17 +65,16 @@ _KEYWORD = (
     rf"|{_CONNECTION_WORD}|{_SAS_WORD})(?-i:(?![a-z]))"
 )
 _SEP = r"[ \t]*(?:=>|:=|==|=|:)[ \t]*"
-_INDEX = r"(?:\[\d{1,4}\])?"  # ``access_keys[0]``
 _HEADER = re.compile(
     rf"(?P<qk>\\?[\"'`])(?=[\w .-]{{0,64}}?{_KEYWORD})[\w .-]{{1,64}}(?P=qk){_SEP}"
-    rf"|(?<![\w.-])(?=[\w.-]*?{_KEYWORD})[\w.-]+{_INDEX}[\"'`]?{_SEP}",
+    rf"|(?<![\w.-])(?=[\w.-]*?{_KEYWORD})[\w.-]+[\"'`]?{_SEP}",
     re.IGNORECASE,
 )
 # The plural and the two-word spellings, masked in a second sweep over the already masked text: in one sweep a new
 # name could take the next name as its value (``access key: password: x``) and leave the real secret visible.
 _SPACED_WORD = (
-    rf"(?:{_WORD_START}(?:(?:api|private|access|account|encryption|signing) {{1,2}}keys?|secrets? {{1,2}}keys?)"
-    rf"|conn(?:ection)? {{1,2}}{_STR_WORD})(?-i:(?![a-z]))"
+    rf"(?:{_WORD_START}(?:(?:api|private|access|account|encryption|signing) keys?|secrets? keys?)"
+    rf"|conn(?:ection)? {_STR_WORD})(?-i:(?![a-z]))"
 )
 _PLURAL_WORD = (
     rf"{_WORD_START}(?:(?:api|private)[_-]?|(?:access|account|encryption|signing)[._-]?|(?:secrets?|token)[_-]?)"
@@ -84,11 +83,11 @@ _PLURAL_WORD = (
 _MORE_WORD = rf"(?:{_PLURAL_WORD}|{_SPACED_WORD})"
 _MORE_HEADER = re.compile(
     rf"(?P<qk>\\?[\"'`])(?=[\w .-]{{0,64}}?{_MORE_WORD})[\w .-]{{1,64}}(?P=qk){_SEP}"
-    rf"|(?<![\w.-])(?=[\w.-]*?{_PLURAL_WORD})[\w.-]+{_INDEX}[\"'`]?{_SEP}"
-    rf"|(?<![\w.-])[\w.-]*?{_SPACED_WORD}[\w.-]*{_INDEX}[\"'`]?{_SEP}",
+    rf"|(?<![\w.-])(?=[\w.-]*?{_PLURAL_WORD})[\w.-]+[\"'`]?{_SEP}"
+    rf"|(?<![\w.-])[\w.-]*?{_SPACED_WORD}[\w.-]*[\"'`]?{_SEP}",
     re.IGNORECASE,
 )
-_MORE_CONNECTION = re.compile(rf"conn(?:ection)?(?:[._-]| {{1,2}})?{_STR_WORD}", re.IGNORECASE)
+_MORE_CONNECTION = re.compile(rf"conn(?:ection)?[._ -]?{_STR_WORD}", re.IGNORECASE)
 _BLOCK = re.compile(r"[|>](?:[1-9][+-]?|[+-][1-9]?)?[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)")
 _PREFIX = re.compile(r"[bBrRuUfF]{1,2}(?=[\"'`])")
 _UNQUOTED = re.compile(r"[^\s,;'\"&)]+")
@@ -114,6 +113,20 @@ _URL_TOKEN = re.compile(
     r"(?<=://)(?<!(?i:abfs)://)(?<!(?i:abfss)://)(?<!(?i:wasb)://)(?<!(?i:wasbs)://)"
     r"(?![a-z]{1,4}@)[^/\s:?#;,\"'`<>\\]+(?=@)"
 )
+# The forms below run after every rule above has masked the text, never beside them: in the same sweep a new name could
+# take the next name as its value and leave that one's secret in sight. Here they can only take more away.
+_INDEX = r"\[\d{1,4}\]"  # ``access_keys[0]``
+_TWO_SPACES = (
+    rf"(?:{_WORD_START}(?:(?:api|private|access|account|encryption|signing) {{2}}keys?|secrets? {{2}}keys?)"
+    rf"|conn(?:ection)? {{2}}{_STR_WORD})(?-i:(?![a-z]))"
+)
+_WIDE_HEADER = re.compile(
+    rf"(?P<qk>\\?[\"'`])(?=[\w .-]{{0,64}}?{_TWO_SPACES})[\w .-]{{1,64}}(?P=qk){_SEP}"
+    rf"|(?<![\w.-])(?=[\w.-]*?(?:{_KEYWORD}|{_PLURAL_WORD}))[\w.-]+{_INDEX}[\"'`]?{_SEP}"
+    rf"|(?<![\w.-])[\w.-]*?{_TWO_SPACES}[\w.-]*(?:{_INDEX})?[\"'`]?{_SEP}",
+    re.IGNORECASE,
+)
+_WIDE_CONNECTION = re.compile(rf"conn(?:ection)?(?:[._-]| {{1,2}})?{_STR_WORD}", re.IGNORECASE)
 # A key given to a flag with a space (``--access-keys <value>``). A plain word after it, a placeholder or a variable
 # is help text, not a key.
 _KEY_FLAG = re.compile(
@@ -308,6 +321,30 @@ def _value_end(text: str, header_start: int, header: str, end: int) -> int:
     return end
 
 
+def _extend_values(text: str, header: re.Pattern[str], connection: re.Pattern[str]) -> str:
+    """Hide what still belongs to a value under one of ``header``'s names, in a text already masked.
+
+    That is the rest of a value past its separators, and a connection text written on the line below its name.
+    """
+    out: list[str] = []
+    pos = 0
+    for match in header.finditer(text):
+        if match.start() < pos or _ordinary(match.group()):
+            continue
+        at = match.end()
+        if connection.search(match.group()) and (below := _NEXT_LINE.match(text, at)):
+            out += (text[pos:at], below.group(1), REDACTED)
+            pos = below.end()
+        elif text.startswith(REDACTED, at) and not _after_semicolon(text, match.start()):
+            end = at + len(REDACTED)
+            stop = _value_end(text, match.start(), match.group(), end)
+            if stop > end:
+                out.append(text[pos:end])
+                pos = stop
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def _mask_parts(match: re.Match[str]) -> str:
     """Mask ``name=value`` after ``;`` or ``#`` in an address when the name is a secret's (or ``sig``)."""
     address = match.group()
@@ -317,7 +354,9 @@ def _mask_parts(match: re.Match[str]) -> str:
 
     def part(found: re.Match[str]) -> str:
         name = found.group(1).lower()
-        secret = name == "sig" or (sensitive_key(name) and not (name.startswith("author") and "authoriz" not in name))
+        # ``auth`` inside a name (``AuthMech``, ``authType``, ``author``) says how, not what: only a name ending in it counts.
+        other = sensitive_key(name.replace("authorization", "token").replace("auth", ""))
+        secret = other or name == "sig" or name.endswith("auth")
         return f"{found.group(1)}={REDACTED}" if secret else found.group()
 
     return address[:start] + _PART.sub(part, address[start:])
@@ -340,11 +379,7 @@ def _mask_assignments(text: str, header: re.Pattern[str] = _HEADER, connection: 
             replacement = quoted
         elif connection.search(match.group()):  # its parts are split by ";": the whole line is the value
             end = _REST_OF_LINE.match(text, i).end()  # pyright: ignore[reportOptionalMemberAccess] - matches empty
-            if end > i:
-                replacement = (REDACTED, end)
-            else:
-                below = _NEXT_LINE.match(text, i)
-                replacement = (below.group(1) + REDACTED, below.end()) if below else None
+            replacement = (REDACTED, end) if end > i else None
         elif _after_semicolon(text, match.start()):
             bare = _SEMICOLON_VALUE.match(text, i)
             replacement = (REDACTED, bare.end()) if bare else None
@@ -353,7 +388,7 @@ def _mask_assignments(text: str, header: re.Pattern[str] = _HEADER, connection: 
             replacement = (REDACTED, closed if closed >= 0 else _unclosed_end(text, i, match.start()))
         else:
             bare = _UNQUOTED.match(text, i)
-            replacement = (REDACTED, _value_end(text, match.start(), match.group(), bare.end())) if bare else None
+            replacement = (REDACTED, bare.end()) if bare else None
         if replacement is None:
             continue
         out += (text[pos:i], replacement[0])
@@ -409,6 +444,20 @@ def sensitive_key(name: str) -> bool:
     return bool(_SENSITIVE_KEY.search(name))
 
 
+def _widened(text: str) -> str:
+    """Apply the further forms to a text already masked; each only replaces more of it."""
+    out = _mask_assignments(text, _WIDE_HEADER, _WIDE_CONNECTION)
+    out = _ADDRESS.sub(_mask_parts, out)
+    out = _KEY_FLAG.sub(rf"\1{REDACTED}", out)  # late: the word after a flag may be the name of the next setting
+    for header, connection in (
+        (_HEADER, _CONNECTION),
+        (_MORE_HEADER, _MORE_CONNECTION),
+        (_WIDE_HEADER, _WIDE_CONNECTION),
+    ):
+        out = _extend_values(out, header, connection)
+    return out
+
+
 def redact_text(text: str, secrets: Iterable[str] = (), limit: int = MAX_TEXT) -> str:
     """Mask secret-looking assignments, tokens, credentials in URLs, ``Row(...)`` and literal ``secrets``; bound the length."""
     out = text
@@ -422,8 +471,7 @@ def redact_text(text: str, secrets: Iterable[str] = (), limit: int = MAX_TEXT) -
         out = pattern.sub(replacement, out)
     out = _URL_TOKEN.sub(REDACTED, out)  # after ``Row(...)``, whose closing parenthesis a userinfo could hold
     out = _mask_assignments(out, _MORE_HEADER, _MORE_CONNECTION)
-    out = _ADDRESS.sub(_mask_parts, out)
-    out = _KEY_FLAG.sub(rf"\1{REDACTED}", out)  # last: the word after a flag may be the name of the next setting
+    out = _widened(out)
     if cut or len(out) > limit:
         out = out[: max(limit - 1, 0)] + "…"
     return out

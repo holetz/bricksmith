@@ -41,9 +41,9 @@ strength, stress or strict (`CONNECTION_STRATEGY`) and the name holds no other s
 stays masked up to the end of the line. Also masked: bearer and basic tokens, Databricks tokens, JSON web tokens, the password in a URL, the token of a URL that has no colon before the `@` (`https://<token>@host`; a
 name of up to four lowercase letters, such as `git`, and the container of an `abfss://` or `wasbs://` path stay),
 the `sig=` of a shared access URL and `Row(...)` contents. Two spaces between the words of a name (`access  key`) and
-an index (`access_keys[0]=`) count too, as does a key given to a flag with a space (`--access-keys <value>`), unless what follows is one plain word, a `<placeholder>` or a
-`$VARIABLE`. After `;` or `#` in an address, the value of a secret name (`auth`, `cookie` and `dsn` included) and of
-`sig` is masked.
+an index (`access_keys[0]=`) count too, as does a key given to a flag with a space (`--access-keys <value>`), unless what follows is a `<placeholder>`, a `$VARIABLE` or one word of
+letters with no capital after the first (`to`, `Required`; `--api-key KEY` is masked). After `;` or `#` in an address, the value of a secret name (`cookie`, `dsn` and names that end in `auth` included, not
+`AuthMech` or `authType`) and of `sig` is masked.
 
 A secret value goes on past `;`, `,` and `&` while no other setting starts there, so `MY_TOKEN=ab;cd` is hidden whole
 and `a=1;token=x;b=2` and the query of an address keep what follows. On an environment line (`NAME=value`, capitals, at
@@ -54,6 +54,7 @@ the start of the line) it also goes on past spaces.
 - cookie, DSN and bare `auth` assignments inside a text, outside the address case above;
 - a secret under a harmless name in no known shape, such as a bare word in the path of an address;
 - what follows a space in a value that is not on an environment line (`password: two words`); quote the value;
+- the later lines of a value written over several lines in `{}` or `()`, or continued with a backslash;
 - a token in an address that holds `;`, `,`, `?` or `#` before the `@`: nothing tells it from an ordinary address.
 
 ## Reports and diagnosis

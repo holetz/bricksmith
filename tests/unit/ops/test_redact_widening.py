@@ -158,7 +158,7 @@ def test_ordinary_addresses_stay(text: str) -> None:
     "unit",
     [
         "token=a;", "PWD=a b", "--access-keys ", "--a-", "access_keys[0]=", "a.a:/", "https://h;a=1", "x:/;",
-        "connection string:\nServer=a;", "token=a,,,,", "#a=",
+        "connection string:\nServer=a;", "token=a,,,,", "#a=", "PWD=a b\n", "token=a;b\n", "connection string:\n",
     ],
 )  # fmt: skip
 def test_the_added_forms_stay_linear_on_200_000_characters(unit: str) -> None:
@@ -185,4 +185,47 @@ def test_the_added_forms_never_uncover_what_another_rule_hides(text: str) -> Non
     [("token: x;Xy9== next", "token: <redacted> next"), ("SECRET_KEY=ab;Xy9==", "SECRET_KEY=<redacted>")],
 )
 def test_the_padding_of_a_key_is_no_setting(text: str, expected: str) -> None:
+    assert redact_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'MY_TOKEN=ab secret="line1\n{SECRET}"',
+        f"MY_TOKEN=ab password='\n{SECRET}'",
+        f'A_TOKEN=x;secret="l\n{SECRET}"',
+        f'DB_PASSWORD=x PRIVATE_KEY="-----BEGIN KEY-----\n{SECRET}\n-----END KEY-----"',
+        f"API_TOKEN=x passwords: [\n  '{SECRET}',\n]",
+        f"MY_TOKEN=x db_password: |\n  {SECRET}",
+        f"MY_TOKEN=x connection string:\nServer=x;Password={SECRET}",
+        f'a_token=x;y secret="l\n{SECRET}"',
+        f'token: ab,cd"secret="l\n{SECRET}"',
+    ],
+    ids=["quoted", "single-quoted", "glued", "pem", "list", "block", "next-line", "spaced", "after-comma"],
+)
+def test_the_extension_of_a_value_never_uncovers_one_that_closes_on_a_later_line(text: str) -> None:
+    assert SECRET not in redact_text(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "jdbc:spark://h:443/default;transportMode=http;ssl=1;AuthMech=3;httpPath=/sql/1",
+        "https://h.example/x;authType=PAT;a=1",
+    ],
+)
+def test_the_way_of_signing_in_of_an_address_stays_readable(text: str) -> None:
+    assert redact_text(text) == text
+
+
+@pytest.mark.parametrize("name", ["auth", "basic_auth", "Authorization", "Auth_AccessToken"])
+def test_an_address_part_that_names_a_credential_is_still_masked(name: str) -> None:
+    _hidden(f"https://h.example/x;{name}={SECRET}", f"https://h.example/x;{name}=<redacted>")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("--api-key KEY", "--api-key <redacted>"), ("--api-key Key", "--api-key Key"), ("--api-key key", "--api-key key")],
+)
+def test_only_a_word_in_lower_case_or_capitalized_is_help_after_a_flag(text: str, expected: str) -> None:
     assert redact_text(text) == expected
