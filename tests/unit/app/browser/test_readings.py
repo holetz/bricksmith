@@ -11,6 +11,7 @@ from playwright.sync_api import expect
 
 from bricksmith.monitor.settings import SETTINGS_COLUMNS
 from tests.fixtures.app_browser import Session
+from tests.fixtures.browser_session import wait_for_charts
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -308,6 +309,7 @@ def test_the_detail_of_a_model_draws_the_judged_value_beside_its_limits(
     page = session.page
     expect(page.locator("[data-test=latest-reading]")).to_contain_text("-0.2, in yellow (measured 0.32)")
     expect(page.locator("[data-test=series] [data-test=scale-note]")).to_contain_text(f"are the {SCALE}")
+    wait_for_charts(page, "[data-test=series]")
     drawn = dict(page.evaluate(DRAWN))
     assert drawn["Ks"] == [-0.1, -0.2]
     assert drawn["Red limit"] == [-0.3, -0.3]
@@ -328,6 +330,7 @@ def test_the_detail_of_a_model_never_draws_a_limit_beside_a_value_it_did_not_jud
     page = session.page
     expect(page.locator("[data-test=latest-reading]")).to_contain_text("0.32, in yellow")
     expect(page.locator("[data-test=series] [data-test=scale-note]")).to_contain_text("they are not drawn")
+    wait_for_charts(page, "[data-test=series]")
     drawn = dict(page.evaluate(DRAWN))
     assert drawn["Ks"] == [0.32, 0.32]
     assert not {"Red limit", "Green limit"} & set(drawn)

@@ -19,6 +19,21 @@ if TYPE_CHECKING:
 NETWORK_CHANGED = "net::ERR_NETWORK_CHANGED"
 NETWORK_CHANGED_LINE = f"error: Failed to load resource: {NETWORK_CHANGED}"
 
+#: The charts inside the element of a selector that are not drawn yet, by name. A screen writes its words first and
+#: builds its chart after them, so words on the page say nothing of the chart. Drawn is: it has its option and its
+#: canvas, in the colours of the theme of now.
+UNDRAWN = """(within) => [...document.querySelectorAll(`${within} .chart[role=img]`)].filter((host) => {
+  const chart = window.echarts.getInstanceByDom(host), option = chart && chart.getOption();
+  const muted = getComputedStyle(host).getPropertyValue("--muted").trim();
+  return !option || !host.querySelector("canvas") || option.xAxis[0].axisLabel.color !== muted;
+}).map((host) => `the chart ${host.dataset.test}`)"""
+
+
+def wait_for_charts(page: Any, within: str) -> None:  # noqa: ANN401 - Playwright's page
+    """Wait until ``within`` shows a chart and every chart inside it is drawn; read a chart only after this."""
+    page.wait_for_selector(f"{within} .chart[role=img]")
+    page.wait_for_function(f"(within) => !({UNDRAWN})(within).length", arg=within)
+
 
 class FirstRenderRetried(UserWarning):
     """The first render was lost to a transport failure and the page was opened once more."""

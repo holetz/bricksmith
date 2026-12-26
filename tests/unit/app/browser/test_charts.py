@@ -28,9 +28,9 @@ def _run(session: Session, body: str, selector: str = CHART) -> Any:  # noqa: AN
 def _wait(session: Session, condition: str, selector: str = CHART) -> None:
     """Wait until ``condition`` holds over the chart's option (``series``, ``yAxis``...)."""
     session.page.wait_for_function(
-        # a view just switched to has its element before its chart: keep waiting until the instance exists
-        f"(sel) => {{ const c = document.querySelector(sel) && {INSTANCE_OF};"
-        f" return !!c && c.getOption().{condition}; }}",
+        # a view just switched to has its element before its chart, and a chart its option later: keep waiting for both
+        f"(sel) => {{ const c = document.querySelector(sel) && {INSTANCE_OF}, option = c && c.getOption();"
+        f" return !!option && option.{condition}; }}",
         arg=selector,
     )
 
@@ -139,7 +139,7 @@ def test_several_segments_draw_one_line_each(session: Session, harness: Harness)
     _open(session, harness)
     _pick(session, "segment", "web", off="(overall)")
     _pick(session, "segment", "store")
-    _wait(session, "series.length === 2")
+    _wait(session, "series.map((s) => s.name).sort().join() === 'store,web'")  # the picks before drew two lines too
     option = _option(session)
     assert sorted(s["name"] for s in option["series"]) == ["store", "web"]  # no band and no limits for a comparison
     assert sorted(option["legend"][0]["data"]) == ["store", "web"]

@@ -40,6 +40,12 @@ def _open(session: Session, harness: Harness) -> None:
     expect(session.page.locator("[data-test=action-bar]")).to_have_attribute("data-policy", "ready")
 
 
+def _pump(session: Session) -> bool:
+    """Let the requests of the page reach this side: ``wait_for`` alone only sleeps."""
+    session.page.evaluate("1")
+    return True
+
+
 def _rows(session: Session) -> Any:  # noqa: ANN401
     return session.page.locator("[data-test=alerts-table] tbody tr.pick")
 
@@ -275,6 +281,7 @@ def test_keyboard_moves_selects_and_decides_on_the_selection(session: Session, h
     expect(bar.locator("[name=valid_until]")).to_have_value("2026-02-02")
     page.keyboard.press("Enter")
     expect(page.locator("[data-test=alerts-table] .badge[data-status=pending]")).to_have_count(2)
+    assert wait_for(lambda: _pump(session) and bool(session.sent("/api/stability/actions")))  # the badge comes first
     [sent] = session.sent("/api/stability/actions")
     assert sent["decision"] == {"action": "snooze", "valid_until": "2026-02-02", "reason": "keyboard"}
     assert [t["alert_id"] for t in sent["targets"]] == [MEAN, AGE_PSI]
@@ -364,6 +371,7 @@ def test_the_panel_shows_the_message_the_decision_timeline_and_the_focused_chart
 
 
 def _hold(session: Session, path: str) -> list[Any]:
+    """Hold the requests of ``path``; one leaves after the page shows the guess: wait with :func:`_pump`."""
     held: list[Any] = []
     session.page.route(f"**{path}", lambda route: held.append(route))  # noqa: PLW0108 - a builtin has no impl hook
     return held
@@ -376,7 +384,7 @@ def test_optimistic_a_decision_is_pending_before_the_response(session: Session, 
     _save(session)
     pending = session.page.locator("[data-test=alerts-table] .badge[data-status=pending]")
     expect(pending).to_have_count(1)  # before the server answered
-    assert wait_for(lambda: len(held) == 1) and harness.stability.decisions == []
+    assert wait_for(lambda: _pump(session) and len(held) == 1) and harness.stability.decisions == []
     held[0].continue_()
     assert wait_for(lambda: len(harness.stability.decisions) == 1)
     expect(pending).to_have_count(1)  # now the server's own pending

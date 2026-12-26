@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from playwright.sync_api import expect
 
-from tests.fixtures.portal_browser import Page, new_context
+from tests.fixtures.browser_session import UNDRAWN, wait_for_charts
+from tests.fixtures.portal_browser import EXPECT_TIMEOUT_MS, Page, new_context
 from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.fidelity import (
     CHARTS,
@@ -28,8 +30,45 @@ if TYPE_CHECKING:
 
 CASES = [(panel, view) for panel, views in ROUTES.items() for view in views]
 NAMES = [address(*case)[2:42] for case in CASES]
-#: Two frames: what the page draws after the last answer is on screen.
-DRAWN = "() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))"
+#: Two frames, each with the work a component starts once it is drawn (it asks for its data, it draws its chart): the
+#: page queues that work from a frame as this does, and earlier.
+DRAWN = """async () => {
+  for (let n = 0; n < 2; n += 1) await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+}"""
+#: Keeps the reads the screen asked for and has no answer to, from the moment it asks: a request that has not left the
+#: page yet is one of them.
+ASKED = """(() => {
+  const ask = window.fetch.bind(window);
+  window.asked = new Map();
+  window.fetch = async (path, init) => {
+    const mine = Symbol(path);
+    window.asked.set(mine, `no answer to ${path}`);
+    try {
+      const reply = await ask(path, init);
+      await reply.clone().text();
+      return reply;
+    } finally {
+      window.asked.delete(mine);
+    }
+  };
+})()"""
+#: What the page still waits for, before and after it draws: an answer, a block that loads, a chart that is not drawn.
+#: Empty once the screen shows its data.
+WAITS = (
+    f"async () => {{ const drawn = {DRAWN}, undrawn = {UNDRAWN};"
+    """
+  const now = () => [
+    ...window.asked.values(),
+    ...[...document.querySelectorAll("[data-test=screen] .skeleton, [data-test=screen] [role=status]")]
+      .filter((e) => !e.closest("[data-sample]") && (e.matches(".skeleton") || e.textContent.trim() === "Loading…"))
+      .map(() => "a block that loads"),
+    ...undrawn("[data-test=screen]"),
+  ];
+  const before = now();
+  await drawn();
+  return [...before, ...now()];
+}"""
+)
 
 
 @pytest.fixture(scope="module")
@@ -46,6 +85,7 @@ def busy_portal(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Everything
 def visitor(browser: Any, busy_portal: Everything) -> Iterator[Page]:  # noqa: ANN401
     """One signed-in page, moved from route to route as a person does."""
     context = new_context(browser, viewport={"width": 1440, "height": 900})
+    context.add_init_script(ASKED)
     page = Page(context, busy_portal, busy_portal.shots)
     page.sign_in()
     yield page
@@ -60,11 +100,12 @@ def go(visitor: Page, panel: str, view: str) -> None:
 
 
 def settled(visitor: Page) -> None:
-    """Wait until nothing loads and the last answer is drawn."""
-    visitor.page.wait_for_load_state("networkidle")
+    """Wait until every read has its answer, nothing loads and every chart is drawn."""
+    visitor.page.evaluate(DRAWN)  # an address or a press changed just now: what it asks for is asked
     visitor.ready()
-    expect(visitor.page.locator(".mon .skeleton")).to_have_count(0)
-    visitor.page.evaluate(DRAWN)
+    deadline = time.monotonic() + EXPECT_TIMEOUT_MS / 1000
+    while waits := visitor.page.evaluate(WAITS):
+        assert time.monotonic() < deadline, waits
 
 
 @pytest.mark.parametrize(("panel", "view"), CASES, ids=NAMES)
@@ -78,20 +119,25 @@ def test_arriving_data_takes_no_control_away(visitor: Page, panel: str, view: st
         page.evaluate("(hash) => { location.hash = hash; }", address(panel, view))
         expect(page.locator("[data-test=screen]")).to_have_attribute("data-panel", panel)
         expect(page.locator("main")).to_be_focused()
-        quiet = 0
-        while quiet < 5:  # one answer at a time, so a control drawn by the first read is there when the second lands
-            page.evaluate(DRAWN)
+        deadline = time.monotonic() + EXPECT_TIMEOUT_MS / 1000
+        shown = 0
+        # One answer at a time, so a control drawn by the first read is there when the second lands. It ends when the
+        # page waits for nothing, and stays that way for a while: what moves the focus late is still seen.
+        while shown < 5:
+            waits = page.evaluate(WAITS)
             page.evaluate(REMEMBER)
-            quiet = 0 if held else quiet + 1
+            shown = 0 if waits or held else shown + 1
             if held:
                 route = held.pop(0)
                 with page.expect_event("requestfinished", lambda r, mine=route.request: r == mine):
                     route.continue_()
+                deadline = time.monotonic() + EXPECT_TIMEOUT_MS / 1000
+            assert time.monotonic() < deadline, waits
         assert page.evaluate(LOST) == []
         # the capture view is a dialog, and a dialog takes the focus when it opens
         expect(page.locator("[role=dialog] input" if view == "new" else "main").first).to_be_focused()
     finally:
-        page.unroute("**/api/**")
+        page.unroute("**/api/**")  # lets go what a check that failed left held: the next test uses this page
         settled(visitor)
 
 
@@ -162,9 +208,9 @@ LINES = """
 
 
 def dress(visitor: Page, theme: str) -> None:
-    """Change the theme the way the shell does, and let the charts draw again."""
+    """Change the theme the way the shell does, and wait until the charts are drawn in it."""
     visitor.page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
-    visitor.page.evaluate(DRAWN)
+    settled(visitor)
 
 
 @THEMES
@@ -216,6 +262,7 @@ def test_refresh_bars_and_run_bars_take_the_colours_of_their_legend(visitor: Pag
     assert all(colour == legend[word] for word, colour in bars), (bars, legend)
     for run, states in (("r2", {"succeeded", "failed"}), ("r3", {"succeeded", "running"})):
         go(visitor, "runs", run)
+        expect(page.locator("[data-test=run-id]")).to_have_text(run)
         dress(visitor, theme)
         legend = page.locator("[data-test=timeline-legend]").evaluate(LEGEND)
         assert set(legend) == {"planned duration, from the actual start", *states}
@@ -269,7 +316,7 @@ def test_monitoring_lights_take_the_colours_of_their_legend(visitor: Page, theme
 def test_a_chart_line_takes_the_colour_of_its_legend(visitor: Page, panel: str, view: str, theme: str) -> None:
     go(visitor, panel, view)
     dress(visitor, theme)
-    visitor.page.wait_for_selector(".screen [_echarts_instance_] canvas")
+    wait_for_charts(visitor.page, ".screen")
     assert visitor.page.evaluate(LINES) == []
 
 
