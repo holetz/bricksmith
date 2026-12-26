@@ -20,7 +20,8 @@ once per refresh for the whole monitor. When one fails, its answer says why in f
 error. A decision is checked and written while no other decision of this process is on the same entity, so of two people
 who decide on one alert the second one gets the ``409``. Two processes can both pass the check, so a write reads the
 decisions again after its rows: its answer carries ``others``, the decisions the check could not see and the one that
-counts, or ``others_unread`` when that read failed. No row is taken back.
+counts, or ``others_unread`` when that read, or the one of the history before a write over an earlier decision, failed.
+No row is taken back, and neither read refuses a write.
 
 A read with a new id in the header :data:`bricksmith.app.cache.READ_AGAIN` drops the caller's cached reads first, once
 per id: the portal's screens send it when a person asks to read again.
@@ -200,6 +201,8 @@ class _Checked:
     latest: dict[str, dict] = field(default_factory=dict)
     #: The history, read when a write is over an earlier decision: what was already stored then.
     there: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: Why that history could not be read, in fixed words.
+    unread: dict[str, str] = field(default_factory=dict)
 
 
 class Workspace:
@@ -439,6 +442,7 @@ class Workspace:
 
         A write over an earlier decision also keeps in ``checked`` the history of its entity (read once per entity and
         request), so :meth:`_others` does not tell a decision that was already stored as one made at the same time.
+        That read never refuses the write: when it fails, ``checked`` keeps why.
         """
         _require(target, "name", "alert_id")
         extra = {k: decision[k] for k in _DECISION_EXTRAS[kind] if decision.get(k)}
@@ -449,12 +453,12 @@ class Workspace:
         )  # fmt: skip
         latest = self._latest(ops, kind, target["name"], checked).get(target["alert_id"])
         repeat = check(latest, row, target.get("seen"))
-        if latest is not None and not repeat and target["name"] not in checked.there:
+        name = target["name"]
+        if latest is not None and not repeat and name not in checked.there and name not in checked.unread:
             try:
-                checked.there[target["name"]] = ops.actions(target["name"])
+                checked.there[name] = ops.actions(name)
             except Exception as error:  # noqa: BLE001 - whatever failed may quote a setting: its class is said
-                msg = f"nothing was written, the history of decisions could not be read: {read_failure(error)}"
-                raise Refused(502, msg) from None
+                checked.unread[name] = read_failure(error)
         return repeat
 
     def _write(self, ops: Any, target: dict[str, str], decision: dict[str, str], kind: str) -> dict[str, Any]:  # noqa: ANN401
@@ -504,7 +508,8 @@ class Workspace:
         """Return what the answer of a write adds: the decisions on its alerts that its check did not see.
 
         One statement per dataset or model. The rows are already written, so a failed read is said in the answer and
-        never turns it into a refusal.
+        never turns it into a refusal. Where the history could not be read before the write, the answer says so too, and
+        no stored row the fold ranks before the seen decision is told: it may have been there already.
         """
         entity = _ENTITY[kind]
         found: list[dict[str, Any]] = []
@@ -516,14 +521,13 @@ class Workspace:
                 unread = read_failure(error)
                 continue
             mine = [row for row in written if row[entity] == name]
+            there = checked.there.get(name, ())
+            if name in checked.unread:
+                unread, there = checked.unread[name], stored
             found += [
                 o
                 for row in mine
-                if (
-                    o := others(
-                        stored, row, checked.latest[name].get(row["alert_id"]), entity, checked.there.get(name, ())
-                    )
-                )
+                if (o := others(stored, row, checked.latest[name].get(row["alert_id"]), entity, there))
             ]
         return ({"others": found} if found else {}) | ({"others_unread": unread} if unread else {})
 

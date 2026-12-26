@@ -159,16 +159,38 @@ def test_an_old_decision_of_the_second_that_lost_is_no_news_and_a_new_rival_is_t
     assert [d["author"] for d in told["decisions"]] == ["di@garden.example"]
 
 
-def test_a_history_that_cannot_be_read_at_the_check_writes_nothing(shared: Store) -> None:
-    seen = decide(process(shared), ANA, "analysis").json()["actions"][0]["action_id"]
-    shared.refuse = lambda statement: f"LIMIT {SERIES_LIMIT + 1}" in statement
-    reply = decide(process(shared), BO, "analysis", seen=seen)
-    assert reply.status_code == 400
-    assert (
-        "nothing was written, the history of decisions could not be read: the statement failed" in reply.json()["error"]
-    )
+@pytest.mark.parametrize("alerts", [("beds-1",), ("beds-1", "beds-2")], ids=["one", "many"])
+def test_a_history_that_cannot_be_read_before_the_write_refuses_nothing(shared: Store, alerts: tuple[str, ...]) -> None:
+    shared.before_insert = lambda: decide(process(shared), BO, "analysis", *alerts)
+    decide(process(shared), ANA, "analysis", *alerts)  # two decisions of one second: one of them lost
+    held = latest_actions(shared.rows(), "beds", "dataset")
+    before, failed = len(shared.rows()), []
+
+    def once(statement: str) -> bool:
+        """Refuse the first read of the history: the one before the write."""
+        refused = f"LIMIT {SERIES_LIMIT + 1}" in statement and not failed
+        failed.extend([statement] if refused else [])
+        return refused
+
+    rival, last = process(shared, "2026-05-01T12:00:01+00:00"), alerts[-1]
+    shared.before_insert = lambda: decide(rival, "di@garden.example", "analysis", last, seen=held[last]["action_id"])
+    shared.refuse = once
+    targets = [{"name": "beds", "alert_id": a, "seen": held[a]["action_id"]} for a in alerts]
+    said, many = {"action": "analysis", "reason": "again"}, len(alerts) > 1
+    reply = process(shared, "2026-05-01T12:00:00+00:00").post(
+        "/api/stability/actions" if many else "/api/stability/action",
+        headers={"x-forwarded-email": "eve@garden.example"},
+        json={"decision": said, "targets": targets} if many else {**said, **targets[0]},
+    )  # fmt: skip
+    assert reply.status_code == 200
+    written = reply.json()["actions"] if many else [reply.json()["action"]]
+    assert [r["alert_id"] for r in written] == list(alerts)
+    assert len(failed) == 1  # one read per dataset, however many alerts
+    assert len(shared.rows()) == before + len(alerts) + 1  # mine and the rival's
+    (told,) = reply.json()["others"]  # the old loser of the second is left out, the rival is not
+    assert (told["alert_id"], [d["author"] for d in told["decisions"]]) == (last, ["di@garden.example"])
+    assert reply.json()["others_unread"] == "the statement failed"
     assert SECRET not in reply.text
-    assert len(shared.rows()) == 1
 
 
 def test_of_two_real_threads_in_two_apps_at_least_one_is_told_every_time(shared: Store) -> None:

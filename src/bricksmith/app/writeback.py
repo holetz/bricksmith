@@ -171,8 +171,9 @@ def others(
     ``stored`` is read after ``mine`` was appended and ``seen`` is the latest decision the check read. Two processes can
     both pass the check before either appends; each one appends first and reads after, so at least the later of the two
     finds the other's row. Every row from the time of ``seen`` on is looked at, because the latest can be ``mine``. A
-    row of ``there``, the history read when the write was checked, that the fold ranks before ``seen`` was stored before
-    this write was made: it is not one of them.
+    row of ``there`` that the fold ranks before ``seen`` is not one of them. ``there`` is the history read when the
+    write was checked, which holds what was stored before this write was made; where that read failed, the caller
+    passes ``stored``, since any of those rows may have been there already.
     ``counts`` is the decision the next run folds, by the rule of the fold (:func:`latest_actions`: the time, then the
     id), and ``yours`` says whether it is ``mine``.
     """

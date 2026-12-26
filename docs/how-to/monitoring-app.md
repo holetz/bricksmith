@@ -249,6 +249,10 @@ with the higher id, as in the next run. Both signed rows stay. The API answers i
 `{"name", "alert_id", "decisions": [...], "counts": {...}, "yours": true|false}`. When that second read fails, the decision
 is still written and the answer has `others_unread` with the reason.
 
+A decision over an earlier one also reads the history before its row, so that a decision already stored is not told as made
+at the same time. When that read fails, the decision is written all the same and the answer has `others_unread`; of the
+decisions of the same second as the one that was seen, those ranked before it are then not told.
+
 Until the next run folds a decision, the queue shows it at once: decisions written after the latest finished run are
 folded with the shared action rule on today's date and flagged `pending`. For model monitoring, the detail page offers a
 replay preview (`GET /api/model/replay?name=<model>&as_of=<date>`: the alerts a run would rebuild from the stored
