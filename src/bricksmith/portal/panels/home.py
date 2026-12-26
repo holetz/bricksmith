@@ -125,7 +125,9 @@ def _events(runs: list[dict[str, Any]], named: Callable[[dict[str, Any]], tuple[
 
 
 def _runs(found: dict[str, Any]) -> dict[str, Any]:
-    named = _events(found["runs"], lambda run: (run["run_id"], f"#/runs/{quote(run['run_id'], safe='')}"))
+    named = _events(
+        found["runs"], lambda run: (run["run_id"], f"#/runs/{quote(run['run_id'], safe='', errors='replace')}")
+    )
     return {"untimed": found["untimed"], "unread": found["unread"], **named}
 
 

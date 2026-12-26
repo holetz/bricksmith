@@ -8,6 +8,7 @@ import { useResource } from "/static/app/js/ui.js";
 import { SECTION_TITLES, pressOf } from "/static/js/kit.js";
 import { Overview, entities } from "/static/app/js/overview.js";
 import { Detail } from "/static/app/js/detail.js";
+import { encoded } from "/static/app/js/address.js";
 
 setApiBase("/api/monitoring");
 setPressOf(pressOf);
@@ -51,7 +52,7 @@ export function parseView(view) {
   const cut = view.lastIndexOf("~");
   return cut < 0 ? { name: view, tab: "series" } : { name: view.slice(0, cut), tab: view.slice(cut + 1) || "series" };
 }
-const link = (panel, name, tab) => "#/" + [panel, encodeURIComponent(name || "") + (tab ? "~" + tab : "")].filter(Boolean).join("/");
+const link = (panel, name, tab) => "#/" + [panel, encoded(name || "") + (tab ? "~" + tab : "")].filter(Boolean).join("/");
 
 export function MonitoringScreen({ kind, panel, view, tick }) {
   const [styled, setStyled] = useState(false);

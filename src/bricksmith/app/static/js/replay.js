@@ -1,4 +1,5 @@
 // The Replay tab (model): preview the alerts a run rebuilds, and rerun the job.
+import { encoded } from "./address.js";
 import { html, useState } from "./lib.js";
 import { Block, Table, useSubmit } from "./ui.js";
 import { api } from "./api.js";
@@ -11,8 +12,8 @@ export function ReplayTab({ name, onError, onInfo, reload }) {
     onError,
     send: async (body) => {
       setRows(null); // an earlier preview must not answer for this one
-      const path = "/api/model/replay?name=" + encodeURIComponent(name)
-        + (body.as_of ? "&as_of=" + encodeURIComponent(body.as_of) : "");
+      const path = "/api/model/replay?name=" + encoded(name)
+        + (body.as_of ? "&as_of=" + encoded(body.as_of) : "");
       setRows((await api(path)).replay);
     },
   });

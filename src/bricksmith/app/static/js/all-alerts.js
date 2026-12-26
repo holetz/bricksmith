@@ -1,5 +1,6 @@
 // The Alerts tab of an overview: the queue of every dataset or model of a monitor. It is the Alerts tab of the detail over
 // the rows of all of them; what a side panel needs of one dataset is read when its alert is opened.
+import { encoded } from "./address.js";
 import { html, useEffect, useRef, useState } from "./lib.js";
 import { AlertsTab } from "./alerts.js";
 import { AlertPanel } from "./panel.js";
@@ -8,7 +9,7 @@ import { useLimited, useSeries } from "./ui.js";
 
 // The panel of an alert with the decisions and the series of its own dataset, one instance per dataset.
 function EntityPanel({ row, kind, tick, again, ...panel }) {
-  const query = `/api/${kind}/%?name=${encodeURIComponent(entityOf(row, kind))}`;
+  const query = `/api/${kind}/%?name=${encoded(entityOf(row, kind))}`;
   const actions = useLimited(query.replace("%", "actions"), tick, "actions");
   const series = useSeries(query.replace("%", "series"), tick);
   useEffect(() => { again.current = actions.reload; return () => { again.current = null; }; });

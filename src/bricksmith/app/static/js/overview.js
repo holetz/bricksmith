@@ -1,5 +1,6 @@
 // The overviews. Stability: key figures, one filter card, the catalog down to the column (or a dense list) and the
 // detail of the picked item. Model: the metrics of the chosen version, its families and its open alerts.
+import { encoded } from "./address.js";
 import { html, useState, useMemo, useEffect, useRef } from "./lib.js";
 import {
   Badge, Block, CutNote, Dot, Facts, Figure, Icon, NOT_READ, PageHead, Reading, Segmented, Stale, Table, ok, pending, said, useKeepFocus,
@@ -33,7 +34,7 @@ export function entities(monitors) {
 }
 
 const byWorst = (a, b) => rank(b.status) - rank(a.status) || (b.open_alerts || 0) - (a.open_alerts || 0) || String(a.name).localeCompare(String(b.name));
-const query = (name) => "?name=" + encodeURIComponent(name);
+const query = (name) => "?name=" + encoded(name);
 const STATES = [["", "All"], ["red", "Critical"], ["yellow", "Attention"], ["green", "Up to date"]].map(([value, text]) => ({ value, text }));
 
 // ---- the catalog ---------------------------------------------------------------------------------------------------

@@ -406,3 +406,28 @@ def test_a_domain_with_spaces_around_it_is_one_domain_in_the_address_and_in_the_
     page.page.evaluate("() => { location.hash = '#/stability/~domain%3A%20Soil%20'; }")
     expect(pick).to_have_value("Soil")
     expect(rows).to_have_count(2)
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["toWellFormed", "a browser without it"])
+def test_a_name_with_half_a_character_stops_no_screen_of_the_portal(
+    page: Page,
+    monitored: Monitoring,
+    older: bool,  # noqa: FBT001 - a case of the table
+) -> None:
+    if older:
+        page.page.add_init_script("delete String.prototype.toWellFormed")
+    name = "ord\ud800ers"
+    monitored.stability.judge(0, dataset=name)
+    monitored.stability.add_alert(name, "half", severity="red", message="half a name")
+    page.sign_in()
+    expect(page.page.locator("a[data-panel=stability]")).to_be_visible()
+    page.page.keyboard.press("Control+k")
+    page.page.keyboard.type("ers")
+    expect(page.page.get_by_role("dialog")).to_contain_text("ers")
+    page.page.keyboard.press("Escape")
+    page.page.goto(f"{monitored.url}/#/stability")
+    page.page.locator("[data-test=status-card]").filter(has_text="ers").first.click()
+    page.page.locator("[data-test=open-detail]").click()
+    expect(page.page.locator("[data-test=detail]")).to_be_visible()
+    assert page.page.url.endswith("#/stability/ord%EF%BF%BDers~series")
+    assert page.console == []

@@ -524,3 +524,18 @@ def test_proposals_older_than_one_read_are_said_to_be_unread(
         assert items["unread:older-proposals"].title == (
             "Stability: only the limit proposals written since 2026-01-03 were read"
         )
+
+
+def test_an_alert_of_a_name_with_half_a_character_is_read_like_any_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Half(Sql):
+        def run(self, statement: str, params: Any = None) -> list[dict[str, Any]]:  # noqa: ANN401
+            if "stability_open_alerts" in statement:
+                return [{"dataset": "ord\ud800ers", "alert_id": "a1", "severity": "critical", "state": "open"}]
+            return super().run(statement, params)
+
+    monkeypatch.setattr(monitoring, "build_ops", lambda *_a: {"stability": Operations(Half(), "main.mon")})
+    monkeypatch.setattr(monitoring, "build_settings", lambda *_a: None)
+    (item,) = STABILITY.inbox(_ctx(tmp_path))
+    assert item.kind == "alert" and item.href == "#/stability/ord%3Fers~alerts"

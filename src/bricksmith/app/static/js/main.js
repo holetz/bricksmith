@@ -1,5 +1,6 @@
 // The monitoring workspace page: Preact components over the JSON API, no build step. Data is written only as text
 // (escaped by Preact), never as markup.
+import { encoded } from "./address.js";
 import { html, render, useState, useEffect, useRef } from "./lib.js";
 import { useResource } from "./ui.js";
 import { Overview, entities } from "./overview.js";
@@ -16,7 +17,7 @@ function parse() {
   if (Object.hasOwn(KINDS, kind || "") && name === QUEUE) return { kind, name: "", tab: "alerts" };
   return Object.hasOwn(KINDS, kind || "") ? { kind, name: name || "", tab: name ? tab || "series" : "" } : { kind: "", name: "", tab: "" };
 }
-const link = (kind, name, tab) => "#/" + [kind, name, tab].filter(Boolean).map(encodeURIComponent).join("/");
+const link = (kind, name, tab) => "#/" + [kind, name, tab].filter(Boolean).map(encoded).join("/");
 
 function useRoute() {
   const [route, setRoute] = useState(parse());
