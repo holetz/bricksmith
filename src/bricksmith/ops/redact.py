@@ -127,6 +127,10 @@ _WIDE_HEADER = re.compile(
     re.IGNORECASE,
 )
 _WIDE_CONNECTION = re.compile(rf"conn(?:ection)?(?:[._-]| {{1,2}})?{_STR_WORD}", re.IGNORECASE)
+# Each further form scans the whole text again, so it runs only on a text that holds what it acts on: an index or two
+# spaces for the further names, and for an extension a masked value with a separator after it or on an environment line.
+_WIDE_SIGN = re.compile(r"\[\d{1,4}\]|  ")
+_EXTEND_SIGN = re.compile(r"<redacted>[;,&]|^[ \t]*(?:export[ \t]+)?[A-Z][A-Z0-9_]*=<redacted>", re.MULTILINE)
 # A key given to a flag with a space (``--access-keys <value>``). A plain word after it, a placeholder or a variable
 # is help text, not a key.
 _KEY_FLAG = re.compile(
@@ -446,16 +450,16 @@ def sensitive_key(name: str) -> bool:
 
 def _widened(text: str) -> str:
     """Apply the further forms to a text already masked; each only replaces more of it."""
-    out = _mask_assignments(text, _WIDE_HEADER, _WIDE_CONNECTION)
+    out = text
+    if _WIDE_SIGN.search(out):
+        out = _mask_assignments(out, _WIDE_HEADER, _WIDE_CONNECTION)
     out = _ADDRESS.sub(_mask_parts, out)
     out = _KEY_FLAG.sub(rf"\1{REDACTED}", out)  # late: the word after a flag may be the name of the next setting
-    for header, connection in (
-        (_HEADER, _CONNECTION),
-        (_MORE_HEADER, _MORE_CONNECTION),
-        (_WIDE_HEADER, _WIDE_CONNECTION),
-    ):
-        out = _extend_values(out, header, connection)
-    return out
+    if not (_EXTEND_SIGN.search(out) or _NEXT_LINE.search(out)):
+        return out
+    out = _extend_values(out, _HEADER, _CONNECTION)
+    out = _extend_values(out, _MORE_HEADER, _MORE_CONNECTION)
+    return _extend_values(out, _WIDE_HEADER, _WIDE_CONNECTION) if _WIDE_SIGN.search(out) else out
 
 
 def redact_text(text: str, secrets: Iterable[str] = (), limit: int = MAX_TEXT) -> str:
