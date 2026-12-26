@@ -10,17 +10,19 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from bricksmith.app.cache import READ_AGAIN
 from tests.fixtures import browser_session
 from tests.fixtures.browser_session import RecordedSession
 from tests.unit import browser_gate
 from tests.unit.portal.browser.harness import Harness
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
 playwright_sync = pytest.importorskip("playwright.sync_api", reason="playwright is not installed (dev group)")
@@ -40,6 +42,36 @@ def new_context(browser: Any, **options: Any) -> Any:  # noqa: ANN401 - Playwrig
     context = browser.new_context(**{"viewport": {"width": 1280, "height": 860}, "reduced_motion": "reduce", **options})
     context.set_default_timeout(ACTION_TIMEOUT_MS)
     return context
+
+
+def fail_until_asked(
+    page: Any,  # noqa: ANN401 - Playwright's page
+    pattern: str | re.Pattern[str],
+    fail: Callable[[Any], None],
+    then: Callable[[Any], None] | None = None,
+) -> Callable[[], None]:
+    """Answer the reads of ``pattern`` with ``fail`` until a person asks for one again.
+
+    Call the returned function right before the click that asks: the first read that carries a new press goes on to
+    ``then`` (the server, when not given), and so does every read after it. The screen's own renewals carry no press,
+    so they cannot clear the notice and take its button away before the click.
+    """
+    failed: set[str] = set()
+    armed, asked = threading.Event(), threading.Event()
+
+    def answer(route: Any) -> None:  # noqa: ANN401 - Playwright's route
+        press = route.request.headers.get(READ_AGAIN)
+        if armed.is_set() and press and press not in failed:
+            asked.set()
+        if asked.is_set():
+            (then or type(route).continue_)(route)
+            return
+        if press:
+            failed.add(press)
+        fail(route)
+
+    page.route(pattern, answer)
+    return armed.set
 
 
 @pytest.fixture(autouse=True)

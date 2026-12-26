@@ -16,6 +16,7 @@ from bricksmith.portal.panels.models import Models, _monitoring_states
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
+from tests.fixtures.portal_browser import fail_until_asked
 from tests.unit.portal.browser.harness import TOKEN, Harness
 from tests.unit.portal.test_portal_models import CHURN, SCOPE, FakeWork, fake_client
 
@@ -161,14 +162,18 @@ def test_a_refused_mode_read_is_shown_where_the_review_would_be(page: Page) -> N
 )
 def test_a_failed_or_empty_listing_shows_no_count(page: Page, *, truncated: bool, text: str) -> None:
     pattern = "**/api/panels/models/list"
-    page.page.route(pattern, lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    empty = {"models": [], "truncated": truncated, "scopes": [SCOPE], "monitoring": False}
+    release = fail_until_asked(
+        page.page,
+        pattern,
+        lambda r: r.fulfill(status=503, json={"error": "source down"}),
+        then=lambda r: r.fulfill(json=empty),
+    )
     page.sign_in("#/models")
     screen = page.page.locator("[data-test=models]")
     expect(screen.locator("[data-test=error]")).to_contain_text("source down", use_inner_text=True)
     expect(screen.locator("[data-test=figures]")).to_have_count(0)
-    empty = {"models": [], "truncated": truncated, "scopes": [SCOPE], "monitoring": False}
-    page.page.unroute(pattern)
-    page.page.route(pattern, lambda r: r.fulfill(json=empty))
+    release()
     screen.locator("[data-test=error] button").click()
     expect(screen).to_contain_text(text, use_inner_text=True)
     expect(screen.locator("[data-test=figures] .kpi")).to_have_count(0)
