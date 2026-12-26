@@ -313,7 +313,8 @@ def _note_opening(run: RunRecord, data: Mapping[str, Any]) -> None:
     kind = data.get("kind")
     if kind == LAUNCHER_CYCLE and not run.cycled:
         run.cycled = True
-        number = (data.get("fields") or {}).get("cycle")
+        fields = data.get("fields")
+        number = fields.get("cycle") if isinstance(fields, dict) else None
         if isinstance(number, int) and number > 1:
             run.late = True
     if run.late is not None or kind not in (RUN_STARTED, RUN_FINISHED, WORKER_STARTED, *_TASK_KINDS):

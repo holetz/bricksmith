@@ -121,3 +121,11 @@ def test_the_number_is_an_addition_the_event_version_stays(tmp_path: Path) -> No
     end = json.dumps({"kind": RUN_FINISHED, "run_id": RUN, "state": SUCCEEDED, "time": "2026-03-04T08:00:00+00:00"})
     whole, bare = run_of([*lines, end]), run_of([*(x for x in lines if LAUNCHER_CYCLE not in x), end])
     assert {**whole.payload(), "started": ""} == {**bare.payload(), "started": ""}  # the history has no new key
+
+
+@pytest.mark.parametrize("fields", ["7", [7], None, {"cycle": "7"}, {"cycle": None}])
+def test_a_cycle_with_no_number_to_read_says_nothing(fields: object) -> None:
+    line = json.dumps({"run_id": "r", "kind": LAUNCHER_CYCLE, "time": "2026-12-26T01:00:00+00:00", "fields": fields})
+    log = parse_runs([line])
+    assert [(run.late, run.incomplete) for run in log.runs] == [(None, False)]
+    assert log.skipped == 0
