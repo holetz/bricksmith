@@ -102,8 +102,12 @@ class Sessions(Panel):
         """
         scanned, _ = read_all(ctx)
         found = scanned.sessions
+        other = ""
+        if scanned.elsewhere:
+            noun = "transcript" if scanned.elsewhere == 1 else "transcripts"
+            other = f" · {scanned.elsewhere} {noun} of another folder left out"
         if not found and not scanned.partial:
-            return Summary("unknown", text="no session yet", source=self.source, unset=True)
+            return Summary("unknown", text=f"no session yet{other}", source=self.source, unset=True)
         active = sum(1 for s in found if s.state == "active")
         text = f"{active} active of {'the ' if scanned.unread else ''}{len(found)} sessions"
         text += " read" if scanned.unread else ""
@@ -113,6 +117,7 @@ class Sessions(Panel):
         if scanned.unplaced:
             noun = "transcript" if scanned.unplaced == 1 else "transcripts"
             text += f" · {scanned.unplaced} {noun} with no working folder left out"
+        text += other
         state = "running" if active else "unknown" if scanned.partial else "ok"
         return Summary(state, text=text, source=self.source)
 
@@ -122,7 +127,7 @@ class Sessions(Panel):
 
     @staticmethod
     def list(ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
-        """Return the sessions, the count per state, the sources not read and the counts skipped and unplaced."""
+        """Return the sessions, the count per state, the sources not read and the counts of what was left out."""
         found, where = read_all(ctx)
         counts = {state: sum(1 for s in found.sessions if s.state == state) for state in ("active", "idle", "ended")}
         return {
@@ -130,6 +135,7 @@ class Sessions(Panel):
             "counts": counts,
             "skipped": found.skipped,
             "unplaced": found.unplaced,
+            "elsewhere": found.elsewhere,
             "unread": [
                 {"source": u.source, "title": NAMES.get(u.source, u.source), "reason": u.reason} for u in found.unread
             ],
