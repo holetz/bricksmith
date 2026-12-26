@@ -4,7 +4,7 @@
 // and a word (the evidence word, such as "stale"), never color alone. A figure appears only when a read backs it.
 import {
   html, useState, useResource, ResourceView, api, stylesheet, PageHead, Card, Split, KpiRow, Kpi, Table, Tag, Facts,
-  Segmented, Behind, atLeast, plural,
+  Segmented, Behind, atLeast, plural, press,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/quality.css");
@@ -33,14 +33,16 @@ const share = (dim) => {
 
 // The button that captures a spec for one gap; what it answered is kept by the screen, so it survives another row.
 function GapSpec({ gap, id, note, setNote, off }) {
+  const [own] = useState(press); // the same for two clicks that come before the screen draws again
   const send = async () => {
-    setNote(id, { busy: true });
+    const key = (note && note.key) || own; // kept with the gap: asked again after a lost answer, it captures once
+    setNote(id, { busy: true, key });
     try {
-      const body = gap.evidence ? { evidence: gap.evidence } : { dimension: gap.dimension };
+      const body = { form_key: key, ...(gap.evidence ? { evidence: gap.evidence } : { dimension: gap.dimension }) };
       const done = await api("/api/panels/quality/gap-spec", { method: "POST", body });
-      setNote(id, { busy: true, ok: true, text: `Captured as spec #${done.spec}.` });
+      setNote(id, { busy: true, key, ok: true, text: `Captured as spec #${done.spec}.` });
     } catch (error) {
-      setNote(id, { ok: false, text: error.message });
+      setNote(id, { key, ok: false, text: error.message });
     }
   };
   if (off) return null; // the card says why, once
