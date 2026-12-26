@@ -89,7 +89,8 @@ _MORE_HEADER = re.compile(
     re.IGNORECASE,
 )
 _MORE_CONNECTION = re.compile(rf"conn(?:ection)?[._ -]?{_STR_WORD}", re.IGNORECASE)
-_BLOCK = re.compile(r"[|>](?:[1-9][+-]?|[+-][1-9]?)?[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)")
+_BLOCK = re.compile(r"[|>](?:[1-9][+-]?|[+-][1-9]?)?[ \t]*(#)?")
+_BLOCK_EOL = re.compile(r"\r?\n|$")
 _PREFIX = re.compile(r"[bBrRuUfF]{1,2}(?=[\"'`])")
 _UNQUOTED = re.compile(r"[^\s,;'\"&)]+")
 _SEMICOLON_VALUE = re.compile(r"[^;\r\n]+")
@@ -98,16 +99,15 @@ _CURLY_CLOSERS = {"\u201c": "\u201d", "\u2018": "\u2019"}
 _URL_USER = re.compile(r"://[^/\s:@]*:")
 _NON_SPACE = re.compile(r"\S+")
 _PORT = re.compile(r"\d{1,5}(?:[/?#]|$)")
-_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\bdapi[0-9a-f]{12,}\b"), REDACTED),
-    (re.compile(r"(?i)([?&;]sig=)[^&;\s\"'<]+"), rf"\1{REDACTED}"),  # the signature of a shared access URL
-    (re.compile(r"\b(?:eyJ[A-Za-z0-9_-]{8,}\.){1,2}[A-Za-z0-9_-]{8,}\b"), REDACTED),
-    (re.compile(r"\bRow\((?:[^()]|\([^()]*\))*\)"), f"Row({REDACTED})"),
-    (
-        re.compile(r"(?i)\b(rows?|records?|values|sample|data)(\s*[=:]\s*)[\[({].*?[\])}](?=\s|$|[,;])"),
-        rf"\1\2{REDACTED}",
-    ),
-)
+_DATABRICKS_TOKEN = re.compile(r"\bdapi[0-9a-f]{12,}\b")
+_SIGNATURE = re.compile(r"(?i)([?&;]sig=)[^&;\s\"'<]+")  # the signature of a shared access URL
+_WEB_TOKEN = re.compile(r"\b(?:eyJ[A-Za-z0-9_-]{8,}\.){1,2}[A-Za-z0-9_-]{8,}\b")
+_WEB_TOKEN_HEAD = re.compile(r"\beyJ(?=[A-Za-z0-9_-]{8})")
+_WEB_TOKEN_PART = re.compile(r"[A-Za-z0-9_-]+")
+_ROW = re.compile(r"\bRow\((?:[^()]|\([^()]*\))*\)")
+# Row contents in brackets run to the first closing mark on their line that ends a word.
+_ROWS_HEAD = re.compile(r"(?i)\b(?:rows?|records?|values|sample|data)\s*[=:]\s*[\[({]")
+_ROWS_END = re.compile(r"[\])}](?=\s|$|[,;])|\n")
 # A URL userinfo with no colon is a token. Up to four lowercase letters it is a user name (``git``, ``user``), and in
 # the Azure storage schemes it names the container: both stay.
 _URL_TOKEN = re.compile(
@@ -154,7 +154,6 @@ _EQUALS = r"=(?!=*(?:[\s;,&\"']|$))"
 _NEXT_SETTING = re.compile(rf"[\w.-]+[ \t]*(?:{_EQUALS}|:(?!//))")
 _NEXT_IN_LINE = re.compile(rf"[;,&][ \t]*(?=[\w.-]+[ \t]*(?:{_EQUALS}|:))")
 _NOT_A_VALUE = re.compile(r"[=:\[\]{}]|Row\(")  # a later part with one of these is not more of the same value
-_ENV_HEAD = re.compile(r"[ \t]*(?:export[ \t]+)?")
 _ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]*=")
 # Where a part of an address after ``;`` or ``#`` names a secret. Bounded, so that a long text stays linear.
 _ADDRESS = re.compile(r"(?<![\w+.-])[A-Za-z][\w+.-]{0,30}:/[^\s\"'`<>\\]*")
@@ -183,6 +182,8 @@ _KEY_BEGIN = re.compile(rf"-{{4,5}} ?BEGIN{_KEY_KIND}")
 _KEY_BEGIN_LEFT = re.compile(rf"(?:-{{4,5}} ?BEGIN|<redacted>){_KEY_KIND}")
 _KEY_END = re.compile(rf"-{{4,5}} ?END{_KEY_KIND}")
 _LINE = re.compile(r"[^\r\n]+")
+_LINE_END = re.compile(r"[\r\n]")
+_SPACES = re.compile(r"[^\S\n]*")
 # A value in brackets, or one that goes on after a backslash at the end of the line.
 _OPENS = re.compile(r"[=:>][ \t]*[({]|[^\s\\]\\\r?\n")
 _GOES_ON = re.compile(r"<redacted>[\")][^\W_]")  # a masked value with more of it past a mark
@@ -257,18 +258,69 @@ def _escaped_value(text: str, i: int, opener: str) -> tuple[str, int]:
     return f"{opener}{REDACTED}{opener}", n
 
 
-def _after_semicolon(text: str, index: int) -> bool:
-    """Whether only spaces or tabs separate ``index`` from a preceding ``;``."""
+def _before_blanks(text: str, index: int) -> int:
+    """Return where the spaces and tabs that end at ``index`` start."""
     while index > 0 and text[index - 1] in " \t":
         index -= 1
+    return index
+
+
+def _after_semicolon(text: str, index: int) -> bool:
+    """Whether only spaces or tabs separate ``index`` from a preceding ``;``."""
+    index = _before_blanks(text, index)
     return index > 0 and text[index - 1] == ";"
 
 
-def _block_scalar_end(text: str, start: int, key_start: int) -> int:
-    """End of a YAML block scalar: the lines after ``start`` indented deeper than the key's line."""
-    line_start = text.rfind("\n", 0, key_start) + 1
-    head = text[line_start:key_start]
-    indent = len(head) - len(head.lstrip())
+class _Lines:
+    """Where the lines of a text start and end, asked in order: each question starts from a later index than the last.
+
+    A search from each name to an end of its line that is far away would read the same characters once per name.
+    """
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.asked = self.start = self.first = 0
+        self.stop = -1
+
+    def indent(self, at: int) -> int:
+        """Count the spaces that open the line of ``at``, up to ``at``. Only a line feed ends a line here."""
+        newline = self.text.rfind("\n", self.asked, at)
+        if newline >= 0 or not self.asked:
+            self.start = newline + 1
+            self.first = _after_spaces(self.text, self.start)
+        self.asked = at
+        return min(self.first, at) - self.start
+
+    def end(self, at: int) -> int:
+        """Index of the first carriage return or line feed at or after ``at``, else the end of the text."""
+        if at > self.stop:
+            self.stop = _first_line_end(self.text, at)
+        return self.stop
+
+
+def _after_spaces(text: str, at: int) -> int:
+    """Index of the first character at or after ``at`` that is a line feed or no space, else the end of the text."""
+    return _SPACES.match(text, at).end()  # pyright: ignore[reportOptionalMemberAccess] - matches empty
+
+
+def _before_spaces(text: str, end: int) -> int:
+    """Return where ``text[:end]`` ends without the spaces that close it."""
+    while end > 0 and text[end - 1].isspace():
+        end -= 1
+    return end
+
+
+def _block_start(text: str, at: int, lines: _Lines) -> int:
+    """Return the index past the first line of a YAML block scalar that starts at ``at``, or ``-1`` when none does."""
+    mark = _BLOCK.match(text, at)
+    if mark is None:
+        return -1
+    eol = _BLOCK_EOL.match(text, lines.end(mark.end()) if mark.group(1) else mark.end())
+    return eol.end() if eol else -1
+
+
+def _block_scalar_end(text: str, start: int, indent: int) -> int:
+    """End of a YAML block scalar: the lines after ``start`` indented deeper than ``indent``, that of the key's line."""
     end = start
     pos = start
     while pos < len(text):
@@ -284,10 +336,11 @@ def _block_scalar_end(text: str, start: int, key_start: int) -> int:
     return end
 
 
-def _first_line_end(text: str, start: int) -> int:
-    """Index of the first carriage return or line feed at or after ``start``, else the end of the text."""
-    ends = (found for found in (text.find("\r", start), text.find("\n", start)) if found >= 0)
-    return min(ends, default=len(text))
+def _first_line_end(text: str, start: int, stop: int | None = None) -> int:
+    """Index of the first carriage return or line feed from ``start`` to ``stop``, else ``stop`` or the end of the text."""
+    stop = len(text) if stop is None else stop
+    found = _LINE_END.search(text, start, stop)
+    return found.start() if found else stop
 
 
 def _closes(text: str, i: int, quote: str) -> bool:
@@ -335,22 +388,20 @@ def _bracket_ends(text: str) -> dict[int, int]:
     return ends
 
 
-def _unclosed_end(text: str, start: int, key_start: int) -> int:
+def _unclosed_end(text: str, start: int, indent: int) -> int:
     """End of an unresolved bracket under a secret key: its line plus the indented lines after it.
 
-    The continuation stops at a blank line, a line indented at or left of the key's line, or the end of the text.
+    The continuation stops at a blank line, a line indented no deeper than ``indent``, that of the key's line, or the end
+    of the text.
     """
-    line_start = text.rfind("\n", 0, key_start) + 1
-    head = text[line_start:key_start]
-    indent = len(head) - len(head.lstrip())
     end = _first_line_end(text, start)
     while end < len(text) and text[end] in "\r\n":
         pos = end + 1 if text[end] == "\n" or text[end + 1 : end + 2] != "\n" else end + 2
-        newline = text.find("\n", pos)
-        line = text[pos : len(text) if newline < 0 else newline]
-        if not line.strip() or len(line) - len(line.lstrip()) <= indent:
+        first = _after_spaces(text, pos)
+        if first == len(text) or text[first] == "\n" or first - pos <= indent:
             break
-        end = pos + len(line.rstrip())
+        newline = text.find("\n", first)
+        end = _before_spaces(text, len(text) if newline < 0 else newline)
         if newline < 0:
             break
     return end
@@ -366,19 +417,29 @@ def _starts_setting(text: str, at: int) -> bool:
     return any(header.match(text, at) for header in (_NEXT_SETTING, _HEADER, _MORE_HEADER))
 
 
-def _value_end(text: str, header_start: int, header: str, end: int) -> int:
+def _environment(text: str, at: int, header: str) -> bool:
+    """Whether ``header``, which starts at ``at``, is the name of an environment line: capitals, after ``export`` or nothing."""
+    if not _ENV_NAME.fullmatch(header):
+        return False
+    start = _before_blanks(text, at)
+    if start < at and text.endswith("export", 0, start):
+        start = _before_blanks(text, start - len("export"))
+    return start == 0 or text[start - 1] == "\n"
+
+
+def _value_end(text: str, header_start: int, header: str, end: int, *, environment: bool | None = None) -> int:
     """Return where the value of an ordinary secret name ends, when it goes on past ``;``, ``,`` or ``&``.
 
     ``MY_TOKEN=ab;cd`` is one value. It stops before another setting (``a=1;token=x;b=2``), and the query of an address
-    keeps its parameters. An environment line (``NAME=value`` at the start, capitals) holds its spaces too.
+    keeps its parameters. An environment line (``NAME=value`` at the start, capitals) holds its spaces too; a caller that
+    asks more than once for one name says whether it is on such a line (``_environment``).
     """
     if header_start > 0 and text[header_start - 1] in "?&":
         return end
-    line_start = text.rfind("\n", 0, header_start) + 1
-    if _ENV_NAME.fullmatch(header) and _ENV_HEAD.fullmatch(text, line_start, header_start):
+    if _environment(text, header_start, header) if environment is None else environment:
         line_end = _first_line_end(text, end)
         setting = _NEXT_IN_LINE.search(text, end, line_end)
-        return setting.start() if setting else len(text[:line_end].rstrip())
+        return setting.start() if setting else _before_spaces(text, line_end)
     while glue := _GLUE.match(text, end):
         value = _UNQUOTED.match(text, glue.end())
         if value is None or _NOT_A_VALUE.search(value.group().rstrip("=")) or _starts_setting(text, glue.end()):
@@ -433,14 +494,15 @@ def _mask_assignments(text: str, header: re.Pattern[str] = _HEADER, connection: 
     out: list[str] = []
     pos = 0
     ends = _bracket_ends(text)
+    lines = _Lines(text)
     for match in header.finditer(text):
         if match.start() < pos or _ordinary(match.group()):
             continue
         i = match.end()
         replacement: tuple[str, int] | None
-        block = _BLOCK.match(text, i)
-        if block:
-            replacement = (REDACTED, _block_scalar_end(text, block.end(), match.start()))
+        block = _block_start(text, i, lines)
+        if block >= 0:
+            replacement = (REDACTED, _block_scalar_end(text, block, lines.indent(match.start())))
         elif quoted := _quoted_value(text, prefix.end() if (prefix := _PREFIX.match(text, i)) else i):
             replacement = quoted
         elif connection.search(match.group()):  # its parts are split by ";": the whole line is the value
@@ -451,7 +513,7 @@ def _mask_assignments(text: str, header: re.Pattern[str] = _HEADER, connection: 
             replacement = (REDACTED, bare.end()) if bare else None
         elif text.startswith("[", i):
             closed = ends.get(i, -1)
-            replacement = (REDACTED, closed if closed >= 0 else _unclosed_end(text, i, match.start()))
+            replacement = (REDACTED, closed if closed >= 0 else _unclosed_end(text, i, lines.indent(match.start())))
         else:
             bare = _UNQUOTED.match(text, i)
             replacement = (REDACTED, bare.end()) if bare else None
@@ -501,6 +563,46 @@ def _mask_url_credentials(text: str) -> str:
             continue
         out += (text[pos:start], REDACTED)
         pos = scan = start + at
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _mask_web_tokens(text: str) -> str:
+    """Mask what ``_WEB_TOKEN`` matches.
+
+    A first part may hold ``eyJ`` many times over. When the token does not go on after that part, it does not from any
+    later ``eyJ`` in it either, so the part is read once.
+    """
+    out: list[str] = []
+    pos = read = 0
+    for head in _WEB_TOKEN_HEAD.finditer(text):
+        if head.start() < read:
+            continue
+        token = _WEB_TOKEN.match(text, head.start())
+        if token:
+            out += (text[pos : head.start()], REDACTED)
+            pos = read = token.end()
+        else:
+            read = _WEB_TOKEN_PART.match(text, head.start()).end()  # pyright: ignore[reportOptionalMemberAccess] - one is there
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _mask_rows(text: str) -> str:
+    """Mask row contents in brackets. The search for the closing mark goes on from where the last one stopped."""
+    out: list[str] = []
+    pos = 0
+    end: re.Match[str] | None = None
+    for head in _ROWS_HEAD.finditer(text):
+        if head.start() < pos:
+            continue
+        if end is None or end.start() < head.end():
+            end = _ROWS_END.search(text, head.end())
+        if end is None:
+            break
+        if end.group() != "\n":
+            out += (text[pos : head.end() - 1], REDACTED)
+            pos = end.end()
     out.append(text[pos:])
     return "".join(out)
 
@@ -562,11 +664,13 @@ def _key_spans(seen: str, text: str) -> list[tuple[int, int, str]]:
         lines = {line.strip() for _, begin, end in blocks for line in seen[begin:end].splitlines()[1:]} - {""}
         left = [m for m in _LINE.finditer(text) if m.group().strip() in lines]
         inside = 0
+        apart: list[tuple[int, int, str]] = []
         for line in left:
             while inside < len(spans) and spans[inside][1] <= line.start():
                 inside += 1
             if inside == len(spans) or line.end() <= spans[inside][0]:
-                spans.insert(inside, (line.start(), line.end(), REDACTED))
+                apart.append((line.start(), line.end(), REDACTED))
+        spans = sorted(spans + apart)
     return spans
 
 
@@ -661,7 +765,7 @@ def _closings(text: str, opened: list[tuple[int, str]]) -> dict[int, int]:
         elif ch in _QUOTED_REST:
             if i > plain.get(ch, 0) and not (ch == "'" and text[mark.start() - 1 : mark.start()].isalnum()):
                 rest = _QUOTED_REST[ch].match(text, i, until)
-                plain[ch] = 0 if rest else min(_first_line_end(text, i), until)
+                plain[ch] = 0 if rest else _first_line_end(text, i, until)
                 i = rest.end() if rest else i
         elif ch in _CLOSERS:
             brackets.open(ch)
@@ -686,12 +790,12 @@ class _Head(NamedTuple):
     left: str
 
 
-def _rest_end(text: str, head: _Head, closed: int) -> int:
+def _rest_end(text: str, head: _Head, closed: int, lines: _Lines) -> int:
     """Return where the value of ``head`` really ends; ``closed`` is past the mark that closes its bracket, or ``-1``."""
     start, end, name, left = head
     stop = end
     if left.rstrip("\\"):
-        close = closed if closed >= 0 else _unclosed_end(text, end, start)
+        close = closed if closed >= 0 else _unclosed_end(text, end, lines.indent(start))
         if text[end:close].strip("()[]{} \t\r\n"):  # an empty bracket keeps its marks
             stop = close
             if text[stop : stop + 1].isalnum():
@@ -707,9 +811,10 @@ def _rest_end(text: str, head: _Head, closed: int) -> int:
     if stop == end or "\n" in text[end:stop]:
         return stop
     before = end
+    environment = _environment(text, start, name)
     while stop > before:
         before = stop
-        stop = _past_marks(text, _value_end(text, start, name, stop))
+        stop = _past_marks(text, _value_end(text, start, name, stop, environment=environment))
     return stop
 
 
@@ -738,10 +843,11 @@ def _rest_spans(seen: str, text: str) -> list[tuple[int, int, str]]:
     closed = _closings(text, sorted(opened.items()))
     spans: list[tuple[int, int, str]] = []
     pos = 0
+    lines = _Lines(text)
     for head in heads:
         if head.start < pos:
             continue
-        stop = _rest_end(text, head, closed.get(head.end, -1))
+        stop = _rest_end(text, head, closed.get(head.end, -1), lines)
         if stop > head.end:
             spans.append((head.end, stop, ""))
             pos = stop
@@ -826,8 +932,8 @@ def redact_text(text: str, secrets: Iterable[str] = (), limit: int = MAX_TEXT) -
     out = out[:window]
     seen = out
     out = _mask_url_credentials(_mask_assignments(_BEARER.sub(rf"\1 {REDACTED}", out)))
-    for pattern, replacement in _PATTERNS:
-        out = pattern.sub(replacement, out)
+    out = _SIGNATURE.sub(rf"\1{REDACTED}", _DATABRICKS_TOKEN.sub(REDACTED, out))
+    out = _mask_rows(_ROW.sub(f"Row({REDACTED})", _mask_web_tokens(out)))
     out = _URL_TOKEN.sub(REDACTED, out)  # after ``Row(...)``, whose closing parenthesis a userinfo could hold
     out = _mask_assignments(out, _MORE_HEADER, _MORE_CONNECTION)
     out = _widened(out)
