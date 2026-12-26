@@ -402,9 +402,10 @@ project and ends outside it, or the reverse from a folder whose transcripts look
 *at least* for it. That is said only when it is proved: when a line that cannot be read, after the last folder named (or
 before the first one, for a transcript filed below a folder of the project), may be what puts the session in the
 project, it counts as unreadable instead, and the counts read *at least*.
-A transcript that has not changed is not read again while the portal runs, and one that grew is read from where it
-stopped; nothing of it is written to disk. The first reading after the portal starts reads every transcript of the
-project's sessions.
+While it runs, the portal keeps what it found in up to 10,000 transcripts: a kept transcript that has not changed is not
+read again, and one that grew is read from where it stopped; past that number, the others are read again at each reading.
+Nothing of it is written to disk. The first reading after the portal starts reads every transcript of the project's
+sessions.
 The detail of a Claude Code session gives the tokens in its context at the last reply (request and answer), or why they
 are not known: no reply yet, a compaction since, or a later line that could not be read. OpenCode keeps totals only, so
 nothing about context shows for its sessions.
