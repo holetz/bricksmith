@@ -21,12 +21,14 @@ theme and is the **only part that scrolls**: a screen never sets a page height, 
 `window.scrollY`. A wide table or board scrolls inside its own box (`.scroll-x`), so the page never grows sideways.
 
 - The navigation draws one group per section, in the order of `SECTIONS`. A person folds a group and the browser
-  remembers it; the group of the open screen always stays open. A folded group shows the sum of what waits in it.
+  remembers it; the group of the open screen always stays open. A folded group shows the sum of what waits in it, or `?`
+  when that sum is zero and one of its panels was not wholly read.
 - `Summary.waiting` is the number beside the panel's first link: accented when the state is `attention` or `critical`.
-  With `Summary.partial` it is a floor and ends with `+`.
+  With `Summary.partial` it is a floor and ends with `+`. A panel read in part, or not read, with nothing counted shows `?`.
 - The bell counts what waits in every panel and lists the first items of the inbox. While a panel could not be read,
   was read in part or still loads, its count ends with `+` (or is `?` when one was not read in full and nothing else waits), and its menu names the panel. Its words
-  come from `whatWaits` in the kit, the same that Home shows.
+  come from `whatWaits` in the kit, the same that Home shows. An inbox item of kind `unread` is a notice: the menu and
+  Home's queue list it, marked *not read*, and no count includes it.
 - The foot shows the CLI profile, the warehouse and the age of the last read; pressing it reads the sources again, past the cache.
   It stays at the bottom of the window: in a short window only the groups above it scroll.
 
@@ -78,7 +80,8 @@ export default function Reviews({ panel, view, tick }) {
   the view's link title and the summary text, so a simple screen starts at its first block.
 - The blocks a screen returns are spaced 16 px apart by the page. Wrap nested blocks in `<div class="stack">` for the
   same rhythm.
-- The shell adds the footer (state, source and CLI command) and the assistant button to every screen.
+- The shell adds the footer (state, source and CLI command) and the assistant button to every screen. The state is the
+  panel's own, except on Home: see [Start from Home](portal.md#start-from-home).
 
 ## Components
 

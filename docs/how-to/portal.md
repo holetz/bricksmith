@@ -86,7 +86,7 @@ waiting for a person, and its inbox lists them.
 | Board | `#/tasks` | open specs in columns by derived stage, in rank order. A card carries id, title, epic, tags, assignee, complexity and age in days, and, for a spec in execution, its tasks done of the total; one that waits for a person is outlined and says **Decide**, and the blocked and agent markers are words too |
 | Spec | `#/tasks/spec:<id>` | a header with the facts and the stage track, then what waits for a decision, then four tabs: Overview (the written sections, the next tasks and what is still to write), Tasks (each with the short sha of its commit, linked when `origin` is on GitHub, GitLab or Bitbucket), Decisions (with the discoveries) and Records |
 | Epics, Epic | `#/tasks/epics`, `#/tasks/epic:<id>` | key figures, the goal in the words of the epic's own spec, one table grouped by wave (with each member's tasks done and, while it is open, its age), the spec in focus at the side (what it depends on and what it unblocks) and the `after` edges drawn |
-| Decision queue | `#/tasks/decide` | everything waiting on a person: approvals and decisions |
+| Decision queue | `#/tasks/decide` | everything waiting on a person: approvals and decisions, of specs that are not epics (the board and the panel's summary and inbox leave epics out too) |
 
 A spec with a blocked task (`- [!]`) shows as **Blocked** and waits in the decision queue, whatever its stage. The age is
 counted from the spec's `date` in the full listing (`cq specs list --full`), and the task counts come from one
@@ -209,6 +209,12 @@ The same aggregate feeds `/api/summary` for the tray. A panel that is not set up
 not change its state, and `set_up` counts the panels that are; Home, About, Help, Settings and States belong to the portal
 and do not count. Runs and Agent sessions need no configuration: they count from the first run or session of this project,
 and until then say *no run yet* and *no session yet*, also with `"unset": true`. A panel whose table in `bricksmith.toml` is wrong was set up, so it is named as one that could not be read.
+
+`waiting` counts what a person can act on. An inbox item that says something was not read (`kind` `unread`) is listed,
+marked *not read*, and counted nowhere: with only such notices the bell and the badge show `?`. The footer of Home shows
+the heaviest state among the panels, in the order `ok`, `unknown`, `running`, `attention`, `critical`, leaving out those
+that are not set up. It is `unknown` while a panel has not answered, when no panel of the project is set up, and instead
+of `ok` while something was not wholly read.
 
 When a panel's inbox cannot be read, Home and the bell name the panel and the reason, keep the items of the others and
 write the count as *at least*. A panel that read only a part (`"partial": true` in its summary) is named too, and its
@@ -612,7 +618,9 @@ drops them in `renew(ctx)`, which the portal calls once per press, whatever the 
 nothing. A panel that mounts an application of its own passes the header on to it. When `available(ctx)` refuses because a
 declared value is wrong, return the reason as a `bricksmith.portal.panel.WrongSetting`, before any reason that something
 is missing. Set
-`Summary(partial=True)` when something that may hold more items was not read, so the count shows as *at least*. Raise when a read or an inbox cannot answer, never return an empty list: the
+`Summary(partial=True)` when something that may hold more items was not read, so the count shows as *at least*. `waiting`
+counts only what a person can act on: list what was not read as an `InboxItem` of kind `bricksmith.portal.panel.NOT_READ`
+and leave it out of the count. Raise when a read or an inbox cannot answer, never return an empty list: the
 portal turns the exception into the reason. A panel that fails to load, breaks the
 contract, repeats an id, is not available or raises becomes `unknown` with the reason; it never breaks the portal.
 
