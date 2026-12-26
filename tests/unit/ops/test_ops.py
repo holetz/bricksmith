@@ -1382,3 +1382,20 @@ def test_json_file_alert_store_does_not_warn_for_a_missing_file(
     with caplog.at_level(logging.WARNING, logger="bricksmith.ops.alerts"):
         assert JsonFileAlertStore(tmp_path / "none.json").last_delivered("a") is None
     assert not caplog.records
+
+
+def test_the_text_report_says_when_a_usage_adds_up_several_jobs(
+    failed_run: tuple[Path, Any, RunReport, ListSink],
+) -> None:
+    _, plan, report, _ = failed_run
+
+    class Usage:
+        def usage(self, task_id: str) -> dict[str, object] | None:
+            found: dict[str, object] = {"value": 35.5, "unit": "DBU", "source": "system.billing.usage"}
+            if task_id == "main.sales.raw":
+                return {**found, "jobs": 3}
+            return found if task_id == "main.sales.side" else None
+
+    text = render_ops_report(build_ops_report(report, plan, provider=Usage()))
+    assert "  main.sales.raw: 35.5 DBU, the usage of the 3 jobs with this name added up" in text.splitlines()
+    assert text.count("added up") == 1

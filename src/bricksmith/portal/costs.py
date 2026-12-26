@@ -12,13 +12,13 @@ Money is the list price (``pricing.default`` times the DBU) in the currency of t
 reported apart and never added, a usage row with no list price counts its DBU and is reported as unpriced. Every money
 figure carries how much of its usage it covers (:func:`price_of`). Billing lags the run by hours, so the latest figures
 can grow. :class:`SystemTablesUsageProvider` is the :class:`bricksmith.ops.report.UsageProvider` over the same reads: a
-task's DBU is the spend of the project's job named like the task.
+task's DBU is the spend of the project's jobs named like the task, added up.
 """
 
 from __future__ import annotations
 
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -415,9 +415,10 @@ def _wasted(
 class SystemTablesUsageProvider:
     """A :class:`bricksmith.ops.report.UsageProvider` over the billing system tables.
 
-    ``usage(task_id)`` returns the DBU the project's job named ``task_id`` spent in the window, or ``None`` when no
-    such job is in the project or it has no usage. ``jobs`` lists the project's ``(job_id, name)`` pairs; the answer
-    is read once and kept for ``cache_seconds``.
+    ``usage(task_id)`` returns the DBU the project's jobs named ``task_id`` spent in the window, or ``None`` when no
+    such job is in the project or none has usage. Databricks lets jobs share a name: their DBU is added and the answer
+    carries ``jobs``, how many have the name, when it is more than one. A job with no name goes under its number.
+    ``jobs`` lists the project's ``(job_id, name)`` pairs; the answer is read once and kept for ``cache_seconds``.
     """
 
     def __init__(
@@ -430,27 +431,35 @@ class SystemTablesUsageProvider:
     ) -> None:
         """Bind the source, the job list, the window and how long one read is reused."""
         self.source, self.jobs, self.days, self.cache_seconds = source, jobs, days, cache_seconds
-        self._found: tuple[datetime, dict[str, float]] | None = None
+        self._found: tuple[datetime, dict[str, tuple[float, int]]] | None = None
         self._lock = threading.Lock()
 
-    def _spend(self) -> dict[str, float]:
+    def _spend(self) -> dict[str, tuple[float, int]]:
         with self._lock:
             now = self.source._now()  # noqa: SLF001 - the provider and its source share one clock
             if self._found and (now - self._found[0]).total_seconds() < self.cache_seconds:
                 return self._found[1]
             listed = list(self.jobs())
-            names = {str(job_id): name for job_id, name in listed}
+            names = {str(job_id): str(name or job_id) for job_id, name in listed}
             read = self.source.overview([job_id for job_id, _ in listed], self.days)
-            spend = {str(names.get(job_id, job_id)): float(dbus) for job_id, dbus in read["usage"].items()}
+            added: dict[str, float] = defaultdict(float)
+            for job_id, dbus in read["usage"].items():
+                added[names.get(str(job_id), str(job_id))] += float(dbus)
+            sharing = Counter(names.values())
+            spend = {name: (_round(dbus), sharing[name]) for name, dbus in added.items()}
             self._found = (now, spend)
             return spend
 
     def usage(self, task_id: str) -> Mapping[str, Any] | None:
-        """Return ``{"value", "unit", "source"}`` for the job named ``task_id``, or ``None`` when none is reported."""
-        value = self._spend().get(task_id)
+        """Return ``{"value", "unit", "source"}`` for the jobs named ``task_id``, or ``None`` when none is reported.
+
+        ``jobs`` is added when more than one job has the name.
+        """
+        value, jobs = self._spend().get(task_id, (0.0, 0))
         if not value:
             return None
-        return {"value": value, "unit": UNIT, "source": tables.USAGE}
+        found = {"value": value, "unit": UNIT, "source": tables.USAGE}
+        return {**found, "jobs": jobs} if jobs > 1 else found
 
 
 __all__ = [
