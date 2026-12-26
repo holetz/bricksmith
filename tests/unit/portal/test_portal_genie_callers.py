@@ -158,20 +158,21 @@ def test_a_token_goes_before_the_profile_as_in_the_other_panels(tmp_path: Path, 
     assert built.owners == ["free", "a", "b"]
 
 
-def test_the_real_client_sends_the_callers_token_beside_the_apps_own_credentials(
+def test_the_real_client_sends_each_callers_token_at_once_beside_the_apps_own_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     requests = pytest.importorskip("requests")
     pytest.importorskip("databricks.sdk")
-    sent: list[str] = []
 
     def answer(_self: object, request: Any, **_options: Any) -> Any:  # noqa: ANN401 - what an HTTP adapter does
+        """Answer as the workspace of whoever signed the request: one space, with the token that asked for its title."""
+        sender = request.headers.get("Authorization", "")
+        space = {"space_id": "s1", "title": sender}
         found = requests.Response()
         found.status_code, found.request, found.url = 200, request, request.url
         found.headers["Content-Type"] = "application/json"
-        found._content = json.dumps({}).encode()  # noqa: SLF001 - what an adapter fills in
-        if "/api/" in request.url:
-            sent.append(request.headers.get("Authorization", ""))
+        listed = request.path_url.partition("?")[0].endswith("/spaces")
+        found._content = json.dumps({"spaces": [space]} if listed else space).encode()  # noqa: SLF001 - as an adapter
         return found
 
     monkeypatch.setattr("requests.adapters.HTTPAdapter.send", answer)
@@ -179,6 +180,7 @@ def test_the_real_client_sends_the_callers_token_beside_the_apps_own_credentials
     for name, value in (("HOST", "https://example.invalid"), ("CLIENT_ID", "app"), ("CLIENT_SECRET", "app-secret")):
         monkeypatch.setenv(f"DATABRICKS_{name}", value)
     client = _app(tmp_path, Genie())
-    for who in ("ana", "bo"):
-        assert _spaces(client, who).json() == {"spaces": [], "more": False}
-    assert sent == ["Bearer token-ana", "Bearer token-bo"]
+    people = [f"p{n}" for n in range(12)]  # each a new person, so no answer comes from the cache
+    with ThreadPoolExecutor(6) as pool:
+        titles = [r.json()["spaces"][0]["title"] for r in pool.map(lambda who: _spaces(client, who), people)]
+    assert titles == [f"Bearer token-{who}" for who in people]
