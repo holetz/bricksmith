@@ -39,6 +39,24 @@ class WorkConflictError(WorkError):
     """A stale write: the store moved since the caller read it."""
 
 
+class WorkRefusedError(WorkError):
+    """A write refused in the portal's own words, shown as they are: they quote neither the launcher nor the person."""
+
+    def __init__(self, code: str, message: str, status: int = 422) -> None:
+        """Keep the code, the sentence to show and the HTTP ``status`` it answers with."""
+        super().__init__(code, message)
+        self.status = status
+
+
+class WorkUnknownError(WorkRefusedError):
+    """A write whose end nobody knows: the launcher was cut off, or its answer could not be read."""
+
+    def __init__(self, code: str) -> None:
+        """Say that it may have been written; ``code`` names what went wrong."""
+        text = f"It is not known whether this was written ({code}). Look at the board before you send it again."
+        super().__init__(code, text, 504)
+
+
 @runtime_checkable
 class WorkSource(Protocol):
     """Reads and writes of the project's spec store, in normalized form."""
@@ -83,8 +101,12 @@ class WorkSource(Protocol):
         """Create a spec holding only a problem."""
         ...
 
-    def approve(self, spec_id: str) -> WriteResult:
-        """Stamp the human approval after the ready gate."""
+    def agent_run(self) -> bool | None:
+        """Tell whether an agent runs this portal, so no person approves from it; ``None`` when that is not known."""
+        ...
+
+    def approve(self, spec_id: str, version: object = None) -> WriteResult:
+        """Stamp the human approval of the text ``version`` names, after the ready gate."""
         ...
 
     def rank(self, spec_id: str, *, before: str | None = None, after: str | None = None) -> WriteResult:

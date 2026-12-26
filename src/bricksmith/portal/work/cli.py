@@ -13,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from bricksmith.portal.work.approval import AGENT, COMMAND, changes, is_version, text_version
 from bricksmith.portal.work.days import age_of, day_of, start_of, today
 from bricksmith.portal.work.health import NOT_KNOWN, day
 from bricksmith.portal.work.models import (
@@ -42,7 +43,7 @@ if TYPE_CHECKING:
 
     from bricksmith.portal.work.models import WaitingItem
 
-from bricksmith.portal.work.source import WorkConflictError, WorkError, code_of
+from bricksmith.portal.work.source import WorkConflictError, WorkError, WorkRefusedError, code_of
 
 CONTRACT = "management/v1"
 CONFLICT_MARKERS = ("stale", "conflict", "write-once", "changed")
@@ -54,8 +55,18 @@ ACTIVITY_LIMIT = 5000
 LAUNCHER_ENV = "QUENCHING_CQ"
 #: The most ids one `status --specs` call takes.
 STATUS_BATCH = 20
+#: The code of a verb or an option that this project's launcher does not have, and how its parser says so.
+LACKS = "work-launcher-lacks"
+_LACKS = re.compile(r"unrecognized arguments|invalid choice|unknown verb")
 NOT_COUNTED = "the launcher did not count its tasks"
 NO_COMMITS = "the launcher does not send the commits of the tasks"
+
+
+#: What a person approves, by the names the launcher gives the parts that changed.
+APPROVED_PARTS = (
+    "title", "Problem", "Proposal", "Out of Scope", "Impact", "Validation", "Design", "Alternatives Considered",
+    "Open Decisions", "Risks", "Tasks", "Handoff", "Outcome",
+)  # fmt: skip
 
 
 def _why(error: WorkError) -> str:
@@ -84,6 +95,10 @@ def resolve_launcher(root: Path, env: Mapping[str, str] | None = None) -> list[s
 
 def _fail(code: str, message: str = "", cause: BaseException | None = None) -> NoReturn:
     raise WorkError(code, message) from cause
+
+
+def _say(code: str, text: str, status: int = 422) -> NoReturn:
+    raise WorkRefusedError(code, text, status)
 
 
 def _age(row: Mapping[str, Any], service: object) -> int | None:
@@ -122,6 +137,7 @@ class QuenchingCliSource:
         self.ttl = ttl
         self._clock = clock
         self._cache: dict[tuple[str, ...], tuple[float, str | None, Any]] = {}
+        self._agent: bool | None = None  # whether an agent runs this process, once the launcher said it
         self._dropped = 0  # how many times the cache was dropped: an answer asked before a drop is not kept
 
     # -- plumbing -----------------------------------------------------------------------
@@ -160,6 +176,8 @@ class QuenchingCliSource:
             _fail("work-launcher-failed", type(exc).__name__, cause=exc)
         if len(done.stdout) > self.output_cap:
             _fail("work-output-too-large", f"more than {self.output_cap} bytes")
+        if done.returncode and not done.stdout.strip() and _LACKS.search(done.stderr):
+            _fail(LACKS, "the launcher of this project does not have this verb or option")
         try:
             payload = json.loads(done.stdout) if done.stdout.strip() else None
         except ValueError as exc:
@@ -516,13 +534,102 @@ class QuenchingCliSource:
         self._write(["section", spec_id, "Problem", "--write"], stdin=problem.rstrip() + "\n")
         return WriteResult(ok=True, spec_id=spec_id, detail=created)
 
-    def approve(self, spec_id: str) -> WriteResult:
-        """Stamp the human approval once the ready gate is met."""
-        detail = self.spec(spec_id)
+    def agent_run(self) -> bool | None:
+        """Ask the launcher whether an agent runs this process; an answer holds for the life of the portal."""
+        if self._agent is None:
+            try:
+                actor = self._read(["roles"], contract=False).get("actor")
+            except WorkError:
+                return None  # an older launcher, or one that failed: not known
+            agent = actor.get("agent") if isinstance(actor, dict) else None
+            self._agent = agent if isinstance(agent, bool) else None
+        return self._agent
+
+    def approve(self, spec_id: str, version: object = None) -> WriteResult:
+        """Stamp the human approval of the text ``version`` names, once the ready gate is met.
+
+        The launcher's own version is taken before the text is read again: what changes until then is seen by the
+        comparison here, and what changes later by the launcher, as it stamps. A launcher that has no such version
+        stamps right after the comparison.
+        """
+        sid = str(spec_id)
+        if self.agent_run():
+            raise self._not_a_person(sid)
+        self.forget()
+        held = self._held_version(sid)
+        self._same_text(sid, version)
+        stamp = ["record", sid, "approved", "--set", f"date={today()}", "--set", "by=human"]
+        try:
+            done = self._stamp(sid, stamp if held is None else [*stamp, "--expect", json.dumps(held)])
+        except WorkError as error:
+            if held is None or error.code != LACKS:
+                raise
+            self._same_text(sid, version)
+            done = self._stamp(sid, stamp)
+        return WriteResult(ok=True, spec_id=sid, detail=done)
+
+    @staticmethod
+    def _not_a_person(sid: str) -> WorkRefusedError:
+        return WorkRefusedError("work-agent-approve", f"{AGENT} {COMMAND.format(spec=sid)}", 403)
+
+    def _held_version(self, sid: str) -> dict[str, Any] | None:
+        """Return the version the launcher gives the spec's text now, or ``None`` when it gives none."""
+        try:
+            data = self._read(["waiting", "--versions"], contract=False)
+        except WorkError as error:
+            if error.code == LACKS:
+                return None
+            raise
+        for group in data.get("groups", []):
+            for item in group.get("items", []):
+                if str(item.get("spec")) == sid and item.get("kind") == "approval":
+                    found = item.get("version")
+                    return found if isinstance(found, dict) else None
+        return None
+
+    def _same_text(self, sid: str, version: object) -> None:
+        """Read the spec from the store and refuse unless its text is the one ``version`` names, ready and open."""
+        if not isinstance(version, dict) or not is_version(version):
+            text = f"This page does not say which text of #{sid} it showed. Nothing was approved: read the spec again."
+            _say("work-version-missing", text, 409)
+        self.forget()
+        detail = self.spec(sid)
+        now = text_version(detail)
+        if now is None:
+            text = f"Part of #{sid} could not be read, so nothing was approved. Read the spec again."
+            _say("work-text-unread", text, 409)
+        if changed := changes(version, now):
+            raise self._changed(sid, changed)
+        if detail.approved:
+            raise self._approved(sid)
         if not detail.ready:
             _fail("work-not-ready", "missing sections: " + (", ".join(detail.missing) or "unknown"))
-        done = self._write(["record", str(spec_id), "approved", "--set", f"date={today()}", "--set", "by=human"])
-        return WriteResult(ok=True, spec_id=str(spec_id), detail=done)
+
+    @staticmethod
+    def _changed(sid: str, changed: Sequence[str]) -> WorkRefusedError:
+        what = f" ({', '.join(changed)})" if changed else ""
+        text = f"#{sid} changed after you read it{what}. Nothing was approved: read it as it is now and approve again."
+        return WorkRefusedError("work-text-changed", text, 409)
+
+    @staticmethod
+    def _approved(sid: str) -> WorkRefusedError:
+        return WorkRefusedError("work-already-approved", f"#{sid} is already approved. Nothing was written.", 409)
+
+    def _stamp(self, sid: str, args: Sequence[str]) -> dict[str, Any]:
+        """Run the approval, and say the launcher's refusals of it in words."""
+        code, payload = self._run([*args, "--json"])
+        self.forget()
+        if code == 0 and isinstance(payload, dict) and payload.get("ok") is not False:
+            return payload
+        refusal = self._refusal(code, payload)
+        if refusal.code == "sp-approve-changed":
+            sent = payload.get("changed") if isinstance(payload, dict) else None
+            raise self._changed(sid, [c for c in sent or () if c in APPROVED_PARTS])
+        if refusal.code == "sp-approved-agent-human":
+            raise self._not_a_person(sid)
+        if refusal.code == "sp-record-write-once":
+            raise self._approved(sid)
+        raise refusal
 
     def rank(self, spec_id: str, *, before: str | None = None, after: str | None = None) -> WriteResult:
         """Move a spec before or after another by rewriting priority levels."""

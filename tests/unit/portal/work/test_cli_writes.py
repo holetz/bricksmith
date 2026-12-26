@@ -4,8 +4,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from bricksmith.portal.work.approval import text_version
 from bricksmith.portal.work.cli import QuenchingCliSource
-from bricksmith.portal.work.source import WorkConflictError, WorkError
+from bricksmith.portal.work.source import WorkConflictError, WorkError, WorkRefusedError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -44,26 +45,56 @@ def test_capture_creates_then_writes_the_problem(fake_cq: FakeCq, tmp_path: Path
     assert calls[1]["stdin"] == "It is slow.\n"
 
 
+def ready_reply(fake: FakeCq, *, ok: bool = True) -> None:
+    """One spec with nothing in it but its title, which a launcher that knows no version of a text answers."""
+    ready = {"ok": ok, "missing": [] if ok else ["Tasks"]}
+    fake.reply("status 7", {**ENVELOPE, "id": 7, "title": "Seeds", "ready": ready})
+    fake.reply("show 7", {"ok": True, "tasks": []})
+    fake.reply("waiting", {"ok": True, "groups": []})
+
+
 def test_approve_checks_the_ready_gate_first(fake_cq: FakeCq, tmp_path: Path) -> None:
-    fake_cq.reply("status 7", {**ENVELOPE, "id": 7, "ready": {"ok": False, "missing": ["Tasks"]}})
-    fake_cq.reply("show 7", {"ok": True, "tasks": []})
+    ready_reply(fake_cq, ok=False)
+    work = source(fake_cq, tmp_path)
     with pytest.raises(WorkError) as err:
-        source(fake_cq, tmp_path).approve("7")
+        work.approve("7", text_version(work.spec("7")))
     assert err.value.code == "work-not-ready"
     assert "Tasks" in err.value.message
     assert not any(a[0] == "record" for a in specs_args(fake_cq))
 
 
 def test_approve_stamps_a_human_record(fake_cq: FakeCq, tmp_path: Path) -> None:
-    fake_cq.reply("status 7", {**ENVELOPE, "id": 7, "ready": {"ok": True, "missing": []}})
-    fake_cq.reply("show 7", {"ok": True, "tasks": []})
-    fake_cq.reply("record 7 approved", {"ok": True})
-    # the fake matches on the verb alone for the --set arguments
+    ready_reply(fake_cq)
     fake_cq.reply("record", {"ok": True})
-    assert source(fake_cq, tmp_path).approve("7").ok
+    work = source(fake_cq, tmp_path)
+    assert work.approve("7", text_version(work.spec("7"))).ok
     record = next(a for a in specs_args(fake_cq) if a[0] == "record")
     assert record[:3] == ["record", "7", "approved"]
     assert "by=human" in record
+    assert "--expect" not in record
+
+
+def test_a_launcher_that_could_not_say_the_version_approves_nothing(fake_cq: FakeCq, tmp_path: Path) -> None:
+    ready_reply(fake_cq)
+    fake_cq.reply("waiting", {"ok": False, "code": "sp-git-unreachable", "message": "https://u:hunter2@host"}, code=2)
+    work = source(fake_cq, tmp_path)
+    with pytest.raises(WorkError) as err:
+        work.approve("7", text_version(work.spec("7")))
+    assert (err.value.code, err.value.message) == ("sp-git-unreachable", "")
+    assert not any(a[0] == "record" for a in specs_args(fake_cq))
+
+
+def test_a_section_that_was_not_read_approves_nothing(fake_cq: FakeCq, tmp_path: Path) -> None:
+    ready_reply(fake_cq)
+    work = source(fake_cq, tmp_path)
+    shown = text_version(work.spec("7"))
+    filled = [{"heading": "Design", "state": "filled"}]
+    fake_cq.reply("status 7", {**ENVELOPE, "id": 7, "title": "Seeds", "ready": {"ok": True}, "sections": filled})
+    work.forget()
+    assert text_version(work.spec("7")) is None
+    with pytest.raises(WorkRefusedError, match="could not be read, so nothing was approved"):
+        work.approve("7", shown)
+    assert not any(a[0] == "record" for a in specs_args(fake_cq))
 
 
 def test_note_runs_discover(fake_cq: FakeCq, tmp_path: Path) -> None:
