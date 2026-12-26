@@ -51,10 +51,11 @@ fallback rules and the printed reason need.
 
 ## Measured
 
-The limit comes from two serial runs on the 12-core worker host, neither at rest:
+The limit comes from serial runs on the 12-core worker host, none at rest:
 
-- 94 affected files (the diff of spec 672), load falling from 16 to 5: 2102 tests passed in 712 s. Its 36 browser files
-  took 644 s (about 18 s each), the other 58 took 61 s, and the 12 slowest browser files took 472 s.
+- 95 affected files (the diff of spec 672), in three runs one after another, load falling from 19 to 2: 2108 tests
+  passed and 12 skipped in 643 s. Its 36 browser files took 611 s (about 17 s each), the other 59 took 32 s, and the
+  12 slowest browser files took 438 s (test times only).
 - 177 affected files, one of them a browser file that took 6 s (the diff of spec 691), load 24 to 28: 5009 tests passed in 528 s,
   about 3 s each.
 

@@ -3,7 +3,7 @@
 # It sits beside verify_repo.sh and never replaces it: the full suite stays the merge evidence (CI and verify_repo.sh).
 # A selection this machine cannot finish in time runs only the tests of the changed files and exits CI_ONLY_EXIT:
 # that is not a pass, the rest of the suite belongs to the pull request's CI.
-# Every uncertain case asks for the full suite and says why; the decision is printed on a "verify_affected:" line.
+# Every uncertain case is left to CI the same way and says why; the decision is printed on a "verify_affected:" line.
 # BRICKSMITH_VERIFY_BASE picks the base ref (default origin/main); BRICKSMITH_VERIFY_FULL=1 forces the full suite.
 set -eu
 cd "$(dirname "$0")/.."
@@ -11,7 +11,7 @@ BASE="${BRICKSMITH_VERIFY_BASE:-origin/main}"
 
 # The most test files one run takes, a browser test file (a "browser" folder) counted as BROWSER_FILE_WEIGHT of them.
 # An agent's command is stopped at 600 s, so the tests have to end in under 8 minutes (480 s). Measured on this
-# machine: the 12 slowest browser files of 36 took 472 s, and 177 files (one a browser one) took 528 s under load.
+# machine: the 12 slowest browser files of 36 took 438 s, and 177 files (one a browser one) took 528 s under load.
 # So 150 admits at most 12 browser files, or 150 others. See "Measured" in docs/project/worker-gate.md before raising.
 MAX_TEST_FILES=150
 BROWSER_FILE_WEIGHT=12
