@@ -40,6 +40,8 @@ type Factory = Callable[[str], Any]
 
 #: What the panel says when the read does not cover the window.
 PARTIAL = "not every run of the last 24 h was read"
+#: What a count of no failure does not cover.
+REPAIRED = "an older run repaired later is not covered"
 
 
 def workspace_for(profile: str) -> Any:  # noqa: ANN401 - a WorkspaceClient
@@ -118,7 +120,7 @@ class Jobs(Panel):
             return Summary("running", 0, text, self.source, partial=partial)
         if partial:
             return Summary("unknown", 0, f"{jobs}, {PARTIAL} ({scope})", self.source, partial=True)
-        return Summary("ok", 0, f"{jobs}, no failure in the last 24 h ({scope})", self.source)
+        return Summary("ok", 0, f"{jobs}, no failure in the last 24 h ({scope}); {REPAIRED}", self.source)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         """One item per run that failed in the last 24 hours, and one when not every run of those hours was read."""

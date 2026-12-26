@@ -103,3 +103,80 @@ def test_a_task_output_the_api_refuses_is_named_by_its_type_and_the_command_keep
     assert secret not in str(found)
     [told] = diagnose_run(workspace, 7).tasks
     assert told.message == f"output unavailable: near SELECT '{secret}'"
+
+
+#: The job's queue as the API may send it, and whether its bound then holds the 48 h a run can wait.
+QUEUES = {
+    "on": ({"queue": {"enabled": True}}, True),
+    "off": ({"queue": {"enabled": False}}, False),
+    "no-queue": ({}, True),
+    "no-enabled": ({"queue": {}}, True),
+}
+TIMEOUT = 3600
+
+
+def _busy(settings: dict[str, Any], oldest: timedelta, count: int = 100) -> JobsApi:
+    """One job that may overlap with ``count`` successful runs, newest first, the oldest ``oldest`` before now."""
+    now, state = datetime.now(UTC), {"life_cycle_state": "TERMINATED", "result_state": "SUCCESS"}
+    starts = [now - timedelta(minutes=n) for n in range(count - 1)] + [now - oldest]
+    runs = [
+        {"run_id": n + 1, "job_id": 1, "state": state, "start_time": int(at.timestamp() * 1000),
+         "end_time": int((at + timedelta(seconds=30)).timestamp() * 1000)}
+        for n, at in enumerate(starts)
+    ]  # fmt: skip
+    return JobsApi({1: ("Sown often", "demo", 1)}, runs={1: runs},
+                   settings={1: {"max_concurrent_runs": 3, **settings}})  # fmt: skip
+
+
+def _ctx(tmp_path: Path, api: JobsApi, monkeypatch: pytest.MonkeyPatch) -> tuple[Jobs, PortalContext]:
+    client = api.client(monkeypatch)
+    return Jobs(lambda _profile: client), PortalContext(
+        tmp_path, PortalConfig(profile="free"), identity="a@example.com"
+    )
+
+
+@pytest.mark.parametrize("queue", QUEUES)
+@pytest.mark.parametrize("past", [True, False], ids=["past", "short"])
+def test_a_timeout_settles_a_job_from_its_bound_on(
+    queue: str,
+    past: bool,  # noqa: FBT001 - a parameter of the test
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings, waits = QUEUES[queue]
+    bound = timedelta(hours=24 + (48 if waits else 0), seconds=TIMEOUT)
+    oldest = bound + timedelta(minutes=2 if past else -2)
+    api = _busy({**settings, "timeout_seconds": TIMEOUT}, oldest)
+    panel, ctx = _ctx(tmp_path, api, monkeypatch)
+    summary, inbox, found = panel.summary(ctx), panel.inbox(ctx), panel.read_jobs(ctx, {})
+    assert (found["partial"], found["uncovered"], found["settle"]) == (not past, [] if past else ["Sown often"], [])
+    assert (summary.state, summary.partial) == (("ok", False) if past else ("unknown", True))
+    assert [item.id for item in inbox] == ([] if past else ["unread-runs"])
+
+
+@pytest.mark.parametrize("queue", QUEUES)
+@pytest.mark.parametrize("timeout", [{}, {"timeout_seconds": 0}])
+def test_with_no_timeout_a_job_stays_partial_and_a_timeout_would_settle_it(
+    queue: str, timeout: dict[str, int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings, _ = QUEUES[queue]
+    api = _busy({**settings, **timeout}, timedelta(days=30))
+    panel, ctx = _ctx(tmp_path, api, monkeypatch)
+    assert panel.summary(ctx).state == "unknown"
+    assert [item.id for item in panel.inbox(ctx)] == ["unread-runs"]
+    found = panel.read_jobs(ctx, {})
+    assert (found["uncovered"], found["settle"]) == (["Sown often"], ["Sown often"])
+
+
+def test_no_timeout_is_promised_where_none_could_settle_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = _busy({"queue": {"enabled": False}}, timedelta(hours=20))
+    found = JobsSource(api.client(monkeypatch), profile="free", bundle="demo").jobs()
+    assert (found["uncovered"], found["settle"]) == (["Sown often"], [])
+
+
+def test_a_run_with_no_start_is_not_the_oldest_and_a_huge_timeout_is_no_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = _busy({"queue": {"enabled": False}, "timeout_seconds": TIMEOUT}, timedelta(days=30))
+    api.runs[1][-1]["start_time"] = 0
+    assert JobsSource(api.client(monkeypatch), profile="free", bundle="demo").jobs()["partial"] is True
+    api = _busy({"timeout_seconds": 10**15}, timedelta(days=30))
+    assert JobsSource(api.client(monkeypatch), profile="free", bundle="demo").jobs()["partial"] is True

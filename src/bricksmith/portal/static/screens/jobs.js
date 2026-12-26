@@ -218,7 +218,8 @@ function Partial({ data }) {
     data.capped ? `only the first ${data.cap} jobs are listed` : "",
     data.uncovered.length ? `more may have ended behind the newest ${data.runs_read} runs of ${data.uncovered.join(", ")}` : "",
   ].filter(Boolean).join("; ");
-  return html`<p class="notice" role="status" data-test="partial">${`Not every run of the last 24 h was read: ${why}. A count is a floor, and a count of none is left out.`}</p>`;
+  const settle = data.settle.length ? ` A short enough timeout would settle it for ${data.settle.join(", ")}, with none declared.` : "";
+  return html`<p class="notice" role="status" data-test="partial">${`Not every run of the last 24 h was read: ${why}. A count is a floor, and a count of none is left out.${settle}`}</p>`;
 }
 
 function Jobs({ data, filter, setFilter, job, pick, rows, runNow, repair, runAs, stored }) {
@@ -245,7 +246,7 @@ function Jobs({ data, filter, setFilter, job, pick, rows, runNow, repair, runAs,
         <${Table} data-test="jobs-table" caption="Jobs" columns=${columns} rows=${rows} rowKey=${(j) => j.job_id}
           selected=${job && job.job_id} onPick=${pick} empty=${none}
           rowProps=${(j) => ({ "data-job": j.job_id })}
-          foot="Recent runs, oldest first: a bar's height is the duration, colour is the state, a ring is a run with no duration." />
+          foot="Recent runs, oldest first: a bar's height is the duration, colour is the state, a ring is a run with no duration. Among the failures of the last 24 h, an older run repaired later is not covered." />
       <//>
     <//>`;
 }

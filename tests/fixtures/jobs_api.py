@@ -28,9 +28,11 @@ class JobsApi:
         refused: tuple[int, ...] = (),
         schedules: dict[int, dict[str, str]] | None = None,
         runs: dict[int, list[dict[str, Any]]] | None = None,
+        settings: dict[int, dict[str, Any]] | None = None,
     ) -> None:
-        """Keep the jobs, the ids whose ``jobs/get`` is refused and, by job, the schedule and runs the API sends."""
+        """Keep the jobs, the ids whose ``jobs/get`` is refused and, by job, the API's answers."""
         self.jobs, self.refused, self.schedules, self.runs = jobs, refused, schedules or {}, runs or {}
+        self.settings = settings or {}
         self.requests: list[str] = []
 
     def _job(self, job_id: int, *, tasks: bool) -> dict[str, Any]:
@@ -39,6 +41,7 @@ class JobsApi:
         settings: dict[str, Any] = {"name": name, "deployment": {"kind": "BUNDLE", "metadata_file_path": path}}
         if job_id in self.schedules:
             settings["schedule"] = self.schedules[job_id]
+        settings |= self.settings.get(job_id, {})
         if tasks:
             settings["tasks"] = [{"task_key": f"t{n}", "python_wheel_task": {}} for n in range(min(count, PAGE))]
         return {"job_id": job_id, "settings": settings, "has_more": tasks and count > PAGE}

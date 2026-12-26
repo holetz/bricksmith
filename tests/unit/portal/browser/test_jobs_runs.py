@@ -31,7 +31,7 @@ from bricksmith.runner.execute import run_plan
 from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.portal.browser.harness import serve
 from tests.unit.portal.test_portal_costs import DAILY, FakeSql
-from tests.unit.portal.test_portal_jobsource import NOW, job, run
+from tests.unit.portal.test_portal_jobsource import NOW, NS, job, run
 from tests.unit.portal.test_portal_jobsource import Jobs as FakeJobs
 from tests.unit.portal.test_portal_runplan import (
     FULL,
@@ -421,6 +421,32 @@ def test_a_capped_job_list_leaves_no_count_looking_exact(
     page.page.locator("[data-test=filter] [data-value=running]").click()
     expect(page.page.locator("[data-test=jobs-table]")).to_contain_text("No listed job matches this filter.")
     page.shot("jobs-capped")
+    assert page.console == []
+
+
+@pytest.mark.parametrize(
+    "queue", [{"queue": NS(enabled=True)}, {"queue": NS(enabled=False)}, {}, {"queue": NS(enabled=None)}],
+    ids=["on", "off", "no-queue", "no-enabled"],
+)  # fmt: skip
+def test_the_screen_says_when_a_timeout_would_settle_a_job_and_reads_it_whole_with_one(
+    page: Page, jobs_runs_served: Portal, queue: dict[str, object]
+) -> None:
+    settings = jobs_runs_served.fake.jobs[0].settings
+    vars(settings).update(queue, max_concurrent_runs=3)
+    off = getattr(queue.get("queue"), "enabled", None) is False
+    oldest = 24 + (0 if off else 48) + 1.1  # hours: just past the window, the wait in the queue and an hour's timeout
+    runs = [run(900 - n, 1, "TERMINATED", "SUCCESS", n * 0.1) for n in range(99)]
+    jobs_runs_served.fake.runs[1] = [*runs, run(700, 1, "TERMINATED", "SUCCESS", oldest)]
+    page.sign_in("#/jobs")
+    said = page.page.locator("[data-test=partial]")
+    expect(said).to_contain_text(
+        "A short enough timeout would settle it for Daily load, with none declared.", use_inner_text=True
+    )
+    page.shot("jobs-timeout-would-settle")
+    settings.timeout_seconds = 3600
+    page.page.locator("[data-test=refresh]").click()
+    expect(said).to_have_count(0)
+    expect(page.page.locator("[data-test=jobs-table]")).to_be_visible()
     assert page.console == []
 
 
