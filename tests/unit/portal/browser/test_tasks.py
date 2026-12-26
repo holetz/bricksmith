@@ -17,6 +17,7 @@ from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
 from bricksmith.portal.work.approval import text_version
 from bricksmith.portal.work.models import Epic, EpicMember, Progress, SpecDetail
+from tests.fixtures.portal_browser import fail_until_asked
 from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.harness import TOKEN, Harness
 from tests.unit.portal.test_portal_tasks import Dated, FakeWork
@@ -548,13 +549,13 @@ def test_a_refresh_that_fails_says_that_the_view_is_old(page: Page, view: str, r
     expect(page.page.locator(there).first).to_be_visible()
     expect(page.page.locator("[data-test=behind]")).to_have_count(0)
     url = re.compile(rf"/api/panels/tasks/{read}(\?|$)")
-    page.page.route(url, lambda r: r.fulfill(status=503, body='{"error": "no answer"}'))
+    release = fail_until_asked(page.page, url, lambda r: r.fulfill(status=503, body='{"error": "no answer"}'))
     page.page.click("[data-test=refresh]")
     behind = page.page.locator("[data-test=behind]")
     expect(behind).to_contain_text("may be out of date. no answer")
     expect(page.page.locator(there).first).to_be_visible()  # what was read stays
     page.shot(f"tasks-{read}-old")
-    page.page.unroute(url)
+    release()
     behind.locator("button").click()
     expect(behind).to_have_count(0)
 

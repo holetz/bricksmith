@@ -9,10 +9,12 @@ import pytest
 from playwright.sync_api import expect
 
 from bricksmith.portal.config import PortalConfig
+from bricksmith.portal.genie.triage import TriageStore, make_row
 from bricksmith.portal.panels.genie import Genie
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
+from tests.fixtures.portal_browser import fail_until_asked
 from tests.unit.portal.browser.harness import TOKEN, Harness, Point
 from tests.unit.portal.test_portal_genie import FakeApi, FakeWork
 
@@ -32,6 +34,7 @@ class GenieHarness(Harness):
         project = root / "demo-project"
         project.mkdir()
         self.work = FakeWork()
+        self.root = root
         panel = Genie(api=FakeApi(), work=self.work)
         registry = Registry.load(builtins=(), plugins=[Point(panel)])
         self.hold_port()
@@ -190,13 +193,17 @@ def test_a_failed_or_empty_genie_read_shows_no_count(
     page: Page, view: str, read: str, empty: dict[str, object], text: str
 ) -> None:
     pattern = f"**/api/panels/genie/{read}"
-    page.page.route(pattern, lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    release = fail_until_asked(
+        page.page,
+        pattern,
+        lambda r: r.fulfill(status=503, json={"error": "source down"}),
+        then=lambda r: r.fulfill(json=empty),
+    )
     page.sign_in(view)
     screen = page.page.locator("[data-test=genie]")
     expect(screen.locator("[data-test=error]")).to_contain_text("source down", use_inner_text=True)
     expect(screen.locator("[data-test=figures], [data-test=filter]")).to_have_count(0)
-    page.page.unroute(pattern)
-    page.page.route(pattern, lambda r: r.fulfill(json=empty))
+    release()
     screen.locator("[data-test=error] button").click()
     expect(screen).to_contain_text(text, use_inner_text=True)
     expect(screen.locator("[data-test=figures], [data-test=filter]")).to_have_count(0)
@@ -246,3 +253,101 @@ def test_a_filter_that_matches_nothing_says_whether_everything_was_read(page: Pa
     expect(screen).to_contain_text(f"{empty} this filter.", use_inner_text=True)
     expect(screen).to_contain_text("recent conversation", use_inner_text=True)
     expect(screen.get_by_text("The space has more conversations.")).to_have_count(int(more))
+
+
+# -- lines of the triage log that cannot be read ------------------------------------------------------------
+
+
+def _log(portal: GenieHarness, *decisions: str, damaged: int = 1) -> None:
+    """Write one row per decision with the real writer, then ``damaged`` cut lines."""
+    store = TriageStore(portal.root / "triage.jsonl")
+    for number, decision in enumerate(decisions):
+        ids = {"space": "s1", "conversation": "c1", "message": f"old{number}", "spec": ""}
+        store.append(make_row(**ids, cls="join", decision=decision, note="", by="local"))
+    store.path.parent.mkdir(parents=True, exist_ok=True)
+    with store.path.open("ab") as handle:
+        handle.write(b'{"space": "s1"\n' * damaged)
+
+
+def test_a_partly_read_log_says_so_and_its_figures_are_floors(page: Page, genie_portal: GenieHarness) -> None:
+    _log(genie_portal, "backlog")
+    page.sign_in("#/genie")
+    notice = page.page.locator("[data-test=log-unread]")
+    expect(notice).to_contain_text("1 line of the triage log", use_inner_text=True)
+    expect(notice).to_contain_text("[portal.genie] triage_path")
+    figures = page.page.locator("[data-test=figures]")
+    expect(figures).to_contain_text("Messages triaged\nat least 1", use_inner_text=True)
+    expect(figures).to_contain_text("Messages in the backlog\nat least 1", use_inner_text=True)
+    expect(page.page.locator("[data-test=detail]")).to_contain_text("Captured as specs\n—", use_inner_text=True)
+    page.page.click("[data-test=open-conversations]")
+    expect(notice).to_be_visible()
+    triaged = page.page.locator("[data-test=filter] button[data-value=triaged]")
+    expect(triaged).to_have_text("Triaged", use_inner_text=True)
+    triaged.click()
+    expect(page.page.locator("[data-test=genie]")).to_contain_text("No message read matches this filter.")
+
+
+@pytest.mark.parametrize(("damaged", "figure"), [(1, "—"), (0, "0")])
+def test_a_log_with_no_readable_row_never_counts_zero_over_unread_lines(
+    page: Page, genie_portal: GenieHarness, damaged: int, figure: str
+) -> None:
+    _log(genie_portal, damaged=damaged)
+    page.sign_in("#/genie")
+    figures = page.page.locator("[data-test=figures]")
+    expect(figures).to_contain_text(f"Messages in the backlog\n{figure}", use_inner_text=True)
+    expect(page.page.locator("[data-test=log-unread]")).to_have_count(damaged)
+
+
+def test_a_failed_log_read_keeps_the_last_figures_and_their_notice(page: Page, genie_portal: GenieHarness) -> None:
+    _log(genie_portal, "backlog")
+    page.sign_in("#/genie")
+    page.page.wait_for_selector("[data-test=log-unread]")
+    refusal = {"status": 503, "json": {"error": "source down"}}
+    page.page.route("**/api/panels/genie/triage", lambda r: r.fulfill(**refusal))
+    page.page.get_by_title("Read again now", exact=False).click()
+    expect(page.page.locator("[data-test=behind]")).to_contain_text("source down")
+    expect(page.page.locator("[data-test=log-unread]")).to_be_visible()
+    expect(page.page.locator("[data-test=figures]")).to_contain_text("at least 1", use_inner_text=True)
+
+
+@pytest.mark.parametrize("state", ["loading", "failed", "no-fix", "read"])
+def test_the_lead_promises_a_spec_only_once_fix_is_offered(page: Page, state: str) -> None:
+    held: list[Route] = []
+
+    def answer(route: Route) -> None:
+        if state == "loading":
+            held.append(route)
+        elif state == "failed":
+            route.fulfill(status=503, json={"error": "source down"})
+        else:
+            decisions = ["backlog", "discard"] if state == "no-fix" else ["fix", "backlog", "discard"]
+            route.fulfill(json={"classes": {"join": "x"}, "decisions": decisions})
+
+    page.page.route("**/api/panels/genie/classes", answer)
+    page.sign_in("#/genie/conversations")
+    lead = page.page.locator("[data-test=genie]")
+    expect(page.page.locator("[data-test=message]").first).to_be_visible()
+    if state in ("read", "no-fix"):
+        expect(lead).to_contain_text("kept in the backlog or discarded.")
+    else:
+        expect(lead).not_to_contain_text("kept in the backlog")
+    expect(lead.get_by_text("captured as a spec,", exact=False)).to_have_count(1 if state == "read" else 0)
+    for route in held:
+        route.abort()
+
+
+@pytest.mark.parametrize("how", ["space", "read-again"])
+def test_failed_classes_are_read_again(page: Page, how: str) -> None:
+    spaces = [{"id": i, "title": t, "description": "", "sources": []} for i, t in (("s1", "Sales"), ("s2", "Stock"))]
+    page.page.route("**/api/panels/genie/spaces", lambda r: r.fulfill(json={"spaces": spaces, "more": False}))
+    pattern = "**/api/panels/genie/classes"
+    page.page.route(pattern, lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    page.sign_in("#/genie/conversations")
+    detail = page.page.locator("[data-test=detail]")
+    expect(detail.locator("[data-test=error]")).to_contain_text("source down")
+    page.page.unroute(pattern)
+    if how == "space":
+        page.page.select_option("[data-test=space-select]", "s2")
+    else:
+        page.page.get_by_title("Read again now", exact=False).click()
+    expect(page.page.locator("[data-test=genie]")).to_contain_text("captured as a spec")

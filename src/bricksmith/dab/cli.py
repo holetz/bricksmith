@@ -1003,23 +1003,24 @@ def _propose_table_rows(args: argparse.Namespace) -> dict[str, list[dict[str, ob
 
 def _genie_rows(
     args: argparse.Namespace, project: Path, tables: dict[str, list[dict[str, object]]] | None = None
-) -> list[dict[str, object]]:
+) -> tuple[list[dict[str, object]], int, str]:
     """Return the triage rows: the ``feedback`` usage table, ``--feedback`` rows, ``--triage``, else the portal's log.
 
     With ``--from-tables`` the feedback table is the source unless ``--triage`` names the log, which also carries the
-    text (question, corrected SQL, instruction) the table does not.
+    text (question, corrected SQL, instruction) the table does not. The log also gives how many of its lines could not
+    be read and what named it; a table source gives zero and no name.
     """
     from bricksmith.monitor.cli import load_rows  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.portal.config import load as load_portal  # noqa: PLC0415
     from bricksmith.portal.genie.triage import TriageStore  # noqa: PLC0415
 
     if tables is not None and not args.triage:
-        return tables["feedback"]
+        return tables["feedback"], 0, ""
     if args.feedback and args.triage:
         msg = "name at most one of --triage and --feedback"
         raise UsageError(msg)
     if args.feedback:
-        return load_rows(args.feedback)
+        return load_rows(args.feedback), 0, ""
     path = args.triage or load_portal(project).tables.get("genie", {}).get("triage_path")
     if not path:
         msg = "name the triage: --triage FILE, --feedback FILE, or [portal.genie] triage_path in bricksmith.toml"
@@ -1030,7 +1031,8 @@ def _genie_rows(
     if not file.is_file():
         msg = f"triage log not found: {file}"
         raise UsageError(msg)
-    return list(TriageStore(file).rows())
+    rows, unread = TriageStore(file).read()
+    return rows, unread, "--triage" if args.triage else "[portal.genie] triage_path"
 
 
 def _genie_propose(args: argparse.Namespace) -> int:
@@ -1046,11 +1048,19 @@ def _genie_propose(args: argparse.Namespace) -> int:
     project = Path(args.project).resolve()
     name, spec = feedback.find_declaration(project, load_settings(project).genie_spaces, args.agent)
     table_rows = _propose_table_rows(args) if args.from_tables else None
-    rows = _genie_rows(args, project, table_rows)
+    rows, unread, log = _genie_rows(args, project, table_rows)
     messages = table_rows["messages"] if table_rows else load_rows(args.messages) if args.messages else None
     found = feedback.propose(spec, rows, args.space_id)
     payload: dict[str, object] = {**found.to_dict(), "declaration": name, "applied": False}
     lines = [found.to_text()]
+    if log:
+        payload["unread_lines"] = unread
+    if unread:
+        lines.insert(
+            0,
+            f"{unread} line(s) of the triage log ({log}) could not be read: a proposal or a count below may miss a "
+            "triage, or keep one that a later line replaced",
+        )
     breached = False
     if messages is not None:
         backlog = feedback.thumbs_down_backlog(messages, rows, now=datetime.now(UTC), max_age_days=args.max_age_days)

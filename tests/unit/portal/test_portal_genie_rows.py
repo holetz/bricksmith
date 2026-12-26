@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, cast
 
@@ -12,6 +14,7 @@ from bricksmith.app.cache import ReadCache
 from bricksmith.portal.assistant import Assistant
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.genie.triage import HIDDEN, TriageStore, make_row
+from bricksmith.portal.panel import NOT_READ, Partial, PortalContext
 from bricksmith.portal.panels.genie import Genie
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import EMAIL_HEADER, TOKEN_HEADER, create_portal
@@ -149,3 +152,134 @@ def test_on_loopback_every_row_shows_its_text(tmp_path: Path) -> None:
     assert client.get("/api/panels/genie/triage", headers=_headers(BO)).json()["rows"] == rows[::-1]
     [item] = client.get("/api/inbox", headers=_headers(BO)).json()["items"]
     assert item["title"] == "Genie join: SECRET-question"
+
+
+# -- lines of the log that cannot be read ----------------------------------------------------------------------
+
+
+def _damaged(tmp_path: Path, *lines: bytes, good: tuple[str, ...] = ("backlog",)) -> TriageStore:
+    """Return a log the real writer wrote (one row per decision of ``good``), then ``lines`` added as bytes."""
+    store = _store(tmp_path)
+    for number, decision in enumerate(good):
+        ids = {"space": "s1", "conversation": "c1", "message": f"m{number}", "spec": ""}
+        store.append(make_row(**ids, **TEXTS, cls="join", decision=decision, by=ANA))
+    with store.path.open("ab") as handle:
+        handle.writelines(line + b"\n" for line in lines)
+    return store
+
+
+def _genie(tmp_path: Path, path: str | None = None) -> tuple[Registry, PortalContext]:
+    config = PortalConfig(tables={"genie": {"triage_path": path or str(_store(tmp_path).path)}})
+    return Registry([Genie(api=FakeApi())]), PortalContext(project=tmp_path, config=config)
+
+
+LATER = {"space": "s1", "message": "m9", "class": "join", "decision": "postponed"}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        b'{"space": "s1", "messa',
+        b"[1, 2]",
+        b'"text"',
+        b"{}",
+        json.dumps(LATER).encode(),
+        json.dumps({**LATER, "decision": "backlog", "class": "new-class"}).encode(),
+        json.dumps({**LATER, "decision": "backlog", "space": 7}).encode(),
+        b'{"space": "\xff\xfe"}',
+        b"[" * 100_000,
+    ],
+)
+def test_a_line_that_cannot_be_read_is_counted_and_the_file_is_left_alone(tmp_path: Path, line: bytes) -> None:
+    store = _damaged(tmp_path, line)
+    before = store.path.read_bytes()
+    rows, unread = store.read()
+    assert ([r["message"] for r in rows], unread) == (["m0"], 1)
+    assert store.path.read_bytes() == before
+
+
+def test_a_text_with_a_unicode_line_break_is_one_readable_line(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    note = "a\u2028b\u2029c\x85d\x0ce\x1cf"
+    ids = {"space": "s1", "conversation": "c1", "message": "m1", "spec": ""}
+    store.append(make_row(**ids, cls="join", decision="backlog", note=note, by=ANA))
+    assert [r["note"] for r in store.rows()] == [note]
+    assert store.read()[1] == 0
+
+
+def test_crlf_and_blank_lines_are_not_unread(tmp_path: Path) -> None:
+    store = _damaged(tmp_path)
+    store.path.write_bytes(store.path.read_bytes().replace(b"\n", b"\r\n") + b"\r\n  \n")
+    assert (len(store.rows()), store.read()[1]) == (1, 0)
+
+
+def test_a_half_line_still_being_written_counts_until_it_is_whole(tmp_path: Path) -> None:
+    store = _damaged(tmp_path)
+    line = json.dumps(_row(BO), ensure_ascii=False).encode() + b"\n"
+    with store.path.open("ab", buffering=0) as writer:
+        writer.write(line[:20])
+        assert store.read()[1] == 1
+        writer.write(line[20:])
+    assert (len(store.rows()), store.read()[1]) == (2, 0)
+
+
+@pytest.mark.parametrize(
+    ("good", "state", "waiting", "text"),
+    [
+        ((), "unknown", 0, "1 line of the triage log"),
+        (("discard",), "unknown", 0, "at least 1 triaged · 1 line"),
+        (("backlog",), "attention", 1, "at least 1 triaged · at least 1 in the backlog · 1 line"),
+    ],
+)
+def test_the_summary_over_a_partly_read_log_is_a_floor_and_never_ok(
+    tmp_path: Path, good: tuple[str, ...], state: str, waiting: int, text: str
+) -> None:
+    _damaged(tmp_path, b"{cut", good=good)
+    registry, ctx = _genie(tmp_path)
+    summary = registry.summary(registry.panels[0], ctx)
+    assert (summary.state, summary.waiting, summary.partial) == (state, waiting, True)
+    assert summary.text.startswith(text)
+    assert "0 " not in summary.text
+    inbox = registry.inbox(ctx)["items"]
+    assert [i["kind"] for i in inbox] == ["backlog"] * waiting + [NOT_READ]
+    log = Genie().triage(ctx, {})
+    assert isinstance(log, Partial)
+    assert (log["unread"], len(log["rows"])) == (1, len(good))
+
+
+@pytest.mark.parametrize("good", [(), ("discard",)])
+def test_a_whole_log_reads_as_before(tmp_path: Path, good: tuple[str, ...]) -> None:
+    _damaged(tmp_path, good=good)
+    registry, ctx = _genie(tmp_path)
+    summary = registry.summary(registry.panels[0], ctx)
+    assert (summary.state, summary.partial) == ("ok", False)
+    assert registry.inbox(ctx) == {"items": [], "unread": []}
+    assert set(Genie().triage(ctx, {})) == {"rows"}
+
+
+def test_neither_the_notice_nor_a_failed_read_repeats_the_configured_path(tmp_path: Path) -> None:
+    folder = tmp_path / "token-SECRET"
+    folder.mkdir()
+    log = folder / "triage.jsonl"
+    log.write_bytes(b"{cut\n")
+    registry, ctx = _genie(tmp_path, str(log))
+    said = [registry.summary(registry.panels[0], ctx).payload(), registry.inbox(ctx), Genie().triage(ctx, {})]
+    assert "[portal.genie] triage_path" in str(said)
+    assert "SECRET" not in str(said)
+    log.chmod(0)
+    failed = registry.summary(registry.panels[0], ctx)
+    assert (failed.state, failed.unread) == ("unknown", True)
+    assert "SECRET" not in str([failed.payload(), registry.inbox(ctx)])
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs file permissions that bind")
+def test_a_log_that_cannot_be_opened_is_not_an_empty_one(tmp_path: Path) -> None:
+    folder = tmp_path / "locked"
+    folder.mkdir()
+    store = TriageStore(folder / "triage.jsonl")
+    folder.chmod(0)
+    try:
+        with pytest.raises(PermissionError):
+            store.read()
+    finally:
+        folder.chmod(0o700)
