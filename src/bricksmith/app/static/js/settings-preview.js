@@ -50,6 +50,15 @@ export function Preview({ assessed, kind, setting, body, series, theme }) {
   const lost = Boolean(assessed.settings_cut) && !assessed.current;
   const gone = goneKeys(kind, body, lost ? undefined : assessed.current ? assessed.current.body : null);
   const covered = lost && kind === "rule"; // the replay matched the results by the proposed rule alone
+  const off = kind === "limits" && body === null; // no limits: the metric is not judged, so its results lose their colour
+  // No field differs: that is no difference only when no colour changes either, and when that is known.
+  const equal = changed ? `No field differs from the value in effect, but the colours do${off ? ": with null this metric is not judged" : ""}.`
+    : off && !preview.supported ? "No field differs from the value in effect. Whether the colours do is not known."
+      : "No difference from the value in effect.";
+  // The default policy replayed the alerts before the change; a proposed persistence replays the ones after it.
+  const policy = kind === "persistence"
+    ? `The alerts before the change were replayed with the default persistence: none in effect was found${AMONG_READ}. The ones after it were replayed with the proposed one.`
+    : `The alerts were replayed with the default persistence: none in effect was found${AMONG_READ}.`;
   const note = !preview.supported ? preview.note : covered && body === null
     ? `What the removal would do to the colours and the alerts is not known: no rule in effect was found${AMONG_READ}.` : "";
   return html`<div class="preview" data-test="settings-preview">
@@ -58,7 +67,7 @@ export function Preview({ assessed, kind, setting, body, series, theme }) {
     <${Compare} current=${assessed.current} proposed=${body} cut=${assessed.settings_cut} testid="preview-compare" />
     ${assessed.diff.length ? html`<div class="table-wrap"><table data-test="preview-diff"><thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
       <tbody>${assessed.diff.map((d) => html`<tr><td>${d.field}</td><td>${show(d.before)}</td><td>${show(d.after)}</td></tr>`)}</tbody></table></div>` : html`<p class="hint">${lost
-        ? `Nothing in effect was found${AMONG_READ}, so the difference is not known.` : "No difference from the value in effect."}</p>`}
+        ? `Nothing in effect was found${AMONG_READ}, so the difference is not known.` : equal}</p>`}
     <${SettingsCut} cut=${assessed.settings_cut} />
     ${gone.length ? html`<p class="hint" data-test="preview-gone">${lost
       ? "The value in effect is not known. If it has any of these keys, this change drops them: "
@@ -66,7 +75,7 @@ export function Preview({ assessed, kind, setting, body, series, theme }) {
     ${note ? html`<p class="hint" data-test="preview-note">${note}</p>` : html`
       <${CutNote} cut=${assessed.cut} />
       ${covered ? html`<p class="hint" data-test="preview-only-covered">Only the results the proposed rule covers were replayed: no rule in effect was found${AMONG_READ}.</p>` : null}
-      ${assessed.settings_cut && !assessed.persistence_found ? html`<p class="hint" data-test="preview-persistence">The alerts were replayed with the default persistence: none in effect was found${AMONG_READ}.</p>` : null}
+      ${assessed.settings_cut && !assessed.persistence_found ? html`<p class="hint" data-test="preview-persistence">${policy}</p>` : null}
       <div class="effects">
         <div data-test="preview-opened"><h5>Alerts opened (${preview.opened.length})</h5>
           ${preview.opened.length ? html`<ul>${preview.opened.map((a) => html`<li>${where(a)}</li>`)}</ul>` : html`<p class="subtle">none</p>`}</div>

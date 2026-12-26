@@ -313,15 +313,37 @@ _SAME = "No difference from the value in effect."
 _UNKNOWN = f"Nothing in effect was found {_READ}, so the difference is not known."
 
 
-@pytest.mark.parametrize(("since", "said"), [("", _SAME), (_CUT, _UNKNOWN)], ids=["whole", "cut"])
-@pytest.mark.parametrize("setting", [("rule", "churn-psi"), ("limits", "psi")], ids=["rule", "limits"])
+_UNJUDGED = "No field differs from the value in effect, but the colours do: with null this metric is not judged."
+
+
+@pytest.mark.parametrize(
+    ("setting", "since", "said"),
+    [
+        (("rule", "churn-psi"), "", _SAME),
+        (("rule", "churn-psi"), _CUT, _UNKNOWN),
+        (("limits", "psi"), "", _UNJUDGED),  # the replay takes the colour of every stored result
+        (("limits", "psi"), _CUT, _UNKNOWN),
+        (("limits", "ks"), "", _SAME),  # no stored result has this metric, so no colour changes
+    ],
+    ids=["rule-whole", "rule-cut", "limits-whole", "limits-cut", "limits-no-result"],
+)
 def test_a_removal_with_nothing_found_is_no_difference_only_after_a_whole_read(
     session: Session, harness: Harness, setting: tuple[str, str], since: str, said: str
 ) -> None:
     harness.settings.since = since
     panel = _preview_json(session, harness, setting, "null")
     expect(panel).to_contain_text(said)
-    expect(panel).not_to_contain_text(_SAME if since else _UNKNOWN)
+    for other in {_SAME, _UNKNOWN, _UNJUDGED} - {said}:
+        expect(panel).not_to_contain_text(other)
+
+
+def test_null_limits_with_no_series_read_do_not_say_that_nothing_differs(
+    session: Session, harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(harness.model, "read_series", None)
+    panel = _preview_json(session, harness, ("limits", "psi"), "null")
+    expect(panel).to_contain_text("No field differs from the value in effect. Whether the colours do is not known.")
+    expect(panel).not_to_contain_text(_SAME)
 
 
 def test_a_removal_of_a_removal_found_in_a_cut_read_is_no_difference(session: Session, harness: Harness) -> None:
@@ -381,8 +403,10 @@ def test_the_alerts_name_the_default_persistence_when_a_cut_read_found_none(  # 
     note = panel.locator("[data-test=preview-persistence]")
     expect(note).to_have_count(1 if said else 0)
     if said:
+        whose = "The alerts before the change" if setting[0] == "persistence" else "The alerts"
+        after = " The ones after it were replayed with the proposed one." if setting[0] == "persistence" else ""
         expect(note).to_have_text(
-            f"The alerts were replayed with the default persistence: none in effect was found {_READ}."
+            f"{whose} were replayed with the default persistence: none in effect was found {_READ}.{after}"
         )
 
 
