@@ -250,14 +250,14 @@ def test_the_response_time_of_the_models_counts_from_the_first_finished_run(delt
 
 
 def test_the_reads_of_the_settings_table_equal_the_fold_over_the_same_rows(delta: Any) -> None:
+    table = f"spark_catalog.{SCOPE}.settings"
     delta.sql(f"CREATE SCHEMA IF NOT EXISTS {SCOPE}")
-    for name, rows in (("told", told_rows()), ("drawn", drawn_rows(1, 12))):
-        table = f"spark_catalog.{SCOPE}.settings_{name}"
-        delta.sql(f"DROP TABLE IF EXISTS {table}")
-        ops = SettingsOperations(Warehouse(delta), table)
-        assert ops.in_force("model", "churn", "2026-01-01").points == []  # the message is the engine's own
-        assert ops.open_proposals().points == []
-        assert ops.newest_of("model", "churn", "rule", "a") is None
-        for row in rows:
-            ops.append(row)  # the first one creates the table
-        assert_same_answers(ops, rows)
+    delta.sql(f"DROP TABLE IF EXISTS {table}")
+    ops = SettingsOperations(Warehouse(delta), table)
+    assert ops.in_force("model", "churn", "2026-01-01").points == []  # the message is the engine's own
+    assert ops.open_proposals().points == []
+    assert ops.newest_of("model", "churn", "rule", "a") is None
+    rows = [*told_rows(), *drawn_rows(1, 12)]
+    for row in rows:
+        ops.append(row)  # the first one creates the table
+    assert_same_answers(ops, rows)
