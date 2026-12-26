@@ -703,7 +703,8 @@ class QuenchingCliSource:
             text = f"Part of #{sid} could not be read, so nothing was approved. Read the spec again."
             _say("work-text-unread", text, 409)
         if changed := changes(version, now):
-            raise self._changed(sid, changed)
+            # the version is the caller's: a heading that only it has is counted and not repeated
+            raise self._changed(sid, [c for c in changed if c in now["sections"] or c in APPROVED_PARTS])
         if detail.approved:
             raise self._approved(sid)
         if not detail.ready:

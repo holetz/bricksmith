@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -80,6 +80,16 @@ def test_an_approval_that_names_no_text_is_refused(made_store: MadeStore, versio
     with pytest.raises(WorkRefusedError, match="does not say which text"):
         source(made_store).approve(spec, version)
     assert approved(made_store, spec) is None
+
+
+def test_a_heading_only_the_caller_has_is_refused_and_not_repeated(made_store: MadeStore) -> None:
+    work, spec = source(made_store), made_store.first
+    shown: Any = text_version(work.spec(spec))
+    shown["sections"][TOKEN] = "x"
+    with pytest.raises(WorkRefusedError) as refused:
+        work.approve(spec, shown)
+    assert refused.value.message.startswith(f"#{spec} changed after you read it. Nothing was approved")
+    assert TOKEN not in str(refused.value)
 
 
 def test_a_spec_that_is_not_ready_is_not_approved(made_store: MadeStore) -> None:
