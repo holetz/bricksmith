@@ -66,6 +66,13 @@ With `--on-behalf-of` the portal authorizes the caller the platform proxy forwar
 maps workspace groups to `viewer`, `operator` and `approver`, and the port comes from `DATABRICKS_APP_PORT`. There is
 no nonce link in this mode.
 
+In this mode the Tasks panel only reads. The portal does not tell the project's launcher who is calling and never
+pushes the spec store, so an approval would be recorded as the app's and a restart of the app could lose it. Every
+write of the panel (rank, new task, note and approve) is refused with 403 before the launcher starts, and its screens
+offer none. Approve from a portal on your own machine or with `cq specs`. This refusal covers the Tasks panel only: the
+captures of the [Genie](#genie-panel), Models and Quality panels still reach the launcher in this mode, under the same
+two risks.
+
 ## Steer the specs from the Tasks panel
 
 The built-in **Tasks** panel (section Tasks) reads the project's quenching spec store. It goes through the project's own
@@ -109,9 +116,9 @@ Writes go through the store's own CLI verbs, and the store accepts or refuses th
 - **Note**: adds a discovery line to a spec.
 - **Approve**: available on a ready spec, and needs the `approver` role.
 
-Rank, new task and note need `operator`. Under `--read-only`, for a viewer, or over the store branch, the write controls
-are hidden and the server refuses the writes. Writes stay pending in the store exactly as the CLI leaves them; the
-portal never pushes them.
+Rank, new task and note need `operator`. Under `--read-only`, for a viewer, over the store branch or
+[as a Databricks App](#run-it-as-a-databricks-app), the write controls are hidden and the server refuses the writes.
+Writes stay pending in the store exactly as the CLI leaves them; the portal never pushes them.
 
 ## See the portfolio and the Gantt
 

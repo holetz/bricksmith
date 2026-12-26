@@ -247,18 +247,25 @@ function Side({ spec: s, open, done, field, again }) {
       <div><dt>Discoveries</dt><dd>${s.discoveries_unread ? "—" : s.discoveries.length}</dd></div>
       <div data-test="commits-figure"><dt>Commits</dt><dd>${commits === null ? "—" : commits}</dd>
         ${commitsNote ? html`<dd class="note">${commitsNote}</dd>` : null}</div></dl><//>
-    ${s.writable ? html`<${Card} title="Add a note"><${NoteForm} spec=${s.id} onDone=${done} field=${field} /><//>` : null}`;
+    ${s.writable ? html`<${Card} title="Add a note"><${NoteForm} spec=${s.id} onDone=${done} field=${field} /><//>`
+      : s.writes_off && !asksApproval(s) && !asksDecision(s) ? html`<p class="note" data-test="writes-off">${capital(s.writes_off)}</p>` : null}`;
 }
+
+// The two questions the strip above the tabs asks; where it asks one, it also says why the writes are off.
+const asksApproval = (s) => s.phase === "plans" && s.ready && !s.approved;
+const asksDecision = (s) => Boolean(s.waits && s.waits.kind === "decision");
 
 function Decision({ spec: s, approve, note }) {
   const noteButton = s.writable ? html`<button type="button" class="btn" onClick=${note} data-test="strip-note">Add a note</button>` : null;
-  if (s.phase === "plans" && s.ready && !s.approved) {
+  if (asksApproval(s)) {
     return html`<${DecisionStrip} data-test="decision-strip" title="Approve this spec and release it to build?"
-      text=${`Every required section is written. ${s.can_approve ? "The store records your approval." : "Someone with the approver role decides."}`}
+      text=${`Every required section is written. ${s.writes_off ? capital(s.writes_off)
+        : s.can_approve ? "The store records your approval." : "Someone with the approver role decides."}`}
       actions=${html`${s.can_approve ? html`<button type="button" class="btn primary" data-test="approve" onClick=${approve}>Approve</button>` : null}${noteButton}`} />`;
   }
-  if (s.waits && s.waits.kind === "decision") {
-    return html`<${DecisionStrip} data-test="decision-strip" title="How should this spec go on?" text=${capital(s.waits.reason) + "."} actions=${noteButton} />`;
+  if (asksDecision(s)) {
+    return html`<${DecisionStrip} data-test="decision-strip" title="How should this spec go on?"
+      text=${[capital(s.waits.reason) + ".", s.writes_off && capital(s.writes_off)].filter(Boolean).join(" ")} actions=${noteButton} />`;
   }
   return null;
 }

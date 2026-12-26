@@ -19,13 +19,13 @@ from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Partial, Sum
 from bricksmith.portal.work import days
 from bricksmith.portal.work.health import blocked, epic_health, kind_of, specs_word
 from bricksmith.portal.work.models import Schedule
-from bricksmith.portal.work.refusals import refuse_read, refuse_write
+from bricksmith.portal.work.refusals import refuse_in_app, refuse_read, refuse_write, writes_off
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from datetime import date
 
-    from bricksmith.portal.panel import PortalContext, Read
+    from bricksmith.portal.panel import PortalContext, Read, Run
     from bricksmith.portal.work.models import SpecSummary
     from bricksmith.portal.work.source import WorkSource
 
@@ -135,6 +135,16 @@ def _started(spec: SpecSummary) -> bool:
     return spec.stage in ("executing", "blocked", "built") or bool(spec.checked or spec.blocked)
 
 
+def _local_only(run: Run) -> Run:
+    """Return ``run`` behind the App-mode refusal."""
+
+    def guarded(ctx: PortalContext, body: Mapping[str, Any]) -> Any:  # noqa: ANN401 - the panel's JSON
+        refuse_in_app(ctx)
+        return run(ctx, body)
+
+    return guarded
+
+
 def _http(value: object) -> str:
     text = str(value or "")
     return text if text.startswith(("https://", "http://")) else ""
@@ -187,6 +197,14 @@ class Tasks(Panel):
             return None
         return f"no quenching launcher (.agents/quenching/bin/cq) and no {STORE_BRANCH} store branch in this project"
 
+    def describe(self, ctx: PortalContext) -> dict[str, Any]:
+        """Return the declaration; in a Databricks App this panel offers no write and no "New task"."""
+        found = super().describe(ctx)
+        if writes_off(ctx):
+            found["writes"] = []
+            found["links"] = [link for link in found["links"] if not link["create"]]
+        return found
+
     def version(self, ctx: PortalContext) -> str:
         """Return the store branch's sha, so the read cache refreshes when the store moves."""
         return _store_sha(ctx.project)
@@ -195,11 +213,14 @@ class Tasks(Panel):
         from bricksmith.portal.work.gitstore import GitStoreSource  # noqa: PLC0415 - loaded where used
 
         fallback = isinstance(self.work(ctx), GitStoreSource)
-        writable = not ctx.extras.get("read_only") and not fallback and ctx.role != "viewer"
+        off = writes_off(ctx)
+        writable = not off and not ctx.extras.get("read_only") and not fallback and ctx.role != "viewer"
+        store = "store branch (read-only)" if fallback else "quenching launcher"
         return {
             "writable": writable,
             "can_approve": writable and ctx.role in (None, "approver"),
-            "store": "store branch (read-only)" if fallback else "quenching launcher",
+            "store": off or store,
+            **({"writes_off": off} if off else {}),
         }
 
     def _open(self, ctx: PortalContext) -> list[SpecSummary]:
@@ -244,7 +265,7 @@ class Tasks(Panel):
                 kind=w["kind"],
                 role="approver" if w["kind"] == "approval" else "viewer",
                 action={"label": "Approve", "write": "approve", "body": {"spec": w["spec"]}}
-                if w["kind"] == "approval"
+                if w["kind"] == "approval" and not writes_off(ctx)
                 else {},
             )
             for w in self._waiting(ctx)
@@ -464,13 +485,14 @@ class Tasks(Panel):
     # -- writes -------------------------------------------------------------------------
 
     def writes(self) -> Mapping[str, Action]:
-        """Rank, capture and note need an operator; approve needs an approver."""
-        return {
+        """Rank, capture and note need an operator; approve needs an approver. A Databricks App refuses them all."""
+        actions = {
             "rank": Action(self.rank),
             "capture": Action(self.capture),
             "note": Action(self.note),
             "approve": Action(self.approve, role="approver"),
         }
+        return {name: Action(_local_only(action.run), action.role) for name, action in actions.items()}
 
     def _writable(self, ctx: PortalContext) -> WorkSource:
         rights = self._rights(ctx)
