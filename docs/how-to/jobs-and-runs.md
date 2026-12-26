@@ -176,7 +176,13 @@ with `*`, `?`, lists, ranges and steps; an expression using `L`, `W` or `#` is r
 shown with a wrong time; a paused schedule has no next run). Chips filter it: all, failed in the last 24 hours,
 running, scheduled, paused. The chosen job's side detail has the schedule with its time zone, the equivalent command and
 its recent runs; a run that failed in the last 24 hours shows its message, the repair command and **Diagnose**, and each
-such failure is an inbox item. A job with no run listed says *No run in the period the platform keeps*: Databricks removes
+such failure is an inbox item.
+
+`#/jobs/<job_id>` opens one job: a failure's notice, a job on Home and a job found by the search lead there, and picking a
+row writes it. An address whose id is not in the list says so and selects no job. A filter that leaves the named job out
+drops the id from the address.
+
+A job with no run listed says *No run in the period the platform keeps*: Databricks removes
 a run after 60 days, so an empty list does not prove that the job never ran.
 
 ### What "failed in the last 24 hours" covers
@@ -186,11 +192,19 @@ until its runs prove that nothing older ended inside the window. For most jobs t
 more often is read on, up to 100 runs. A job whose `max_concurrent_runs` is above one never gives that proof, so it is
 read to the end of its list or to the 100 runs.
 
+A **timeout** on the job settles what the 100 runs do not: the job counts as read whole when the oldest run read, among
+those with a start time, started longer ago than the 24 hours plus the job's `timeout_seconds`, plus 48 hours for the
+time a run can wait in the queue
+([queued for up to 48 hours](https://docs.databricks.com/aws/en/jobs/advanced)). Only `queue.enabled: false` leaves the
+48 hours out. A timeout of `0` or none settles nothing; where one short enough would, the screen names the job. The
+timeout is the one the job has now: a run started under a longer one is not accounted for.
+
 When the window is not covered, or when only the first 50 jobs are listed, the screen names the reason, counts are written
 *at least* and a count of none is left out. The panel is then `unknown` unless a failure was read or a job is running, with
 one inbox item. To cover more, set `bundle.name` so that only the project's jobs are read.
 
-A repair changes the end of a run and not its start. A run repaired after it left the runs that are read is not seen.
+A repair changes the end of a run and not its start. A run repaired after it left the runs that are read is not seen: an
+older run repaired later is not covered, and the summary of no failure says so.
 
 Each job carries its equivalent command, for example:
 
