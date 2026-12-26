@@ -48,6 +48,13 @@ class People:
         return [self.groups[token or ""]]
 
 
+@pytest.fixture(autouse=True)
+def _settings_access_profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """One profile, ``free``, on this machine."""
+    (tmp_path / "databrickscfg").write_text("[free]\n", encoding="utf-8")
+    monkeypatch.setenv("DATABRICKS_CONFIG_FILE", str(tmp_path / "databrickscfg"))
+
+
 def _project(root: Path, text: str = TEXT) -> Path:
     (root / "bricksmith.toml").write_text(text, encoding="utf-8")
     return root
@@ -77,6 +84,13 @@ def test_a_caller_who_may_not_save_reads_the_file_with_the_secrets_hidden(tmp_pa
     assert "# mine" in found["text"]
     assert "@web.example" in found["text"]
     assert (found["portal"]["profile"], found["portal"]["refresh_seconds"], found["restart"]) == ("free", 60, False)
+
+
+def test_a_profile_this_machine_does_not_have_is_told_by_its_state(tmp_path: Path) -> None:
+    client = _client(_project(tmp_path, f'[portal]\nprofile = "{HIDDEN}"\n'), People())
+    found = client.get(CURRENT, headers=_as("viewer")).json()["portal"]
+    assert (found["profile"], found["profile_state"]) == (None, "wrong")
+    assert client.get(CURRENT, headers=_as("approver")).json()["portal"]["profile"] == HIDDEN
 
 
 def test_an_approver_and_everybody_with_roles_off_read_the_file_as_it_is(tmp_path: Path) -> None:

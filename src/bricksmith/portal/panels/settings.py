@@ -19,7 +19,7 @@ from bricksmith.app.access import Identity, require
 from bricksmith.app.guards import Refused
 from bricksmith.errors import ConfigError
 from bricksmith.portal import brand, tomledit
-from bricksmith.portal.config import profile_state
+from bricksmith.portal.config import profile_state, shown_profile
 from bricksmith.portal.panel import Action, Panel, Summary
 from bricksmith.portal.shown import clean
 
@@ -173,6 +173,12 @@ class Settings(Panel):
             del found["text"]
             found["left_out"] = f"the text of {PROJECT_FILE} is never given to the assistant"
         if model or not _may_save(ctx):
+            # a profile this machine does not have may be any text: its state stands for it
+            found["portal"] = {
+                **found["portal"],
+                "profile": shown_profile(saved),
+                "profile_state": profile_state(saved),
+            }
             return {**clean(found), "hidden": True}
         return {**found, "hidden": False}
 
