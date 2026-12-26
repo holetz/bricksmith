@@ -5,14 +5,11 @@ from __future__ import annotations
 
 import json
 import re
-import socket
-import threading
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import pytest
-import uvicorn
 from playwright.sync_api import expect
 
 from bricksmith.app.access import Access
@@ -22,10 +19,10 @@ from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session, link
+from tests.fixtures.local_server import Served
 from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.app.browser.harness import FakeModel, FakeSettings, FakeStability, Harness, Probe
 from tests.unit.portal.browser.a11y import violations
-from tests.unit.portal.browser.harness import serve
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -37,7 +34,7 @@ TABLES = {"monitoring": {"scope": "main.mon", "settings_table": "main.mon.settin
 PSI = "orders|amount|psi|2026-01"
 
 
-class Monitoring:
+class Monitoring(Served):
     """The portal with the two monitoring panels, served on a free port over the fake operations."""
 
     def __init__(
@@ -51,10 +48,7 @@ class Monitoring:
         project = root / "demo-project"
         project.mkdir()
         registry = Registry.load(enabled=["stability", "model-monitoring"])
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.hold_port()
         self.session = Session(TOKEN)
         config = PortalConfig(
             profile="free", warehouse="wh1", refresh_seconds=30, tables=TABLES, brand=BrandConfig(accent=accent)
@@ -63,22 +57,10 @@ class Monitoring:
             registry, project=project, config=config, allowed_hosts=(f"127.0.0.1:{self.port}",), session=self.session,
             access=Access(local_author="ana@example.com"), read_only=read_only,
         )  # fmt: skip
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self._thread = threading.Thread(target=self.server.run, daemon=True)
 
     def link(self) -> str:
         """Return a fresh one-use link."""
         return link(self.session, "127.0.0.1", self.port)
-
-    def start(self) -> Monitoring:
-        """Serve in a thread and wait until the server accepts connections."""
-        serve(self.server, self._thread)
-        return self
-
-    def stop(self) -> None:
-        """Stop serving."""
-        self.server.should_exit = True
-        self._thread.join(timeout=10)
 
 
 @pytest.fixture

@@ -4,12 +4,8 @@
 
 from __future__ import annotations
 
-import socket
-import threading
 import time
 from typing import TYPE_CHECKING, Any
-
-import uvicorn
 
 from bricksmith.ai.base import Completion, Message, TextDelta, Usage, collect
 from bricksmith.portal.assistant import Assistant, ConversationStore, Limits
@@ -18,7 +14,7 @@ from bricksmith.portal.panel import Panel, PortalContext, Summary
 from bricksmith.portal.registry import BUILTINS, Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session, link
-from tests.unit.portal.browser.harness import serve
+from tests.fixtures.local_server import Served
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -90,7 +86,7 @@ class Fake:
         yield Usage(40, 12, model or "endpoint-a", "fake", 5)
 
 
-class AssistantHarness:
+class AssistantHarness(Served):
     """The portal on a free local port with the fake provider behind the assistant."""
 
     def __init__(self, root: Path) -> None:
@@ -98,10 +94,7 @@ class AssistantHarness:
         project = root / "demo-project"
         project.mkdir()
         self.fake = Fake()
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.hold_port()
         self.session = Session(TOKEN)
         self.app = create_portal(
             Registry.load(builtins=FAKE_OWNS_JOBS, plugins=[Point(Jobs())]),
@@ -114,19 +107,7 @@ class AssistantHarness:
                 make=lambda _name: self.fake, providers=lambda: PROVIDERS,
             ),
         )  # fmt: skip
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self._thread = threading.Thread(target=self.server.run, daemon=True)
 
     def link(self) -> str:
         """Return a fresh one-use link."""
         return link(self.session, "127.0.0.1", self.port)
-
-    def start(self) -> AssistantHarness:
-        """Serve in a thread and wait until the server accepts connections."""
-        serve(self.server, self._thread)
-        return self
-
-    def stop(self) -> None:
-        """Stop serving."""
-        self.server.should_exit = True
-        self._thread.join(timeout=10)

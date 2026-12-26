@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import re
-import socket
-import threading
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
-import uvicorn
 from playwright.sync_api import expect
 
 from bricksmith.mlops.store import ModelStore
@@ -52,16 +49,11 @@ class ModelsHarness(Harness):
         panel = Models(StoreRegistry(ModelStore(fake_client())), lambda _ctx: {"churn": "attention"}, lambda _ctx: work)
         self.panel = panel
         registry = Registry.load(builtins=(), plugins=[Point(panel)])  # type: ignore[arg-type]
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{self.port}"
+        self.hold_port()
         self.session = Session(TOKEN)
         hosts = (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
         config = PortalConfig(refresh_seconds=600, tables={"models": {"scopes": [SCOPE]}})
         self.app = create_portal(registry, project=project, config=config, allowed_hosts=hosts, session=self.session)
-        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
-        self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
 PORTAL_FIXTURE = "models_portal"  # the portal the shared ``page`` fixture signs in to
