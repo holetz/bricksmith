@@ -3,7 +3,7 @@
 // screen loaded from "/screens/<id>.js" into the content panel, the only part of the page that scrolls.
 import {
   html, render, useState, useEffect, useLayoutEffect, useRef, useMemo, SECTION_TITLES, route as link, activeLink, ago, plural,
-  useResource, usePendingReload, whatWaits, readInPart, atLeast, askAgain, READ_AGAIN, Icon, PageHead, Loading, Empty, ErrorState,
+  useResource, usePendingReload, whatWaits, readInPart, isNotice, notKnown, heaviest, atLeast, askAgain, READ_AGAIN, Icon, PageHead, Loading, Empty, ErrorState,
   Offline, StateView, StateBadge, ScreenFooter,
 } from "./kit.js";
 import { Assistant } from "./assistant.js";
@@ -95,8 +95,12 @@ function Nav({ data, current, view, open, status }) {
     setClosed(next);
   };
   const lit = current ? activeLink(current, view).view : null;
-  const badge = (n, hot, floor) => html`<span class=${"count" + (hot ? " count-hot" : "")} role="img"
-    aria-label=${atLeast(n, floor) + " waiting for a person"} title="waiting for a person">${n}${floor ? "+" : ""}</span>`;
+  // no number where nothing was counted over what was not read: a floor of zero proves nothing
+  const badge = (n, hot, floor) => {
+    const words = n ? atLeast(n, floor) + " waiting for a person" : "how many wait for a person is not known";
+    return html`<span class=${"count" + (hot && n ? " count-hot" : "")} role="img" aria-label=${words}
+      title=${n ? "waiting for a person" : words}>${n ? n + (floor ? "+" : "") : "?"}</span>`;
+  };
   const entry = (panel, item, first) => {
     const { summary } = panel;
     if (item.create) {
@@ -108,17 +112,18 @@ function Nav({ data, current, view, open, status }) {
         aria-current=${here ? "page" : undefined} title=${summary.reason ? "Unavailable: " + summary.reason : undefined}>
       <${Icon} name=${item.icon || panel.icon} /><span class="nav-title">${item.title}</span>
       ${first ? html`<span class="sr-only" data-state=${summary.state}>${summary.state}</span>` : null}
-      ${first && summary.waiting ? badge(summary.waiting, summary.state === "attention" || summary.state === "critical", summary.partial) : null}</a></li>`;
+      ${first && (summary.waiting || notKnown(summary)) ? badge(summary.waiting, summary.state === "attention" || summary.state === "critical", summary.partial) : null}</a></li>`;
   };
   const group = (id) => {
     const panels = data.panels.filter((p) => p.section === id);
     if (!panels.length) return null;
     const unfolded = id === LEAD || !closed.includes(id) || panels.includes(current);
     const sum = panels.reduce((n, p) => n + p.summary.waiting, 0);
+    const gap = panels.some((p) => notKnown(p.summary));
     const title = SECTION_TITLES[id] || id;
     return html`<div class="nav-group" data-section=${id} key=${id}>
       ${id === LEAD ? html`<h2 class="sr-only">${title}</h2>` : html`<h2><button type="button" class="nav-label" aria-expanded=${unfolded}
-        onClick=${() => toggle(id)}><span>${title}</span><span class="nav-fold">${!unfolded && sum ? badge(sum, false, panels.some((p) => p.summary.partial || p.summary.unread)) : null}
+        onClick=${() => toggle(id)}><span>${title}</span><span class="nav-fold">${!unfolded && (sum || gap) ? badge(sum, false, panels.some((p) => p.summary.partial || p.summary.unread)) : null}
         <${Icon} name="chevron" size=${12} width=${2.4} /></span></button></h2>`}
       ${unfolded ? html`<ul>${panels.flatMap((p) => {
         const main = p.links.find((l) => !l.create);
@@ -173,24 +178,32 @@ function useDismiss(open, setOpen) {
 function NoticesMenu({ inbox, waits, close }) {
   const { unread, cut, partial } = waits;
   const items = inbox.data ? inbox.data.items : [];
+  const waiting = items.filter((i) => !isNotice(i));
+  // every notice keeps its row, however many items wait
+  const rows = [...waiting.slice(0, 6), ...items.filter(isNotice)];
   return html`<div class="top-menu" data-test="notices-menu"><strong class="menu-title">Notices</strong>
     ${!inbox.data ? html`<p role="status">${inbox.error ? inbox.error.message : "Reading what waits…"}</p>`
-      : items.length ? items.slice(0, 6).map((i) => html`<a href=${i.href || link(i.panel)} onClick=${close} key=${i.panel + "/" + i.id}>
+      : items.length ? rows.map((i) => html`<a href=${i.href || link(i.panel)} onClick=${close} key=${i.panel + "/" + i.id}>
         <span class=${"dot " + (DOT[i.state] || "")} aria-hidden="true"></span>
-        <span class="menu-text"><strong>${i.title}</strong><span>${i.kind ? i.kind.replaceAll("-", " ") : i.state}</span></span>
+        <span class="menu-text"><strong>${i.title}</strong><span>${isNotice(i) ? "not read" : i.kind ? i.kind.replaceAll("-", " ") : i.state}</span></span>
         <span class="menu-age">${ago(i.since)}</span></a>`) : partial ? null : html`<p>Nothing waits for you.</p>`}
     ${inbox.data && inbox.error ? html`<p role="status">The last read failed, so this list may be out of date.</p>` : null}
     ${unread.map((u) => html`<p key=${u.panel} data-test="notices-unread"><strong>${u.title}</strong> could not be read: ${u.reason}</p>`)}
     ${cut.length ? html`<p>${readInPart(cut)}</p>` : null}
-    ${items.length ? html`<a class="menu-all" href="#/" onClick=${close}>${partial ? "See everything that was read" : "See everything that waits"} (${items.length})</a>` : null}</div>`;
+    ${items.length ? html`<a class="menu-all" href="#/" onClick=${close}>${partial ? "See everything that was read" : "See everything that waits"}${waiting.length ? ` (${waiting.length})` : ""}</a>` : null}</div>`;
 }
 
-// Home only merges the other panels, so while what waits is not wholly known its own state is not known either.
+// Home only merges the other panels, so its state is the heaviest of theirs. It is not known while a panel has not
+// answered or none of the project is set up, and it is never `ok` over what was not wholly read.
 function honest(data, waits, inbox) {
   if (!data) return data;
-  const known = !waits.partial && !(inbox && !inbox.data) && !data.panels.some((p) => p.summary.unread);
-  if (known) return data;
-  return { ...data, panels: data.panels.map((p) => (p.id === "home" ? { ...p, summary: { ...p.summary, state: "unknown" } } : p)) };
+  const others = data.panels.filter((p) => p.id !== "home");
+  const rated = others.filter((p) => !p.summary.unset);
+  let state = heaviest(rated.map((p) => p.summary.state));
+  const whole = !waits.partial && !(inbox && !inbox.data) && !others.some((p) => p.summary.unread);
+  const unanswered = others.some((p) => p.summary.pending) || !rated.some((p) => !p.of_portal);
+  if (unanswered || (state === "ok" && !whole)) state = "unknown";
+  return { ...data, panels: data.panels.map((p) => (p.id === "home" ? { ...p, summary: { ...p.summary, state } } : p)) };
 }
 
 // What waits, read while somebody looks at it (`wanted`: Home or the open menu). Elsewhere nobody asks the platform for

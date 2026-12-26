@@ -139,13 +139,13 @@ def test_a_capped_list_is_said_in_the_summary(
     assert summary.partial
     found.update(failures=[])
     summary = portal_jobs_panel.summary(_ctx(portal_jobs_project))
-    assert (summary.state, summary.waiting, summary.partial) == ("running", 1, True)
+    assert (summary.state, summary.waiting, summary.partial) == ("running", 0, True)
     assert summary.text == (
         "at least 1 running · the first 2 jobs (bundle demo) · not every run of the last 24 h was read"
     )
     found.update(running=0)
     summary = portal_jobs_panel.summary(_ctx(portal_jobs_project))
-    assert (summary.state, summary.waiting, summary.partial) == ("unknown", 1, True)
+    assert (summary.state, summary.waiting, summary.partial) == ("unknown", 0, True)
     assert summary.text == "the first 2 jobs, not every run of the last 24 h was read (bundle demo)"
     [item] = portal_jobs_panel.inbox(_ctx(portal_jobs_project))
     assert (item.id, item.state, item.kind) == ("unread-runs", "unknown", "unread")

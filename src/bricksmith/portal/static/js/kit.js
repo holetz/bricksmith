@@ -521,6 +521,15 @@ export function atLeast(n, partial) {
 
 const LATE = "the last read failed";
 
+// An inbox item that says something was not read: nobody can act on it, so it is listed and never counted.
+export const isNotice = (item) => item.kind === "unread";
+
+// Whether how many items wait in a panel is not wholly known: it was read in part, or asked and not read at all.
+export const notKnown = (summary) => Boolean(summary.partial || (summary.unread && !summary.pending));
+
+// The heaviest of the states, in the order of STATES, the portal's own.
+export const heaviest = (states) => states.reduce((top, s) => (STATES.indexOf(s) > STATES.indexOf(top) ? s : top), STATES[0]);
+
 // What waits for a person, in one answer: the bell, its badge, its menu and Home's line, queue and footer take their words
 // from here, so they name the same panels and the same count. `panels` carry their summaries, `inbox` is the resource of
 // `/api/inbox` (null while nobody reads it) and `trouble` says why the summaries are not the current ones. It returns the
@@ -533,16 +542,16 @@ export function whatWaits(panels, inbox, trouble = "") {
   for (const { id, title, summary } of panels) {
     if (summary.unread && !summary.pending && !named(id)) unread.push({ panel: id, title, reason: summary.reason });
   }
-  const halves = new Set(list ? list.items.filter((i) => i.kind === "unread").map((i) => i.panel) : []);
+  const halves = new Set(list ? list.items.filter(isNotice).map((i) => i.panel) : []);
   const cut = panels.filter((p) => (p.summary.partial || halves.has(p.id)) && !named(p.id)).map((p) => ({ panel: p.id, title: p.title }));
   // the list itself answers for a summary that is still on its way
   const loading = list ? 0 : panels.filter((p) => p.summary.unread && p.summary.pending).length;
   const troubles = [...new Set([trouble, inbox && inbox.error ? LATE : ""])].filter(Boolean);
-  const waiting = list ? list.items.length : panels.reduce((n, p) => n + p.summary.waiting, 0);
+  const waiting = list ? list.items.filter((i) => !isNotice(i)).length : panels.reduce((n, p) => n + p.summary.waiting, 0);
   const gaps = Boolean(unread.length || cut.length || (troubles.length && panels.length));
   const partial = Boolean(gaps || loading || troubles.length);
   const words = [
-    waiting ? `${atLeast(plural(waiting, "item"), partial)} waiting` : "",
+    waiting ? `${atLeast(plural(waiting, "item"), partial)} waiting` : gaps ? "how many wait is not known" : "",
     unread.length ? `${plural(unread.length, "panel")} could not be read` : "",
     cut.length ? `${plural(cut.length, "panel")} read in part` : "",
     loading ? `${plural(loading, "panel")} still loading` : "",

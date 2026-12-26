@@ -85,7 +85,7 @@ class Half(Bench):
         self.named = named
 
     def summary(self, ctx: PortalContext) -> Summary:
-        return Summary(self.state, self.items + self.named, "read in part", self.source, partial=True)
+        return Summary(self.state, self.items, "read in part", self.source, partial=True)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         missing = InboxItem(self.id, "unread:vents", f"{self.title}: vents not read", "unknown", "", "", "unread")
@@ -140,7 +140,7 @@ def test_a_failed_inbox_is_named_and_never_reads_as_nothing_waiting(page: Page) 
     expect(page.page.locator("[data-test=failures-partial]")).to_be_visible()
     footer = page.page.locator("[data-test=screen-footer] [data-state]")
     expect(footer).to_have_attribute("data-state", "unknown")  # Home is no better known than what it merges
-    menu = _open_bell(page, "Notices: 1 panel could not be read")
+    menu = _open_bell(page, "Notices: how many wait is not known, 1 panel could not be read")
     assert f"Climate could not be read: {REASON}" in menu
     expect(page.page.locator("[data-test=notices] .top-count")).to_have_text("?")
     said = page.page.locator("body").inner_text()
@@ -192,7 +192,9 @@ def test_an_older_answer_is_not_shown_as_the_current_one_when_the_last_read_fail
     page.page.route("**/api/panels", lambda route: route.fulfill(status=503, body='{"error": "the read failed"}'))
     page.page.click("[data-test=refresh]")
     expect(page.page.locator("[data-test=home] [data-test=behind]")).to_have_count(2)  # now the figures are old too
-    expect(page.page.locator("[data-test=notices]")).to_have_attribute("aria-label", "Notices: the last read failed")
+    expect(page.page.locator("[data-test=notices]")).to_have_attribute(
+        "aria-label", "Notices: how many wait is not known, the last read failed"
+    )
 
 
 NINE = [*(f"bench{n}" for n in range(6)), "labels"]
@@ -236,7 +238,7 @@ PERIODIC = "() => document.dispatchEvent(new Event('visibilitychange'))"
 def test_a_panel_whose_inbox_alone_fails_is_said_everywhere(page: Page) -> None:
     page.sign_in()
     bell, count = page.page.locator("[data-test=notices]"), page.page.locator("[data-test=notices] .top-count")
-    said = "Notices: 1 panel could not be read"
+    said = "Notices: how many wait is not known, 1 panel could not be read"
     expect(page.page.locator("[data-test=queue] [data-test=unread]")).to_contain_text(f"Climate: {REASON}")
     expect(bell).to_have_attribute("aria-label", said)
     expect(count).to_have_text("?")
@@ -275,32 +277,32 @@ def test_the_bell_says_no_more_than_the_summaries_until_the_inbox_is_read(page: 
     assert asked == []  # no screen but Home reads the inbox by itself
     bell.click()
     expect(page.page.locator("[data-test=notices-menu]")).to_contain_text(f"Climate could not be read: {REASON}")
-    expect(bell).to_have_attribute("aria-label", "Notices: 1 panel could not be read")
+    expect(bell).to_have_attribute("aria-label", "Notices: how many wait is not known, 1 panel could not be read")
     page.page.keyboard.press("Escape")
-    expect(bell).to_have_attribute("aria-label", "Notices: 1 panel could not be read")
+    expect(bell).to_have_attribute("aria-label", "Notices: how many wait is not known, 1 panel could not be read")
 
 
 @pytest.mark.parametrize("greenhouse", [lambda: [Bench("seeds", "attention", 2), Half("climate", 1)]], indirect=True)
 def test_an_item_that_says_not_read_makes_every_count_a_floor(page: Page) -> None:
     page.sign_in()
-    said = "Notices: at least 4 items waiting, 1 panel read in part"
+    said = "Notices: at least 3 items waiting, 1 panel read in part"
     bell = page.page.locator("[data-test=notices]")
-    expect(page.page.locator("[data-test=greeting-line]")).to_contain_text("at least 4 items wait for you")
+    expect(page.page.locator("[data-test=greeting-line]")).to_contain_text("at least 3 items wait for you")
     expect(bell).to_have_attribute("aria-label", said)
-    expect(bell.locator(".top-count")).to_have_text("4+")
-    expect(page.page.locator("[data-test=queue-count]")).to_have_text("4 of 4 read")
+    expect(bell.locator(".top-count")).to_have_text("3+")
+    expect(page.page.locator("[data-test=queue-count]")).to_have_text("3 of 3 read")
     expect(page.page.locator("[data-test=queue] [data-test=read-in-part]")).to_have_text(
         "Read in part, so more may wait: Climate."
     )
-    expect(page.page.locator("[data-card=climate]")).to_contain_text("at least 2")
+    expect(page.page.locator("[data-card=climate]")).to_contain_text("at least 1")
     expect(page.page.locator("[data-card=seeds] [data-test=waiting]")).to_have_text("2")
     badge = page.page.locator(".nav-group a[data-panel=climate] .count")
-    expect(badge).to_have_text("2+")
-    expect(badge).to_have_attribute("aria-label", "at least 2 waiting for a person")
-    expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "unknown")
+    expect(badge).to_have_text("1+")
+    expect(badge).to_have_attribute("aria-label", "at least 1 waiting for a person")
+    expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "attention")
     menu = _open_bell(page, said)
     assert "Read in part, so more may wait: Climate." in menu
-    assert "See everything that was read (4)" in menu
+    assert "See everything that was read (3)" in menu
     assert violations(page.page) == []
     page.shot("home-read-in-part")
     page.page.keyboard.press("Escape")
@@ -315,7 +317,7 @@ def test_nothing_found_in_a_part_is_never_nothing_waits(page: Page) -> None:
     queue = page.page.locator("[data-test=queue]")
     expect(queue).to_contain_text("No item was read.")
     expect(queue).to_contain_text("Read in part, so more may wait: Climate.")
-    menu = _open_bell(page, "Notices: 1 panel read in part")
+    menu = _open_bell(page, "Notices: how many wait is not known, 1 panel read in part")
     expect(page.page.locator("[data-test=notices] .top-count")).to_have_text("?")
     assert "Read in part, so more may wait: Climate." in menu
     assert not re.search(r"nothing waits", page.page.locator("body").inner_text(), re.IGNORECASE)
@@ -343,7 +345,7 @@ def test_a_list_that_never_answered_leaves_the_count_of_the_summaries_as_a_floor
     expect(page.page.locator("[data-test=notices]")).to_have_attribute(
         "aria-label", "Notices: at least 1 item waiting, the last read failed"
     )
-    expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "unknown")
+    expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "attention")
 
 
 class Slow(Bench):
@@ -378,7 +380,7 @@ def test_a_panel_that_is_not_set_up_changes_neither_the_bell_nor_home(page: Page
     expect(bell).to_have_attribute("aria-label", "Notices: 1 item waiting")
     expect(bell.locator(".top-count")).to_have_text("1")
     expect(page.page.locator("[data-test=greeting-line]")).to_contain_text("· 1 item waits for you")
-    expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "ok")
+    expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "attention")
     found = page.page.evaluate("async () => (await fetch('/api/summary')).json()")
     assert (found["state"], found["set_up"]) == ("attention", 1)
 
@@ -398,7 +400,7 @@ def test_a_project_with_nothing_configured_says_so_and_keeps_its_screens(
     page.sign_in()
     expect(page.page.locator("[data-test=greeting-line]")).to_contain_text("nothing waits for you")
     expect(page.page.locator("[data-test=notices]")).to_have_attribute("aria-label", "Notices: nothing waits")
-    expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "ok")
+    expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "unknown")
     found = page.page.evaluate("async () => (await fetch('/api/summary')).json()")
     assert found["set_up"] == 0
     for panel, said in (("runs", "No run recorded yet"), ("sessions", "No agent sessions found")):

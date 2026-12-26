@@ -94,7 +94,7 @@ def test_the_declaration_formats_the_cli_and_lists_reads_and_screen(tmp_path: Pa
         "id": "sample", "title": "Sample", "section": "data", "order": 100, "source": "memory", "icon": "",
         "links": [{"view": "", "title": "Sample", "icon": "", "create": False}],
         "cli": f"bricksmith portal panels --project {tmp_path}", "reads": ["info", "rows"],
-        "writes": [], "screen": "/screens/sample.js",
+        "writes": [], "screen": "/screens/sample.js", "of_portal": False,
     }  # fmt: skip
     base = Panel()
     assert base.available(ctx) is None

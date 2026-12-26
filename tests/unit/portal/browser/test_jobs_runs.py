@@ -154,7 +154,8 @@ def jobs_runs_portal(jobs_runs_served: Portal) -> Portal:
 def test_both_panels_are_in_engineering_with_their_state_words(page: Page) -> None:
     page.sign_in()
     expect(page.page.locator(".nav-group h2")).to_have_text(["overview", "engineering"], ignore_case=True)
-    page.expect_nav_states({"home": "ok", "jobs": "attention", "runs": "attention"})
+    # Home says the heaviest state of its panels, in the navigation as in its footer
+    page.expect_nav_states({"home": "attention", "jobs": "attention", "runs": "attention"})
     expect(page.page.locator("[data-panel=jobs] .count")).to_have_text("1", use_inner_text=True)
     expect(page.page.locator("[data-panel=runs] .count")).to_have_text("2", use_inner_text=True)
     assert page.console == []
