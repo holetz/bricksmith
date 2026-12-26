@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.errors import ConfigError
 from bricksmith.ops.events import (
+    LAUNCHER_CYCLE,
     RUN_FINISHED,
     RUN_STARTED,
     TASK_FINISHED,
@@ -191,8 +192,11 @@ class RunRecord:
     processes: list[str] = field(default_factory=list)
     #: The class each queue worker declared, by worker id (``worker_started`` events).
     workers: dict[str, str] = field(default_factory=dict)
-    #: Whether the run's first event is none a run can open with, so what came before it is missing.
+    #: Whether the run's start is missing: its first event is none a run can open with, or its first launcher cycle is
+    #: not the launcher's first.
     late: bool | None = None
+    #: Whether a launcher cycle was read: only the first one tells whether the start is missing.
+    cycled: bool = False
     #: Whether the log of the run may be missing lines (it starts late, or a line of the store could not be read).
     incomplete: bool = False
     #: Every plan fingerprint the run's events carry; more than one when workers ran it from different plans.
@@ -283,10 +287,18 @@ def _note_opening(run: RunRecord, data: Mapping[str, Any]) -> None:
     """Tell from the first event of a task, a worker or the run whether the log starts late.
 
     A complete log opens with ``run_started``, ``worker_started``, the first attempt of a task, or the end of a task
-    that never started (an input guard, an import): a worker without a startup record logs nothing before those. Any
-    other kind (a ``launcher_cycle``) may come first and tells nothing, so the next event decides.
+    that never started (an input guard, an import): a worker without a startup record logs nothing before those.
+
+    A launcher numbers its cycles from 1, so a first ``launcher_cycle`` above 1 says that the start was lost, whatever
+    came before it. A first cycle, one with no number (an older launcher's) or any other kind tells nothing, and the
+    next event decides.
     """
     kind = data.get("kind")
+    if kind == LAUNCHER_CYCLE and not run.cycled:
+        run.cycled = True
+        number = (data.get("fields") or {}).get("cycle")
+        if isinstance(number, int) and number > 1:
+            run.late = True
     if run.late is not None or kind not in (RUN_STARTED, RUN_FINISHED, WORKER_STARTED, *_TASK_KINDS):
         return
     opens = kind in (RUN_STARTED, WORKER_STARTED)

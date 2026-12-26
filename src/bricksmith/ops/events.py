@@ -34,6 +34,7 @@ TASK_STARTED = "task_started"
 TASK_RETRY = "task_retry"
 TASK_FINISHED = "task_finished"
 WORKER_STARTED = "worker_started"
+LAUNCHER_CYCLE = "launcher_cycle"
 
 _STATISTICAL = frozenset({"statistical_alert", "quality_check_failed", "write_check_failed"})
 _MISSING = frozenset({"empty_input", "io_not_found", "missing_input"})
