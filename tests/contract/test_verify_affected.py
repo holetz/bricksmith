@@ -195,6 +195,22 @@ def test_no_readable_selection_runs_the_changed_tests_git_names(
     assert why.replace("origin/main", "base") in run.stderr
 
 
+def test_a_base_git_cannot_read_is_not_said_to_have_no_test(tmp_path: Path) -> None:
+    run = _run(tmp_path, "", selector_exit=4, env={"BRICKSMITH_VERIFY_BASE": "missing"})
+    assert run.code == CI_ONLY
+    assert "the changed files could not be read, so no test runs" in run.stderr
+
+
+def test_more_tests_of_the_changed_files_than_the_limit_are_counted(tmp_path: Path) -> None:
+    tests = _project(tmp_path)
+    for path in tests:
+        _write(tmp_path, path, "import pkg.sub.mod\n")
+    run = _run(tmp_path, _report(tests=tests, changed=["src/pkg/sub/mod.py"]))
+    assert run.code == CI_ONLY
+    assert _runs(run) == []
+    assert f"running 0 of {len(tests)} test file(s)" in run.stderr
+
+
 def test_no_test_for_a_changed_python_file_is_left_to_ci(tmp_path: Path) -> None:
     run = _run(tmp_path, _report(tests=[], changed=["docs/a.md", "src/bricksmith/x.py"]))
     assert run.code == CI_ONLY

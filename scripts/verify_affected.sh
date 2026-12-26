@@ -62,9 +62,9 @@ def is_test(path):
 
 def git(*args):
     found = subprocess.run(["git", *args, "-z"], capture_output=True, text=True, check=False)
-    return [path for path in found.stdout.split("\0") if path]
+    return None if found.returncode else [path for path in found.stdout.split("\0") if path]
 
-def too_much(why, tests, changed):
+def too_much(why, tests, changed, unread=False):
     # The tests of the changed files: the changed test files, and the selected tests that name a changed module.
     own = {path for path in changed if is_test(path)}
     patterns = []
@@ -81,16 +81,17 @@ def too_much(why, tests, changed):
     if patterns:
         wanted = re.compile("|".join(patterns))
         near |= {path for path in tests if is_test(path) and wanted.search(Path(path).read_text("utf-8", "replace"))}
-    if size(near) > limit:
-        near = own
-    kept = within(sorted(near))
+    kept = within(sorted(own if size(near) > limit else near))
     ran = f"running {len(kept)} of {len(near)} test file(s) of the changed files" if near else "no test of the changed files"
+    if unread:
+        ran = "the changed files could not be read, so no test runs"
     done("ci", f"{why}: {ran}; the rest of the suite belongs to the pull request CI", kept)
 
 def without_report(why):
-    changed = git("diff", "--name-only", "--no-renames", "--merge-base", base)
-    changed += git("ls-files", "--others", "--exclude-standard")
-    too_much(why, [], changed)
+    since = git("diff", "--name-only", "--no-renames", "--merge-base", base)
+    untracked = git("ls-files", "--others", "--exclude-standard")
+    unread = since is None or untracked is None
+    too_much(why, [], (since or []) + (untracked or []), unread)
 
 if failed:
     without_report(failed)
