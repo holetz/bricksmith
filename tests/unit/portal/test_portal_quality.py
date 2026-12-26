@@ -15,6 +15,7 @@ from bricksmith.portal.panel import PortalContext, WrongSetting, check
 from bricksmith.portal.panels.quality import PANEL, Quality
 from bricksmith.portal.registry import BUILTINS, Registry
 from bricksmith.portal.work import WorkConflictError, WorkError
+from tests.fixtures.portal_clock import AHEAD, BEHIND, clock_at
 from tests.unit.portal.test_portal_models import FakeWork
 
 if TYPE_CHECKING:
@@ -332,3 +333,19 @@ def test_evidence_behind_a_ledger_that_cannot_be_parsed_is_unread_and_no_gap(tmp
 def test_an_invalid_delivery_makes_the_panel_unavailable(tmp_path: Path) -> None:
     bad = measured(deliveries=[{"period": "p", "milestone": "m", "deadline": "soon"}])
     assert "deadline must be a YYYY-MM-DD" in (PANEL.available(context(project(tmp_path), bad)) or "")
+
+
+@pytest.mark.parametrize(("zone", "now"), [BEHIND, AHEAD], ids=["behind", "ahead"])
+def test_the_panel_judges_a_deadline_of_today_in_the_local_day(tmp_path: Path, zone: str, now: str) -> None:
+    today = now[:10]
+    table = declaration(
+        deadlines={"sales": today},
+        milestones="milestones.json",
+        deliveries=[{"period": "p", "milestone": "published", "deadline": today}],
+    )
+    root = project(tmp_path)
+    (root / "milestones.json").write_text("[]")
+    with clock_at(tmp_path, zone, now):
+        found = Quality().grid(context(root, table), {})
+    assert found["dimensions"][0]["evidence"][0]["overdue"] is False
+    assert [(d["state"], d["delay_days"]) for d in found["deliveries"]["items"]] == [("pending", 0)]

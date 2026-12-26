@@ -19,6 +19,7 @@ from bricksmith.app.guards import Refused
 from bricksmith.errors import ConfigError
 from bricksmith.portal.panel import Action, Panel, Summary, WrongSetting
 from bricksmith.portal.shown import clean
+from bricksmith.portal.work import days
 from bricksmith.quality import dimensions, measures
 
 if TYPE_CHECKING:
@@ -102,7 +103,7 @@ class Quality(Panel):
         found = _declaration(ctx)
         if isinstance(found, str):
             raise Refused(422, found)
-        today = self._today() if self._today else None
+        today = self._today() if self._today else days.today()
         probe = dimensions.ledger_probe(found, ctx.project)
         unread = bool(self._unreadable(ctx, found.ledger))
 
@@ -139,7 +140,7 @@ class Quality(Panel):
             else:
                 rows = "entry" if bad == 1 else "entries"
                 unmeasured = f"{bad} {rows} of the milestones file could not be read" if bad else ""
-        today = self._today() if self._today else None
+        today = self._today() if self._today else days.today()
         return decl, report, measures.deliveries(decl.deliveries, entries, today), unmeasured
 
     @staticmethod

@@ -70,7 +70,10 @@ def clock_at(folder: Path, zone: str, instant: str) -> Iterator[Path]:
             patch.setenv("TZ", zone)
             time.tzset()
             for name, module in list(sys.modules.items()):
-                if name.startswith("bricksmith.portal.") and getattr(module, "datetime", None) is dt.datetime:
+                if (
+                    name.startswith(("bricksmith.portal.", "bricksmith.quality."))
+                    and getattr(module, "datetime", None) is dt.datetime
+                ):
                     patch.setattr(module, "datetime", Moved)
             yield launcher
     finally:

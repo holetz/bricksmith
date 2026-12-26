@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import ConfigError
+from bricksmith.quality.days import day_of
+from bricksmith.quality.days import today as local_today
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -130,9 +132,9 @@ def _text(row: Mapping[str, Any], key: str, where: str, *, required: bool = True
 
 
 def _date(value: object, where: str) -> dt.date:
-    if isinstance(value, dt.datetime):
-        return value.date()
-    if isinstance(value, dt.date):
+    if isinstance(value, dt.datetime) and (found := day_of(value)) is not None:
+        return found
+    if isinstance(value, dt.date) and not isinstance(value, dt.datetime):
         return value
     try:
         return dt.date.fromisoformat(str(value))
@@ -221,8 +223,11 @@ def _judge(item: Evidence, seen: Observation | None, today: dt.date, deadlines: 
 def evaluate(
     declaration: Declaration, observe: Callable[[Evidence], Observation | None], today: dt.date | None = None
 ) -> list[DimensionState]:
-    """Return one :class:`DimensionState` per declared dimension, in declaration order."""
-    day = today or dt.datetime.now(dt.UTC).date()
+    """Return one :class:`DimensionState` per declared dimension, in declaration order.
+
+    ``today`` is the day deadlines and ages are judged against; without one it is the local day of this process.
+    """
+    day = today or local_today()
     judged = [_judge(e, observe(e), day, declaration.deadlines) for e in declaration.evidence]
     rows: list[DimensionState] = []
     for name in declaration.dimensions:
@@ -230,6 +235,14 @@ def evaluate(
         state = next((s for s in STATES if any(j.state == s for j in mine)), UNCOVERED)
         rows.append(DimensionState(name, state, mine))
     return rows
+
+
+def _row_day(value: object) -> dt.date:
+    """Return the day of a ledger row's ``at``, a date or an instant; raise :class:`ValueError` otherwise."""
+    found = day_of(dt.datetime.fromisoformat(str(value)))
+    if found is None:
+        raise ValueError("no calendar day here holds the instant")
+    return found
 
 
 def _read_ledger(path: Path) -> dict[str, Observation]:
@@ -243,8 +256,8 @@ def _read_ledger(path: Path) -> dict[str, Observation]:
         if not isinstance(row, dict) or not isinstance(row.get("ref"), str):
             continue
         try:
-            at = _date(row["at"], "at") if row.get("at") else None
-        except ConfigError:
+            at = _row_day(row["at"]) if row.get("at") else None
+        except ValueError:
             continue
         status = row.get("status")
         if status not in (PASS, FAIL):
@@ -274,7 +287,9 @@ def ledger_probe(declaration: Declaration, project: Path) -> Callable[[Evidence]
             path = inside(item.ref)
             if path is None or not path.is_file():
                 return None
-            return Observation(PASS, dt.datetime.fromtimestamp(path.stat().st_mtime, dt.UTC).date(), item.ref)
+            return Observation(
+                PASS, dt.datetime.fromtimestamp(path.stat().st_mtime, dt.UTC).astimezone().date(), item.ref
+            )
         return ledger.get(item.ref)
 
     return observe
