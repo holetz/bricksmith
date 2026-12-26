@@ -1,7 +1,7 @@
 // The readable preview of a settings change: the value in effect against the proposed one, the direction, the colours
 // changed, the alerts opened and closed, and the series chart with the proposed limits and the points that change.
 import { html, useMemo } from "./lib.js";
-import { CutNote, ScaleNote, Stale, Table } from "./ui.js";
+import { CutNote, ScaleNote, SettingsCut, Stale, Table } from "./ui.js";
 import { scaled } from "./readings.js";
 import { ChartFrame } from "./charts/core.js";
 import { columnsFor, seriesOption, seriesRows, SERIES_COLUMNS } from "./charts/series-chart.js";
@@ -52,6 +52,7 @@ export function Preview({ assessed, kind, setting, body, series, theme }) {
     <${Compare} current=${assessed.current ? assessed.current.body : null} proposed=${body} testid="preview-compare" />
     ${assessed.diff.length ? html`<div class="table-wrap"><table data-test="preview-diff"><thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
       <tbody>${assessed.diff.map((d) => html`<tr><td>${d.field}</td><td>${show(d.before)}</td><td>${show(d.after)}</td></tr>`)}</tbody></table></div>` : html`<p class="hint">No difference from the value in effect.</p>`}
+    <${SettingsCut} cut=${assessed.settings_cut} />
     ${!preview.supported ? html`<p class="hint" data-test="preview-note">${preview.note}</p>` : html`
       <${CutNote} cut=${assessed.cut} />
       <div class="effects">

@@ -160,6 +160,15 @@ export function DecisionsCut({ cut }) {
     : html`Only the decisions written since ${since} were read.`}</p>`;
 }
 
+// Where the settings start when their table is longer than one read, in words: an older change may still be in effect.
+export function SettingsCut({ cut }) {
+  if (!cut) return null;
+  const since = html`<time datetime=${cut.since} title=${cut.since}>${show("created_at", cut.since)}</time>`;
+  return html`<p class="hint" data-test="settings-cut">${cut.partial
+    ? html`More changes were written on ${since} than one read brings: only a part of them is here, and no older one.`
+    : html`Only the changes written since ${since} were read: an older one may still be in effect or waiting.`}</p>`;
+}
+
 // What a resource shows in place of its content: a skeleton while it loads, the server's message when it failed, or null.
 export function pending(resource) {
   if (!resource || resource.data) return null;

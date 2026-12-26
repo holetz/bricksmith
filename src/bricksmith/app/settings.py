@@ -90,13 +90,14 @@ class SettingsDesk:
         monitor, name = query.get("monitor") or "", query.get("name") or ""
         if monitor not in KINDS or not name:
             raise Refused(400, f"monitor ({' or '.join(KINDS)}) and name are required")
-        rows = table.rows(monitor, name)
+        read = table.read(monitor, name)
+        rows = read.points
         today = self.work.clock()[:10]
         in_force = [_shown(r) for _, r in sorted(effective(rows, monitor, name, today).items())]
         history = [_shown(r) for r in reversed(rows[-_HISTORY:])]
         proposals = [_shown(r) for r in pending(rows, monitor, name)]
         return {"settings": {"kinds": list(KINDS[monitor]), "effective": in_force, "pending": proposals,
-                             "history": history, "today": today}}  # fmt: skip
+                             "history": history, "today": today, "cut": read.cut}}  # fmt: skip
 
     def _change(self, data: dict[str, str]) -> Change:
         _need(data, "monitor", "name", "kind")
@@ -116,7 +117,8 @@ class SettingsDesk:
         table, _who = self._table(request, role)
         change = self._change(data)
         stored = validate(change.monitor, change.kind, change.key, change.body)
-        rows = table.rows(change.monitor, change.entity)
+        read = table.read(change.monitor, change.entity)
+        rows = read.points
         start = change.effective_from or self.work.clock()[:10]
         found = effective(rows, change.monitor, change.entity, start)
         old = found.get((change.kind, change.key))
@@ -136,6 +138,7 @@ class SettingsDesk:
             "diff": diff(before, stored),
             "preview": report,
             "cut": series.cut if series else None,  # the preview judged only the periods the read brought
+            "settings_cut": read.cut,  # the value in effect was looked for among these changes only
             "seen": (latest(rows, change.monitor, change.entity, change.kind, change.key) or {}).get("change_id", ""),
         }
 
@@ -157,7 +160,11 @@ class SettingsDesk:
         """Approve or reject a pending proposal; the approver is never its author."""
         table, author = self._table(request, "approver")
         _need(data, "change_id", "reason")
-        rows = table.rows()
+        read = table.read()
+        rows = read.points
+        if read.since and not any(r.get("change_id") == data["change_id"] for r in rows):
+            msg = f"the change is not among the newest ones that were read, written since {read.since}"
+            raise Refused(400, msg)
         try:
             row = decide(rows, data["change_id"], approve=approve, author=author, reason=data["reason"],
                          created_at=self.work.clock())  # fmt: skip

@@ -11,6 +11,7 @@ from starlette.testclient import TestClient
 
 from bricksmith.app.access import Access
 from bricksmith.app.server import TOKEN_HEADER, create_app
+from bricksmith.monitor import settings_ops
 from bricksmith.monitor.model.ops import ModelOperations
 from bricksmith.monitor.settings import APPLIED, APPROVED, PROPOSED, REJECTED
 from bricksmith.monitor.settings_ops import SettingsOperations
@@ -18,6 +19,8 @@ from bricksmith.monitor.stability.ops import Operations
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+    import pytest
 
 HOST = "localhost:8765"
 NOW = "2026-02-01T00:00:00+00:00"
@@ -51,7 +54,12 @@ class _Warehouse:
             return []
         found = re.search(r"FROM (\S+)", statement)
         rows = self.tables.get(found.group(1) if found else "", [])
-        return [dict(r) for r in rows if all(r.get(k) == v for k, v in values.items())]
+        kept = [dict(r) for r in rows if all(r.get(k) == v for k, v in values.items())]
+        newest = re.search(r"ORDER BY `created_at` DESC, `change_id` DESC LIMIT (\d+)", statement)
+        if newest:
+            kept.sort(key=lambda r: (str(r["created_at"]), str(r["change_id"])), reverse=True)
+            kept = kept[: int(newest.group(1))]
+        return kept
 
 
 def _client(*, settings: bool = True) -> tuple[TestClient, _Warehouse]:
@@ -186,3 +194,26 @@ def test_roles_bad_bodies_and_an_unconfigured_table_are_refused() -> None:
     assert TABLE not in sql.tables
     bare, _ = _client(settings=False)
     assert bare.get(f"/api/settings?monitor=stability&name={DATASET}", headers=_as("vi")).status_code == 404
+
+
+def test_a_cut_of_the_settings_table_is_said_where_the_settings_are_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, sql = _client()
+    url = f"/api/settings?monitor=stability&name={DATASET}"
+    old = client.post("/api/settings/propose", json=_change(_rule(0.1, 0.2)), headers=_as("ana")).json()["change"]
+    sql.tables[TABLE][0]["created_at"] = "2026-01-01T00:00:00+00:00"
+    client.post("/api/settings/propose", json=_change(_rule(0.2, 0.3)), headers=_as("ana"))
+    assert client.get(url, headers=_as("vi")).json()["settings"]["cut"] is None
+    preview = client.post("/api/settings/preview", json=_change(_rule(0.1, 0.2)), headers=_as("ana")).json()
+    assert preview["settings_cut"] is None
+
+    monkeypatch.setattr(settings_ops, "_LIMIT", 1)
+    cut = {"since": NOW, "partial": False}
+    read = client.get(url, headers=_as("vi")).json()["settings"]
+    assert read["cut"] == cut and len(read["history"]) == 1
+    preview = client.post("/api/settings/preview", json=_change(_rule(0.1, 0.2)), headers=_as("ana")).json()
+    assert preview["settings_cut"] == cut and preview["direction"] == "relax"
+    refused = client.post(
+        "/api/settings/approve", json={"change_id": old["change_id"], "reason": "fine"}, headers=_as("bo")
+    )
+    assert refused.status_code == 400 and f"written since {NOW}" in refused.json()["error"]
+    assert len(sql.tables[TABLE]) == 2  # nothing was written

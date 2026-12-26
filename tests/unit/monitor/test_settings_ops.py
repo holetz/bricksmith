@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from bricksmith.monitor import settings_ops
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.settings import APPLIED, SETTINGS_COLUMNS, TIGHTEN, setting_row
 from bricksmith.monitor.settings_ops import SettingsOperations, create_statement
@@ -87,3 +88,42 @@ def test_a_write_creates_the_table_only_when_it_is_missing() -> None:
     existing = FakeSql()
     SettingsOperations(existing, TABLE).append(row)
     assert [s.split(" ", 1)[0] for s, _ in existing.calls] == ["INSERT"]
+
+
+class Cutting(FakeSql):
+    """Sorts and cuts as the statement says, over rows held in any order."""
+
+    def run(self, statement: str, params: Any = None) -> list[dict[str, Any]]:  # noqa: ANN401
+        super().run(statement, params)
+        assert "ORDER BY `created_at` DESC, `change_id` DESC LIMIT " in statement
+        newest = sorted(self.rows, key=lambda r: (r["created_at"], r["change_id"]), reverse=True)
+        return newest[: int(statement.rsplit(" ", 1)[1])]
+
+
+def _made(*days: int) -> list[dict[str, Any]]:
+    return [{"change_id": f"c{i}", "created_at": f"2026-01-0{day}"} for i, day in enumerate(days)]
+
+
+@pytest.mark.parametrize(
+    ("days", "kept", "since", "partial"),
+    [
+        ((), [], "", False),
+        ((1, 2, 3), ["c0", "c1", "c2"], "", False),
+        ((1, 2, 3, 4), ["c1", "c2", "c3"], "2026-01-02", False),
+        ((1, 2, 2, 3, 4), ["c3", "c4"], "2026-01-03", False),  # the instant the limit split is left out whole
+        ((1, 1, 1, 1), ["c1", "c2", "c3"], "2026-01-01", True),
+    ],
+)
+def test_a_long_table_reads_its_newest_rows_in_order_and_says_the_cut(
+    monkeypatch: pytest.MonkeyPatch,
+    days: tuple[int, ...],
+    kept: list[str],
+    since: str,
+    partial: bool,  # noqa: FBT001 - a case of the table
+) -> None:
+    monkeypatch.setattr(settings_ops, "_LIMIT", 3)
+    ops = SettingsOperations(Cutting(_made(*days)), TABLE)
+    read = ops.read()
+    assert [r["change_id"] for r in read.points] == kept
+    assert read.cut == ({"since": since, "partial": partial} if since else None)
+    assert ops.rows() == read.points

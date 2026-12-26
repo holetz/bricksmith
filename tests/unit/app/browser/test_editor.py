@@ -166,3 +166,23 @@ def test_a_relax_proposal_waits_its_author_cannot_approve_it_and_another_user_ca
     assert history.count() == 3
     assert [s["decision"] for s in session.sent("/api/settings/approve")] == ["approve", "approve"]
     session.shot("approved")
+
+
+def test_a_settings_table_longer_than_one_read_says_so_and_claims_no_default(
+    session: Session, harness: Harness
+) -> None:
+    form = _open(session, harness, "model/churn")
+    expect(session.page.locator("[data-test=settings-cut]")).to_have_count(0)
+    expect(session.page.locator("[data-test=settings-effective]")).to_contain_text("the defaults apply")
+    harness.settings.since = "2026-01-05T00:00:00+00:00"
+    session.page.reload()
+    expect(session.page.locator("[data-test=settings-cut]")).to_contain_text("Only the changes written since")
+    expect(session.page.locator("[data-test=settings-effective]")).to_contain_text(
+        "Nothing set among the changes that were read."
+    )
+    expect(session.page.locator("[data-test=settings-pending]")).to_contain_text("among the changes that were read")
+    form.locator("[name=kind]").select_option("limits")
+    form.locator("[name=key]").fill("psi")
+    _fill(form, green="0.05", red="0.08")
+    form.get_by_role("button", name="Preview").click()
+    expect(session.page.locator("[data-test=settings-preview] [data-test=settings-cut]")).to_be_visible()

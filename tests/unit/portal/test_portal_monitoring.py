@@ -10,8 +10,11 @@ import pytest
 from starlette.testclient import TestClient
 
 from bricksmith.app.access import Access
+from bricksmith.monitor import settings_ops
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.model.ops import ModelOperations
+from bricksmith.monitor.operations import SeriesRead
+from bricksmith.monitor.settings_ops import SettingsOperations
 from bricksmith.monitor.stability.ops import Operations
 from bricksmith.portal import monitoring
 from bricksmith.portal.config import PortalConfig
@@ -79,6 +82,9 @@ class Settings:
 
     def __init__(self) -> None:
         self.appended: list[dict[str, Any]] = []
+
+    def read(self, monitor: str | None = None, entity: str | None = None) -> SeriesRead:
+        return SeriesRead(self.rows(monitor, entity))
 
     def rows(self, monitor: str | None = None, entity: str | None = None) -> list[dict[str, Any]]:
         every = [
@@ -476,3 +482,45 @@ def test_the_summary_keeps_the_domain_the_state_and_the_open_alerts_of_each_data
     kept = ctx.answers.peek("stability", ctx.identity)
     assert kept is not None and kept.value["alerts_unread"]
     assert [d["state"] for d in kept.value["datasets"]] == ["unknown"] * 3  # no dataset is known to be well
+
+
+class Long(Sql):
+    """A warehouse whose settings table is longer than one read: it sorts and cuts as the statement says."""
+
+    def run(self, statement: str, params: Any = None) -> list[dict[str, Any]]:  # noqa: ANN401
+        found = super().run(statement, params)
+        if "main.mon.settings" not in statement:
+            return found
+        assert "ORDER BY `created_at` DESC, `change_id` DESC LIMIT " in statement
+        rows = [
+            {"change_id": f"c{day}", "monitor": "stability", "entity": "orders", "kind": "limits", "key": f"k{day}",
+             "state": "proposed", "created_at": f"2026-01-0{day}T00:00:00+00:00", "author": "bo", "body": "{}"}
+            for day in range(5, 0, -1)
+        ]  # fmt: skip
+        return rows[: int(statement.rsplit(" ", 1)[1])]
+
+
+@pytest.mark.parametrize(("limit", "cut"), [(5, False), (3, True)])
+def test_proposals_older_than_one_read_are_said_to_be_unread(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: int,
+    cut: bool,  # noqa: FBT001 - a case of the table
+) -> None:
+    monkeypatch.setattr(settings_ops, "_LIMIT", limit)
+    fake = Long()
+    monkeypatch.setattr(
+        monitoring, "build_ops", lambda *_a: {"stability": Operations(fake, "main.mon", now=lambda: NOW)}
+    )
+    monkeypatch.setattr(monitoring, "build_settings", lambda *_a: SettingsOperations(fake, "main.mon.settings"))
+    ids = [i.id for i in STABILITY.inbox(_ctx(tmp_path))]
+    summary = STABILITY.summary(_ctx(tmp_path))
+    assert ("unread:older-proposals" in ids) is cut and summary.partial is cut
+    assert ("older limit proposals not read" in summary.text) is cut
+    read = 3 if cut else 5
+    assert [i for i in ids if i.startswith("proposal:")] == [f"proposal:c{d}" for d in range(6 - read, 6)]
+    if cut:
+        items = {i.id: i for i in STABILITY.inbox(_ctx(tmp_path))}
+        assert items["unread:older-proposals"].title == (
+            "Stability: only the limit proposals written since 2026-01-03 were read"
+        )
