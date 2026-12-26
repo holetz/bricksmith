@@ -17,7 +17,7 @@ export const AMONG_READ = " among the changes that were read";
 
 // One side of the comparison. `null` limits turn the metric's judgment off; a removal of another kind, and a value
 // nobody set, leave the default.
-const Side = ({ kind, value, against }) => kind === "limits" && value === null
+export const Side = ({ kind, value, against }) => kind === "limits" && value === null
   ? html`<span>not judged</span>` : html`<${Body} value=${value} against=${against} />`;
 
 // The value in effect beside the proposed one: `current` is the row in effect, or null when none was found, which means

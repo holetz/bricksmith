@@ -272,7 +272,9 @@ tightens, `proposed` when it relaxes. An `approver` who is not the author approv
 change over a newer one than the preview saw, or the approval of a proposal a newer change superseded, is refused `409`.
 The Settings tab is a guided editor. Pick a kind and a key: the form fields (limits as number inputs, a rule's metric
 and column, persistence counts, owner and criticality, notify on or off) start from the value in effect, and the
-**Advanced (JSON)** toggle shows and edits the same value as raw JSON. A refusal from the server's parser shows next to
+**Advanced (JSON)** toggle shows and edits the same value as raw JSON. A field that was never
+filled, or was emptied, is not sent. Typing the metric or the rule id keeps what was typed, and the other fields start
+from the value in effect of that id; changing the kind clears the form. A refusal from the server's parser shows next to
 the field it names. **Preview** reads as the value in effect against the proposed one, a diff, the direction (a relax
 says it needs an approver), the colors changed (all are counted, the first 50 listed) and the alerts opened and closed as lists, and draws the series chart
 with the proposed green and red limits as dotted lines and a ring around the points whose light would change. Proposals
@@ -282,8 +284,9 @@ card. The history is a timeline.
 Reads need only `SELECT` on the table; `GET /api/settings?monitor=<monitor>&name=<entity>` returns the same lists.
 The table only grows, so its length does not decide what is found: the value in effect is asked as the newest applied or
 approved change of each parameter, a waiting proposal as one that no approval or rejection names, and an approval asks for
-its proposal by id. The history lists the newest 200 changes, and past them says from which date (`history_cut` in
-`GET /api/settings`). The first two reads keep a bound of 10,000 rows: that many parameters in effect of one entity, or
+its proposal by id. The history lists the newest 200 changes, whatever their instant, and past them says from which date
+(`history_cut` in `GET /api/settings`; `partial` when that instant has more). A `limits` change to `null` reads
+*not judged* there. The first two reads keep a bound of 10,000 rows: that many parameters in effect of one entity, or
 that many proposals waiting. Past it the tab and the preview say from which date the changes were read (`cut`, with
 `effective_cut` and `pending_cut` for each list; `settings_cut` in the preview): an older change may still be in effect or
 waiting. For a value with nothing in effect among them, the card of a proposal, the preview and the form then say that

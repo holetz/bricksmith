@@ -573,6 +573,10 @@ def test_a_null_value_says_what_it_does_in_the_preview_and_on_the_card(session: 
         _seed(harness, "model", "churn", (*setting, None))
         harness.settings.held[-1]["state"] = "proposed"
     form = _open(session, harness, "model/churn")
+    history = session.page.locator("[data-test=settings-history] li")
+    expect(history.filter(has_text="limits · ks").locator("code")).to_have_text("not judged")
+    expect(history.filter(has_text="limits · psi").locator("code")).to_have_text("not judged")
+    expect(history.filter(has_text="rule · churn-psi").locator("code")).to_have_text(["the default"] * 2)
     cards = session.page.locator("[data-test=proposal-card] .compare")
     expect(cards.filter(has_text="not judged")).to_have_text("In effectthe defaultProposednot judged")
     expect(cards.filter(has_not_text="not judged")).to_have_text("In effectthe defaultProposedthe default")

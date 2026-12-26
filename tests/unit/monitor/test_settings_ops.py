@@ -124,7 +124,7 @@ def _made(*days: int) -> list[dict[str, Any]]:
         ((), [], "", False),
         ((1, 2, 3), ["c0", "c1", "c2"], "", False),
         ((1, 2, 3, 4), ["c1", "c2", "c3"], "2026-01-02", False),
-        ((1, 2, 2, 3, 4), ["c3", "c4"], "2026-01-03", False),  # the instant the limit split is left out whole
+        ((1, 2, 2, 3, 4), ["c2", "c3", "c4"], "2026-01-02", True),  # a part of the instant the limit split
         ((1, 1, 1, 1), ["c1", "c2", "c3"], "2026-01-01", True),
     ],
 )

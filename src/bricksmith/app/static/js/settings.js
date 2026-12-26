@@ -4,7 +4,7 @@ import { html, useState } from "./lib.js";
 import { Block, SettingsCut, Stale, Table, ok, pending } from "./ui.js";
 import { api } from "./api.js";
 import { ago, label, show, words } from "./format.js";
-import { AMONG_READ, Body, Compare, Direction, EditorFields, valuesOf, bodyOf, fieldOf, fromJson, goneKeys, parseValue, writtenOver, KEYED } from "./settings-form.js";
+import { AMONG_READ, Compare, Direction, EditorFields, valuesOf, bodyOf, fieldOf, fromJson, goneKeys, parseValue, writtenOver, KEYED, Side } from "./settings-form.js";
 import { Preview } from "./settings-preview.js";
 
 // `edits` are the fields the person changed, `written` what they changed in the JSON (kept while the id is typed), `raw`
@@ -148,7 +148,7 @@ export function SettingsTab({ kind, name, resource, reload, onError, series, the
       <${HistoryCut} cut=${settings.history_cut} />
       ${settings.history.length ? html`<ol class="entries" data-test="settings-history">${settings.history.map((row) => html`<li>
         <div class="tags"><strong>${row.kind}${row.key ? " · " + row.key : ""}</strong><time class="subtle end" datetime=${row.created_at} title=${row.created_at}>${show("created_at", row.created_at)}</time></div>
-        <code><${Body} value=${row.body} against=${row.body} /></code>
+        <code><${Side} kind=${row.kind} value=${row.body} against=${row.body} /></code>
         <span class="reason">${words(row.state)} by ${row.author}: ${row.reason}</span></li>`)}</ol>`
         : html`<div class="empty" data-test="settings-history">${ok(resource) ? "No change yet." : "The history could not be read."}</div>`}</${Block}></aside></div>
     <${Block} title="In effect" flush=${true}><${Table} columns=${["kind", "key", "body", "effective_from", "state", "author"]} rows=${settings.effective}

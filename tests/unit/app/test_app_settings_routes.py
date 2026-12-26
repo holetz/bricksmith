@@ -274,6 +274,21 @@ def test_the_history_lists_two_hundred_changes_and_says_so_past_them() -> None:
     assert read["history_cut"] == {"since": rows[1]["created_at"], "partial": False} and read["cut"] is None
 
 
+def test_the_history_lists_the_newest_two_hundred_rows_whatever_their_instant() -> None:
+    def row(number: int, at: str) -> dict[str, Any]:
+        return {**change(WHO, "a", APPLIED, "2026-01-01"), "change_id": f"c{number:03d}", "created_at": at}
+
+    together = "2026-01-02T00:00:00+00:00"
+    rows = [row(n, together if n < 150 else f"2026-01-03T10:{n // 60:02d}:{n % 60:02d}+00:00") for n in range(220)]
+    client, sql = _held(*rows)
+    read = client.get(URL, headers=_as("vi")).json()["settings"]
+    assert [r["change_id"] for r in read["history"]] == [f"c{n:03d}" for n in range(219, 19, -1)]
+    assert read["history_cut"] == {"since": together, "partial": True}
+    sql.tables[TABLE][:] = rows[:150]  # fewer than the bound, all at one instant
+    read = client.get(URL, headers=_as("vi")).json()["settings"]
+    assert len(read["history"]) == 150 and read["history_cut"] is None
+
+
 def test_a_change_written_between_the_reads_of_one_request_never_passes_unseen(monkeypatch: pytest.MonkeyPatch) -> None:
     applied = change(WHO, "amount-psi", APPLIED, "2026-01-01")
     between = change(WHO, "amount-psi", APPLIED, "2026-01-02", red=0.4)
