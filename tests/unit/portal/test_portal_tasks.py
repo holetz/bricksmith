@@ -35,6 +35,7 @@ from bricksmith.portal.work import (
     WorkError,
     WriteResult,
 )
+from bricksmith.portal.work.refusals import APP_WRITES
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -410,10 +411,9 @@ def test_the_routes_serve_the_reads_and_writes_with_roles(
     board = client.get("/api/panels/tasks/board", headers=operator).json()
     assert board["can_approve"] is False
     assert client.post("/api/panels/tasks/approve", headers=operator, json={"spec": "12"}).status_code == 403
-    assert client.post("/api/panels/tasks/approve", headers=lead, json={"spec": "12"}).status_code == 200
-    stale = client.post("/api/panels/tasks/rank", headers=operator, json={"spec": "12", "after": "13", "version": "x"})
-    assert stale.status_code == 409
-    assert work.calls == [("approve", "12")]
+    refused = client.post("/api/panels/tasks/approve", headers=lead, json={"spec": "12"})
+    assert (refused.status_code, refused.json()) == (403, {"error": APP_WRITES})
+    assert work.calls == []
 
 
 def test_a_local_read_only_portal_refuses_every_tasks_write(

@@ -1,16 +1,39 @@
 """Turn a work-source error into the HTTP refusal the screen shows.
 
+Under a Databricks App every write to the specs is refused here, before the project's launcher starts: the launcher is
+not told who is calling and nothing pushes the store, so a write would be signed by the app and lost on restart.
+
 A refused read says its code only: the launcher and git can quote the address of the remote. A refused write also says
 the launcher's validation message, redacted, because it tells the person what to change.
 """
 
 from __future__ import annotations
 
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 from bricksmith.app.guards import Refused
 from bricksmith.ops.redact import redact_text
 from bricksmith.portal.work.source import WorkConflictError, WorkError, code_of
+
+if TYPE_CHECKING:
+    from bricksmith.portal.panel import PortalContext
+
+#: Fixed words: nothing configured is repeated in them.
+APP_WRITES = (
+    "writes to the specs are off in a Databricks App: they would be recorded as the app's, not yours, and a restart "
+    "can lose them. Write from a portal on your own machine (bricksmith portal serve) or with cq specs."
+)
+
+
+def writes_off(ctx: PortalContext) -> str:
+    """Return why the specs take no write from this caller, or ``""``; only a Databricks App carries a token."""
+    return APP_WRITES if ctx.token is not None else ""
+
+
+def refuse_in_app(ctx: PortalContext) -> None:
+    """Refuse a write to the specs under a Databricks App; call it before anything that starts the launcher."""
+    if why := writes_off(ctx):
+        raise Refused(403, why)
 
 
 def _refuse(error: Exception, message: str) -> NoReturn:
@@ -36,4 +59,4 @@ def refuse_write(error: Exception) -> NoReturn:
     _refuse(error, text)
 
 
-__all__ = ["refuse_read", "refuse_write"]
+__all__ = ["APP_WRITES", "refuse_in_app", "refuse_read", "refuse_write", "writes_off"]
