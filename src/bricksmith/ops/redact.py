@@ -4,7 +4,8 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any
+from collections import Counter
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -159,6 +160,58 @@ _ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]*=")
 _ADDRESS = re.compile(r"(?<![\w+.-])[A-Za-z][\w+.-]{0,30}:/[^\s\"'`<>\\]*")
 _PART = re.compile(r"(?<=[;#&])([\w.-]{1,64})=(?!<redacted>)([^;&#]+)")
 _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}")
+# The last stage (``_last_stage``) runs on the text that everything above has masked, and only takes more of it away. No
+# rule above reads a name from here: a name added to an earlier sweep would take the next name as its value.
+_AUTH_WORD = r"auth[._-]?keys?(?-i:(?![a-z]))"
+_AUTH_SPACED = r"auth keys?(?-i:(?![a-z]))"
+_AUTH_SIGN = re.compile(r"auth[._ -]?key", re.IGNORECASE)
+_AUTH_HEADER = re.compile(
+    rf"(?P<qk>\\?[\"'`])(?=[\w .-]{{0,64}}?(?:{_AUTH_WORD}|{_AUTH_SPACED}))[\w .-]{{1,64}}(?P=qk){_SEP}"
+    rf"|(?<![\w.-])(?=[\w.-]*?{_AUTH_WORD})[\w.-]+[\"'`]?{_SEP}"
+    rf"|(?<![\w.-])[\w.-]*?{_AUTH_SPACED}[\w.-]*[\"'`]?{_SEP}",
+    re.IGNORECASE,
+)
+_NAMES = (
+    (_HEADER, _CONNECTION),
+    (_MORE_HEADER, _MORE_CONNECTION),
+    (_WIDE_HEADER, _WIDE_CONNECTION),
+    (_AUTH_HEADER, _CONNECTION),
+)
+# The block of a private key. The masking above may already have taken ``-----BEGIN`` as the value of a name.
+_KEY_KIND = r" ?(?:[A-Z0-9]{1,20} ){0,6}PRIVATE KEY(?: BLOCK)? ?-{4,5}"
+_KEY_BEGIN = re.compile(rf"-{{4,5}} ?BEGIN{_KEY_KIND}")
+_KEY_BEGIN_LEFT = re.compile(rf"(?:-{{4,5}} ?BEGIN|<redacted>){_KEY_KIND}")
+_KEY_END = re.compile(rf"-{{4,5}} ?END{_KEY_KIND}")
+_LINE = re.compile(r"[^\r\n]+")
+# A value in brackets, or one that goes on after a backslash at the end of the line.
+_OPENS = re.compile(r"[=:>][ \t]*[({]|[^\s\\]\\\r?\n")
+_CLOSERS = {"(": ")", "{": "}", "[": "]"}
+_BRACKET_MARK = re.compile(r"[\"'`(){}\[\]\\]")
+_QUOTED_REST = {
+    '"': re.compile(r"(?:[^\"\\\r\n]|\\[^\r\n])*+\""),
+    "`": re.compile(r"(?:[^`\\\r\n]|\\[^\r\n])*+`"),
+    "'": re.compile(r"(?:[^'\\\r\n]|\\[^\r\n]|'(?=[^\W_]))*+'"),
+}
+_NEXT_WORD = re.compile(r"\r?\n[ \t]*[^\s,;'\"&)]+")
+# A secret given to a flag with a space. The name ends in a secret word; ``--no-password`` takes no value.
+_SECRET_FLAG = re.compile(
+    rf"(?<![\w.-])--?+(?!no[_-])[\w.-]*?(?:{_KEYWORD}|{_PLURAL_WORD}|{_AUTH_WORD}"
+    rf"|{_WORD_START}(?:auth|cookies?|dsn)(?-i:(?![a-z])))\d*[ \t]+(?:\\\r?\n[ \t]*)?",
+    re.IGNORECASE,
+)
+_FLAG_VALUE = re.compile(r"[^\s,;'\"&)]+(?:(?:[;,&]+|[\"')](?=[^\W_]))[^\s,;'\"&)]+)*")
+# What is no value: one ordinary word, a ``$VARIABLE``, marks alone, or a quote that closes the text around.
+_PLAIN = (
+    r"[(\[]?[A-Za-z][a-z]*(?:['\u2019][a-z]{1,2})?[\"'`.,:;!?)\]}]*(?:\s|$)"
+    r"|\$(?:[A-Za-z_{(]|\d(?!\w))|[^\w\s\"'`\u201c\u2018\\]+(?:\s|$)"
+    r"|\\?[\"'`][ \t]*+[}\])]*[ \t]*(?:,[ \t]*\\?[\"'{\[]|[\r\n]|$)"
+    r"|([\"'])(?:\$\w+|\$\{\w+\}|<[\w .-]{1,64}>)\1"
+)
+_NO_FLAG_VALUE = re.compile(rf"{_PLAIN}|[-=:]|<(?!redacted>(?:[;,&]*[^\s,;'\"&)]|[\"')][^\W_]))")
+_COOKIE = re.compile(rf"(?<![\w.-])[\w.-]{{0,64}}?cookie[\"'`]?{_SEP}", re.IGNORECASE)
+_NO_COOKIE = re.compile(rf"{_PLAIN}|<[\w .-]{{1,64}}>(?![^\s,;'\"&)])")
+_COOKIE_VALUE = re.compile(r"[^\s,;'\"&)]+(?:[\"')](?=[^\W_])[^\s,;'\"&)]+)*")
+_COOKIE_PAIRS = re.compile(r"(?:;[ \t]*[\w.!#$%*+^|~-]{1,64}=[^\s;,\"']*)*")
 
 
 def _quoted_value(text: str, start: int) -> tuple[str, int] | None:
@@ -469,6 +522,292 @@ def _widened(text: str) -> str:
     return _extend_values(out, _WIDE_HEADER, _WIDE_CONNECTION) if _WIDE_SIGN.search(out) else out
 
 
+def _hide(text: str, spans: list[tuple[int, int, str]], cut: int) -> tuple[str, int]:
+    """Replace ``spans`` (in order, apart from each other) and return the text and where ``cut`` falls in it."""
+    out: list[str] = []
+    pos = moved = 0
+    for start, end, mark in spans:
+        out += (text[pos:start], mark)
+        pos = end
+        if end <= cut:
+            moved += len(mark) - (end - start)
+        elif start < cut:
+            moved += start + len(mark) - cut
+    out.append(text[pos:])
+    return "".join(out), cut + moved
+
+
+def _key_block_ends(text: str, begin: re.Pattern[str]) -> list[tuple[int, int, int]]:
+    """Return start, end of the begin line's mark and end of each private key block: its end line, or the end of the text."""
+    found: list[tuple[int, int, int]] = []
+    for match in begin.finditer(text):
+        if not found or match.start() >= found[-1][2]:
+            last = _KEY_END.search(text, match.end())
+            found.append((match.start(), match.end(), last.end() if last else len(text)))
+    return found
+
+
+def _key_spans(seen: str, text: str) -> list[tuple[int, int, str]]:
+    """Find the private key blocks of ``text``.
+
+    Where the masking took a whole begin line as a value, the lines of that block are known only from ``seen``.
+    """
+    blocks = _key_block_ends(seen, _KEY_BEGIN)
+    if not blocks:
+        return []
+    spans = [(start, end, REDACTED) for start, _, end in _key_block_ends(text, _KEY_BEGIN_LEFT)]
+    if len(_KEY_BEGIN.findall(text)) < len(_KEY_BEGIN.findall(seen)):
+        lines = {line.strip() for _, begin, end in blocks for line in seen[begin:end].splitlines()[1:]} - {""}
+        left = [m for m in _LINE.finditer(text) if m.group().strip() in lines]
+        inside = 0
+        for line in left:
+            while inside < len(spans) and spans[inside][1] <= line.start():
+                inside += 1
+            if inside == len(spans) or line.end() <= spans[inside][0]:
+                spans.insert(inside, (line.start(), line.end(), REDACTED))
+    return spans
+
+
+def _taken(text: str, match: re.Match[str], connection: re.Pattern[str]) -> int:
+    """Where the masking stopped inside the unquoted value of the name in ``match``."""
+    at = match.end()
+    if connection.search(match.group()):
+        return _first_line_end(text, at)
+    if _after_semicolon(text, match.start()):
+        bare = _SEMICOLON_VALUE.match(text, at)
+        return bare.end() if bare else at
+    bare = _UNQUOTED.match(text, at)
+    return _value_end(text, match.start(), match.group(), bare.end()) if bare else at
+
+
+def _left_open(value: str) -> str:
+    """Return the brackets that ``value`` opens and does not close, and a backslash when it goes on on the next line."""
+    stack: list[str] = []
+    if value[:1] in {"(", "{"}:
+        for ch in value:
+            if ch in _CLOSERS:
+                stack.append(ch)
+            elif stack and ch == _CLOSERS[stack[-1]]:
+                stack.pop()
+    return "".join(stack) + ("\\" if re.search(r"[^\s\\]\\$", value) else "")
+
+
+def _openings(seen: str) -> dict[tuple[int, str], list[str]]:
+    """List what each secret name's value leaves open where the masking stopped, by name and in order.
+
+    The masked text cannot tell: the opening mark is gone, and ``password=<redacted>, b)`` may be a value in brackets, a
+    call or the argument of an outer call.
+    """
+    found: dict[tuple[int, str], list[str]] = {}
+    for kind, (header, connection) in enumerate(_NAMES):
+        pos = 0
+        for match in header.finditer(seen):
+            left = ""
+            if match.start() >= pos:
+                pos = _taken(seen, match, connection)
+                left = _left_open(seen[match.end() : pos])
+                if left.endswith("\\") and seen[pos : pos + 1] not in {"\r", "\n"}:
+                    left = left[:-1]
+            found.setdefault((kind, match.group()), []).append(left)
+    return found
+
+
+class _Brackets:
+    """The brackets open at a point of the text, and where the ones that belong to a secret value close."""
+
+    def __init__(self) -> None:
+        self.stack: list[tuple[str, int]] = []
+        self.waiting = dict.fromkeys(_CLOSERS.values(), 0)
+        self.ends: dict[int, int] = {}
+
+    def open(self, marks: str, owner: int = -1) -> None:
+        """Open ``marks``; the first of them closes the value that starts at ``owner``."""
+        for depth, mark in enumerate(marks):
+            self.stack.append((_CLOSERS[mark], -1 if depth else owner))
+            self.waiting[_CLOSERS[mark]] += 1
+
+    def close(self, mark: str, past: int) -> None:
+        """Close the last bracket of the kind of ``mark``; the ones opened after it never close."""
+        closer = "" if self.waiting[mark] else mark
+        while closer != mark:
+            closer, owner = self.stack.pop()
+            self.waiting[closer] -= 1
+            if closer == mark and owner >= 0:
+                self.ends[owner] = past
+
+
+def _closings(text: str, opened: list[tuple[int, str]]) -> dict[int, int]:
+    """Map each index of ``opened`` to the index past the mark that closes the brackets open there, where one does.
+
+    One forward pass. A quote hides the marks inside it; one that does not close on its line hides none.
+    """
+    brackets = _Brackets()
+    plain: dict[str, int] = {}  # up to where a kind of quote is known not to close
+    i = turn = 0
+    while turn < len(opened) or brackets.stack:
+        until = opened[turn][0] if turn < len(opened) else len(text)
+        mark = _BRACKET_MARK.search(text, i, until)
+        if mark is None:
+            if turn == len(opened):
+                break
+            brackets.open(opened[turn][1], until)
+            i, turn = max(i, until), turn + 1
+            continue
+        ch, i = mark.group(), mark.end()
+        if ch == "\\":
+            i += text[i : i + 1] in _PLAIN_QUOTES
+        elif ch in _QUOTED_REST:
+            if i > plain.get(ch, 0) and not (ch == "'" and text[mark.start() - 1 : mark.start()].isalnum()):
+                rest = _QUOTED_REST[ch].match(text, i, until)
+                plain[ch] = 0 if rest else min(_first_line_end(text, i), until)
+                i = rest.end() if rest else i
+        elif ch in _CLOSERS:
+            brackets.open(ch)
+        else:
+            brackets.close(ch, i)
+    return brackets.ends
+
+
+def _past_marks(text: str, end: int) -> int:
+    """Return where a value ends that goes on past ``"`` or ``)``: only when a letter or a digit follows directly."""
+    while text[end : end + 1] in {'"', ")"} and text[end + 1 : end + 2].isalnum():
+        end = _UNQUOTED.match(text, end + 1).end()  # pyright: ignore[reportOptionalMemberAccess] - one is there
+    return end
+
+
+class _Head(NamedTuple):
+    """A secret name whose value was masked: where it starts, where the masked part ends, and what that leaves open."""
+
+    start: int
+    end: int
+    name: str
+    left: str
+
+
+def _rest_end(text: str, head: _Head, closed: int) -> int:
+    """Return where the value of ``head`` really ends; ``closed`` is past the mark that closes its bracket, or ``-1``."""
+    start, end, name, left = head
+    stop = end
+    if left.rstrip("\\"):
+        close = closed if closed >= 0 else _unclosed_end(text, end, start)
+        if text[end:close].strip("()[]{} \t\r\n"):  # an empty bracket keeps its marks
+            stop = close
+            if text[stop : stop + 1].isalnum():
+                stop = _UNQUOTED.match(text, stop).end()  # pyright: ignore[reportOptionalMemberAccess] - one is there
+    if left.endswith("\\"):
+        while word := _NEXT_WORD.match(text, stop):
+            stop = word.end()
+            if text[stop - 1] != "\\":
+                break
+    if _after_semicolon(text, start):
+        return stop
+    stop = _past_marks(text, stop)
+    if stop == end or "\n" in text[end:stop]:
+        return stop
+    before = end
+    while stop > before:
+        before = stop
+        stop = _past_marks(text, _value_end(text, start, name, stop))
+    return stop
+
+
+def _rest_spans(seen: str, text: str) -> list[tuple[int, int, str]]:
+    """Find what still belongs to a masked unquoted value: the rest of its brackets, of its lines, or past a mark."""
+    openings = _openings(seen) if _OPENS.search(seen) else {}
+    heads: list[_Head] = []
+    for kind, (header, _) in enumerate(_NAMES):
+        matches = list(header.finditer(text))
+        times = Counter(match.group() for match in matches)
+        # A name that the masking took somewhere breaks the count: then the widest opening stands for all of them.
+        widest = {name: max(lefts, key=len) for (k, name), lefts in openings.items() if k == kind}
+        turn: Counter[str] = Counter()
+        for match in matches:
+            name = match.group()
+            lefts = openings.get((kind, name), [])
+            left = lefts[turn[name]] if len(lefts) == times[name] else widest.get(name, "")
+            turn[name] += 1
+            if text.startswith(REDACTED, match.end()) and not _ordinary(name):
+                heads.append(_Head(match.start(), match.end() + len(REDACTED), name, left))
+    heads.sort()
+    opened = {head.end: marks for head in heads if (marks := head.left.rstrip("\\"))}
+    closed = _closings(text, sorted(opened.items()))
+    spans: list[tuple[int, int, str]] = []
+    pos = 0
+    for head in heads:
+        if head.start < pos:
+            continue
+        stop = _rest_end(text, head, closed.get(head.end, -1))
+        if stop > head.end:
+            spans.append((head.end, stop, ""))
+            pos = stop
+    return spans
+
+
+def _flag_spans(text: str) -> list[tuple[int, int, str]]:
+    """Find the word, or the quoted text, after a flag with a secret name."""
+    spans: list[tuple[int, int, str]] = []
+    pos = 0
+    for match in _SECRET_FLAG.finditer(text):
+        at = match.end()
+        if match.start() < pos or _NO_FLAG_VALUE.match(text, at):
+            continue
+        quoted = _quoted_value(text, at)
+        end = quoted[1] if quoted else at
+        if (not quoted or text[end : end + 1].isalnum()) and (word := _FLAG_VALUE.match(text, end)):
+            end = word.end()
+        if end > at:
+            spans.append((at, end, REDACTED))
+            pos = end
+    return spans
+
+
+def _cookie_spans(text: str) -> list[tuple[int, int, str]]:
+    """Find the value of a cookie; after ``Cookie:`` it is a list of pairs."""
+    matches = [match for match in _COOKIE.finditer(text) if not _NO_COOKIE.match(text, match.end())]
+    opened = [(m.end() + 1, text[m.end()]) for m in matches if text[m.end() : m.end() + 1] in _CLOSERS]
+    closed = _closings(text, opened)
+    spans: list[tuple[int, int, str]] = []
+    pos = 0
+    for match in matches:
+        at = match.end()
+        if match.start() < pos:
+            continue
+        if text[at : at + 1] in _CLOSERS:
+            end = closed.get(at + 1) or _first_line_end(text, at)
+        elif quoted := _quoted_value(text, prefix.end() if (prefix := _PREFIX.match(text, at)) else at):
+            end = quoted[1]
+        elif word := _COOKIE_VALUE.match(text, at):
+            end = word.end()
+            if match.group().rstrip().endswith(":") or "=" in word.group():
+                end = _COOKIE_PAIRS.match(text, end).end()  # pyright: ignore[reportOptionalMemberAccess] - matches empty
+        else:
+            continue
+        spans.append((at, end, REDACTED))
+        pos = end
+    return spans
+
+
+def _mask_auth_keys(text: str) -> str:
+    """Mask the value of ``authKey``, in any spelling."""
+    return _extend_values(_mask_assignments(text, _AUTH_HEADER, _CONNECTION), _AUTH_HEADER, _CONNECTION)
+
+
+def _last_stage(seen: str, text: str, cut: int) -> tuple[str, int]:
+    """Take more away from ``text``, which every rule above has masked, and return where ``cut`` falls in the result.
+
+    ``seen`` is the text before the masking: it tells what the masked text no longer shows, and nothing comes from it.
+    Following ``cut`` keeps out of sight what lies past the limit, however much shorter the text gets.
+    """
+    if _AUTH_SIGN.search(text):
+        until = len(_mask_auth_keys(text[:cut]))
+        text = _mask_auth_keys(text)
+        cut = min(until, len(text))
+    text, cut = _hide(text, _key_spans(seen, text), cut)
+    text, cut = _hide(text, _rest_spans(seen, text), cut)
+    text, cut = _hide(text, _flag_spans(text), cut)
+    return _hide(text, _cookie_spans(text), cut)
+
+
 def redact_text(text: str, secrets: Iterable[str] = (), limit: int = MAX_TEXT) -> str:
     """Mask secret-looking assignments, tokens, credentials in URLs, ``Row(...)`` and literal ``secrets``; bound the length."""
     out = text
@@ -477,14 +816,18 @@ def redact_text(text: str, secrets: Iterable[str] = (), limit: int = MAX_TEXT) -
     window = max(limit, _MAX_SCAN)
     cut = len(out) > window
     out = out[:window]
+    seen = out
     out = _mask_url_credentials(_mask_assignments(_BEARER.sub(rf"\1 {REDACTED}", out)))
     for pattern, replacement in _PATTERNS:
         out = pattern.sub(replacement, out)
     out = _URL_TOKEN.sub(REDACTED, out)  # after ``Row(...)``, whose closing parenthesis a userinfo could hold
     out = _mask_assignments(out, _MORE_HEADER, _MORE_CONNECTION)
     out = _widened(out)
+    most = max(limit - 1, 0)
+    cut = cut or len(out) > limit
+    out, end = _last_stage(seen, out, min(most, len(out)) if cut else len(out))
     if cut or len(out) > limit:
-        out = out[: max(limit - 1, 0)] + "…"
+        out = out[: min(end, most)] + "…"
     return out
 
 
