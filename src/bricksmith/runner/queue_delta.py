@@ -19,6 +19,7 @@ import re
 import time
 from typing import TYPE_CHECKING, Any, Protocol
 
+from bricksmith._conflict import is_conflict
 from bricksmith.errors import ConfigError
 from bricksmith.runner.queue import (
     CLAIMED,
@@ -60,10 +61,6 @@ _CASTS = {"lease_until": "DOUBLE", "claims": "INT", "reclaims": "INT", "suspect"
 _IDENT = r"`?[A-Za-z_][A-Za-z0-9_]*`?"
 _TABLE = re.compile(rf"^{_IDENT}\.{_IDENT}\.{_IDENT}$")
 _PATH = re.compile(r"^delta\.`/[^`\s]+`$")
-#: Java packages have ``concurrent`` in their names: ``java.util.concurrent.ExecutionException`` is no conflict.
-_CONFLICT = re.compile(r"(?!(?<=\.)concurrent\.)concurrent|conflict", re.IGNORECASE)
-#: One line of a Java stack trace. Spark's thread pool is in the trace of every failed job, whatever its cause.
-_FRAME = re.compile(r"^\s*at\s.*$", re.MULTILINE)
 #: The longest random wait between two tries of a conflicting update, in seconds; without it the doubling reaches days.
 _LONGEST_BACKOFF = 10.0
 
@@ -88,11 +85,6 @@ class SparkStatements:
         return [row.asDict() for row in self.spark.sql(statement, args=dict(params or {})).collect()]
 
 
-def _conflict(error: BaseException) -> bool:
-    """Tell whether Delta refused the update for a concurrent one, from the error's own words, not its stack trace."""
-    return bool(_CONFLICT.search(_FRAME.sub("", f"{type(error).__name__} {error}")))
-
-
 class DeltaQueueStore:
     """The queue rows in the Delta table ``catalog.schema.table`` or ``delta.`/absolute/path```."""
 
@@ -107,9 +99,9 @@ class DeltaQueueStore:
     ) -> None:
         """Bind the runner and the table; a name that is neither form is refused.
 
-        A conflicting update is retried up to ``retries`` times after a random wait of up to ``backoff`` seconds
-        (doubling, never above 10 seconds); then it raises
-        :class:`~bricksmith.runner.queue.QueueConflictError`. Any other error is raised at once.
+        A conflicting update is retried up to ``retries`` times after a random wait of up to ``backoff`` seconds,
+        doubling and never above 10 seconds; a ``backoff`` above 10 seconds raises that limit to ``backoff``. Then it
+        raises :class:`~bricksmith.runner.queue.QueueConflictError`. Any other error is raised at once.
         """
         name = table.strip()
         if not (_TABLE.match(name) or _PATH.match(name)):
@@ -124,7 +116,7 @@ class DeltaQueueStore:
             try:
                 return self.sql.run(statement, params)
             except Exception as error:
-                if not _conflict(error):
+                if not is_conflict(error):
                     raise
                 if attempt == self._retries:
                     msg = f"queue table {self.table}: update kept conflicting with concurrent writers"
