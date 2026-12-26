@@ -390,12 +390,12 @@ def _launcher_settings(args: argparse.Namespace, plan: Plan, observed: Observati
 
 
 def _simulate(args: argparse.Namespace) -> int:
-    from bricksmith.cli.common import emit  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.cli.common import emit, read_input  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.ops.runlog import DEFAULT_PATH, read_runs  # noqa: PLC0415
     from bricksmith.runner.simulate import Settings, estimates, observe, simulate  # noqa: PLC0415
 
     store = Path(args.log) if args.log else Path(args.project) / DEFAULT_PATH
-    log = read_runs(store)
+    log = read_input(store, read_runs)
     run = log.get(args.run) if args.run else next(iter(log.runs), None)
     if run is None:
         msg = f"no run {args.run} in {store}" if args.run else f"no run recorded in {store}"
@@ -403,7 +403,7 @@ def _simulate(args: argparse.Namespace) -> int:
     if args.elastic is False and (args.ceiling is not None or args.max_workers):
         msg = "--ceiling and --max-workers apply only with --elastic"
         raise UsageError(msg)
-    plan, observed, durations = read_plan(args.plan), observe(run), estimates(log, run.run_id)
+    plan, observed, durations = read_input(args.plan, read_plan), observe(run), estimates(log, run.run_id)
     workers = {name: int(count) for name, count in _per_class(args.workers, "--workers", int).items()}
     launcher = _launcher_settings(args, plan, observed) if args.elastic else None
     if launcher is not None:
@@ -437,7 +437,7 @@ def _simulate(args: argparse.Namespace) -> int:
 
 
 def _engine_routing(args: argparse.Namespace) -> int:
-    from bricksmith.cli.common import emit  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.cli.common import emit, read_input  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.ops.runlog import DEFAULT_PATH, RunLog, read_runs  # noqa: PLC0415
     from bricksmith.runner.ceiling import TaskCeilings  # noqa: PLC0415
     from bricksmith.runner.engine_routing import EngineClass, compare, decide, from_runs  # noqa: PLC0415
@@ -453,7 +453,7 @@ def _engine_routing(args: argparse.Namespace) -> int:
         msg = f"{out} already exists: the proposal file is never overwritten"
         raise UsageError(msg)
     store = Path(args.log) if args.log else Path(args.project) / DEFAULT_PATH
-    log = read_runs(store)
+    log = read_input(store, read_runs)
     slices = {args.standard_run, args.accelerated_run}
     ceilings = TaskCeilings.from_history(history_from_runs(RunLog([r for r in log.runs if r.run_id not in slices])))
     measurements, skipped = from_runs(log, args.standard_run, args.accelerated_run, ceilings)
@@ -473,7 +473,7 @@ def _engine_routing(args: argparse.Namespace) -> int:
         if run is None:
             msg = f"no run {args.run} in {store}"
             raise UsageError(msg)
-        plan, observed = read_plan(args.plan), observe(run)
+        plan, observed = read_input(args.plan, read_plan), observe(run)
         startups = measured_startup(plan, observed)
         classes = {
             name: ClassPolicy(

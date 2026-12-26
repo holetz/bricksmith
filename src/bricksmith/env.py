@@ -129,9 +129,24 @@ class UnreadableConfigError(ConfigError):
     """The Databricks configuration file of this machine could not be read, so no profile of it is known."""
 
 
+def _config_path(raw: str) -> Path:
+    """Expand ``~`` in the configured path; a home that does not exist is told by the user, never by the path."""
+    try:
+        return Path(raw).expanduser()
+    except RuntimeError:
+        user = Path(raw).parts[0].removeprefix("~")
+        if not user:
+            msg = "no home directory is known for DATABRICKS_CONFIG_FILE: set HOME or give a full path"
+        elif ":" in user:  # no user name holds one: this is some other text, which may carry a secret
+            msg = "DATABRICKS_CONFIG_FILE starts with ~ and what follows names no user of this machine"
+        else:
+            msg = f"DATABRICKS_CONFIG_FILE names the home directory of user {user!r}, which was not found"
+        raise UnreadableConfigError(msg) from None
+
+
 def require_profile_defined(profile: str, environ: Mapping[str, str]) -> None:
     """Fail when ``profile`` is absent from the external config file; never fall back to ``DEFAULT``."""
-    path = Path(environ.get("DATABRICKS_CONFIG_FILE") or "~/.databrickscfg").expanduser()
+    path = _config_path(environ.get("DATABRICKS_CONFIG_FILE") or "~/.databrickscfg")
     parser = configparser.ConfigParser(default_section="__none__", interpolation=None)
     try:
         parser.read(path, encoding="utf-8")

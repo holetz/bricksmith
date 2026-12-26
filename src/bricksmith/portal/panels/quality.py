@@ -155,9 +155,11 @@ class Quality(Panel):
     def summary(self, ctx: PortalContext) -> Summary:
         """Critical when evidence fails; attention for stale, missing, overdue, uncovered or an uncaused delay.
 
-        With none of those, ``unknown`` when a declared file, or a row of the outcomes ledger, could not be read. An
-        outcomes ledger not wholly read also marks the summary ``partial``. Deliveries nobody could measure are named;
-        a project that declares no milestones file for them asked for no measure, so its state stays.
+        With none of those, ``unknown`` when a declared file, or a row of the outcomes ledger, could not be read. The
+        summary is ``partial`` when a row of the ledger could not be read or some evidence reads ``unread``: a ledger
+        that cannot be read at all marks it only when some evidence needs it, which a ``document`` does not. Deliveries
+        nobody could measure are named; a project that declares no milestones file for them asked for no measure, so its
+        state stays.
         """
         decl, rows, bad_rows = self._evaluate(ctx)
         measured, _report, delivered, unmeasured = self._measures(ctx)
