@@ -503,6 +503,12 @@ ops.replay("churn", as_of="2026-02-01")  # alerts rebuilt from stored rows; writ
 `act` appends the row `model-monitoring act` builds, so a decision written through the operations and one written by
 hand are the same row and the next run honors either. `replay` is read-only.
 
+`replay` reads the newest 100,000 results of the model, and all its runs and actions. `read_replay` returns the same
+alerts with what the limit left out: `cut` names the first monitoring period read whole (or, with `partial`, the only
+one read, in part; with `unjudged`, none of what was read comes from a finished run), and in a cut read an alert that
+the older periods could change has an `unseen` list (`start`, `recurrence`, `trend`). The Replay tab says each of these
+in words.
+
 ## The monitoring report
 
 One self-contained report per model shows what a reviewer needs on one page:
