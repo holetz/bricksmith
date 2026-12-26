@@ -38,6 +38,7 @@ from bricksmith.monitor.limits import (
     ABSOLUTE,
     COLORS,
     CONTROL,
+    GREEN,
     INFORMATIONAL,
     INSUFFICIENT_VOLUME,
     NO_RULE,
@@ -1023,6 +1024,44 @@ def alert_rows(
             "closed_period": "", "last_period": r["monitoring_period"], "flagged_periods": 1, "recurrence": False,
         })  # fmt: skip
     return out + _span_alerts(rows, persistence or PersistencePolicy(), created_at)
+
+
+def unseen_history(
+    results: Sequence[Mapping[str, Any]], alerts: Sequence[dict[str, Any]], config: ModelMonitorConfig | None = None
+) -> list[dict[str, Any]]:
+    """Return ``alerts`` replayed from a history whose older periods are missing, each with what it could not see.
+
+    ``results`` are the replayed rows. A persistence or trend alert gets an ``unseen`` list when the periods left out
+    could change it: ``start`` when no run of ``close_after`` green periods comes before its opening, so it may have
+    been open already (with another opening, severity, id and decision); ``recurrence`` when it opened too early to
+    tell whether it is one; ``trend`` for a trend ``config`` fitted again on the periods read.
+    """
+    series: dict[tuple[str, ...], dict[str, Mapping[str, Any]]] = {}
+    for row in results:
+        if row.get("direction"):
+            series.setdefault(_series(row), {})[str(row["monitoring_period"])] = row
+    out: list[dict[str, Any]] = []
+    for alert in alerts:
+        field_name = {PERSISTENCE: "light", TREND: "trend_status"}.get(alert.get("kind", ""))
+        if field_name is None:
+            out.append(alert)
+            continue
+        mine = config is not None and alert["model"] == config.model
+        policy = config.persistence if config is not None and mine else PersistencePolicy()
+        rows = series[_series(alert)]
+        before = [str(rows[p].get(field_name)) for p in sorted(rows) if p < str(alert["opened_period"])]
+        before = [status for status in before if status in (GREEN, YELLOW, RED)]
+        greens = longest = 0
+        for status in before:
+            greens = greens + 1 if status == GREEN else 0
+            longest = max(longest, greens)
+        unseen = [] if longest >= policy.close_after else ["start"]
+        if not alert.get("recurrence") and len(before) < policy.recurrence:
+            unseen.append("recurrence")
+        if field_name == "trend_status" and mine and config is not None and config.trend is not None:
+            unseen.append("trend")
+        out.append({**alert, "unseen": unseen} if unseen else alert)
+    return out
 
 
 def _light_key(row: Mapping[str, Any]) -> tuple[str, ...]:
