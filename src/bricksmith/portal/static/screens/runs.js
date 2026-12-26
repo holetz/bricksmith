@@ -22,11 +22,12 @@ const WORDS = {
 };
 // The fill of a task's bar: the kit's class in the legend, the same token on the canvas.
 const FILL = { succeeded: "fill-ok", failed: "fill-critical", running: "fill-accent", blocked: "fill-attention" };
-const LANE_FILL = { ...FILL, "taken-over": "fill-outline", "claimed-again": "fill-outline", "no-end": "fill-outline" };
+const LANE_FILL = { ...FILL, "taken-over": "fill-outline", "claimed-again": "fill-outline", "given-up": "fill-outline", "no-end": "fill-outline" };
 // The words of the states only a lane has: the end of the task there is not in the log.
 const LANE_WORDS = {
   "taken-over": "taken over by another worker; when it stopped is not recorded",
   "claimed-again": "started again by the same worker; when the first attempt stopped is not recorded",
+  "given-up": "given up by the queue; when its worker stopped is not recorded",
   "no-end": "no end in the log; drawn to the end of the run",
 };
 const INK = { succeeded: "ok", failed: "critical", blocked: "attention" };

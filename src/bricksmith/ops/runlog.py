@@ -58,6 +58,8 @@ FAILED = "failed"
 BLOCKED = "blocked"
 #: The state of a run whose process ended without finishing it, as :func:`reap_runs` closes it.
 ABANDONED = "abandoned"
+#: The state of a stint whose worker was lost: the queue gave the task up, and when the worker stopped is not recorded.
+GIVEN_UP = "given-up"
 _TASK_KINDS = (TASK_STARTED, TASK_RETRY, TASK_FINISHED)
 
 
@@ -263,6 +265,17 @@ def _hold(task: TaskRecord, process: str, time: str, *, afresh: bool) -> None:
         task.stints.append(Stint(process, time))
 
 
+def _release(task: TaskRecord, time: str, *, settled: bool) -> None:
+    """End the last stint of a task that finished.
+
+    A task the queue ``settled`` ran no attempt then: a stint that ended keeps its own end, and an open one is a worker
+    that was lost.
+    """
+    if not task.stints or (settled and task.stints[-1].finished):
+        return
+    task.stints[-1].finished, task.stints[-1].state = time, GIVEN_UP if settled else task.state
+
+
 def _start(task: TaskRecord, data: Mapping[str, Any], fields: Mapping[str, Any], time: str) -> None:
     """Record one attempt of a task: its first start and process, the stint and the attempt's number."""
     if isinstance(fields.get("process"), str):
@@ -334,8 +347,7 @@ def _apply(run: RunRecord, data: Mapping[str, Any]) -> None:
     elif kind == TASK_FINISHED and data.get("task_id"):
         task = _task(run, data)
         task.state, task.finished = str(data.get("state") or "finished"), time
-        if task.stints:
-            task.stints[-1].finished, task.stints[-1].state = time, task.state
+        _release(task, time, settled=bool(fields.get("settled_by")))
         task.count(int(data.get("attempt") or 0))
         task.seconds = data.get("seconds")
         task.error = dict(data["error"]) if data.get("error") else None
@@ -458,6 +470,6 @@ def read_runs(path: Path | str, limit: int | None = None) -> RunLog:
 
 
 __all__ = [
-    "ABANDONED", "DEFAULT_PATH", "DELTA_COLUMNS", "DeltaEvents", "ReapedRun", "RunLog", "RunLogSink", "RunRecord",
-    "StatementRunner", "Stint", "TaskRecord", "parse_runs", "process_identity", "read_runs", "reap_runs",
+    "ABANDONED", "DEFAULT_PATH", "DELTA_COLUMNS", "GIVEN_UP", "DeltaEvents", "ReapedRun", "RunLog", "RunLogSink",
+    "RunRecord", "StatementRunner", "Stint", "TaskRecord", "parse_runs", "process_identity", "read_runs", "reap_runs",
 ]  # fmt: skip
