@@ -213,3 +213,22 @@ def test_the_reply_and_the_summary_count_what_is_left_out_and_quote_no_neighbour
     transcript(home, project / "sub", "placed")
     transcript(home, project / "sub", "silent-too", None)
     assert PANEL.summary(ctx).text == "0 active of 1 sessions · 2 transcripts with no working folder left out"
+
+
+def test_transcripts_of_another_folder_are_said_and_make_no_count_a_floor(tmp_path: Path) -> None:
+    project, home = tmp_path.resolve() / "proj", tmp_path / "home"
+    project.mkdir()
+    before = str(project.parent / "private-before")
+    transcript(home, project, "moved", before)
+    ctx = context(project, home, tmp_path / "none.db")
+    data = PANEL.list(ctx, {})
+    assert (data["sessions"], data["elsewhere"], data["unplaced"], data["skipped"], data["unread"]) == ([], 1, 0, 0, [])
+    summary = PANEL.summary(ctx)
+    assert (summary.state, summary.unset) == ("unknown", True)
+    assert summary.text == "no session yet · 1 transcript of another folder left out"
+    assert "private-before" not in json.dumps(data) + summary.text
+    transcript(home, project, "here")
+    transcript(home, project, "moved-too", before)
+    summary = PANEL.summary(ctx)
+    assert summary.state == "ok"
+    assert summary.text == "0 active of 1 sessions · 2 transcripts of another folder left out"
