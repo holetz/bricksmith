@@ -8,13 +8,16 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bricksmith._jsonl import new_line
+from bricksmith._jsonl import lines, new_line
 from bricksmith.dab.genie_retire import Plan, retire
 from bricksmith.errors import ValidationError
 from bricksmith.mcp.usage import UsageLog
+from bricksmith.monitor.cli import load_rows
 from bricksmith.ops.adapters import FileAdapter
 from bricksmith.ops.events import RUN_STARTED, Event
 from bricksmith.ops.runlog import RunLogSink, read_runs
+from bricksmith.platformkb.model import Record
+from bricksmith.platformkb.store import Store
 from bricksmith.platformkb.triage import Triage, TriageEntry
 from bricksmith.portal.genie.triage import TriageStore, make_row
 from bricksmith.publish.hold import FileNotifier, HoldRecord, notice_for
@@ -150,3 +153,33 @@ def test_what_needs_a_new_line(tmp_path: Path) -> None:
         path.write_bytes(data)
         assert new_line(path) == expected
     assert new_line(tmp_path) == ""
+
+
+#: The three characters that end a line for ``str.splitlines`` and not for a JSON-lines file.
+BREAKS = "a\u2028b\u2029c\x85d"
+
+
+def _record(identifier: str) -> Record:
+    return Record(identifier, "s", BREAKS, "https://example.invalid", "2026-01-01", (), "ga", None, "", "2026-01-01")
+
+
+def test_the_platform_records_with_line_separators_are_read_and_added_to(tmp_path: Path) -> None:
+    Store(tmp_path).append([_record("one")])
+    Store(tmp_path).append([_record("two")])
+    assert [record.title for record in Store(tmp_path).load()] == [BREAKS, BREAKS]
+
+
+def test_a_finding_with_line_separators_in_its_note_is_read(tmp_path: Path) -> None:
+    Triage(tmp_path).append([TriageEntry("r", "i", "ack", BREAKS, "2026-01-01")])
+    assert Triage(tmp_path).load()["r", "i"].note == BREAKS
+
+
+def test_a_run_of_the_ledger_and_a_data_file_keep_line_separators(tmp_path: Path) -> None:
+    ledger = tmp_path / "ledger.jsonl"
+    row = LedgerEntry("r", "a", "b", "ok", summary=BREAKS)
+    ledger.write_text(json.dumps(row.to_dict(), ensure_ascii=False) + "\r\n", encoding="utf-8", newline="")
+    assert JsonlLedgerStore(ledger).entries("r") == [row]
+    data = tmp_path / "data.jsonl"
+    data.write_text(json.dumps({"q": BREAKS}, ensure_ascii=False) + "\n\n", encoding="utf-8")
+    assert load_rows(str(data)) == [{"q": BREAKS}]
+    assert lines(data)[1:] == ["", ""]

@@ -26,3 +26,9 @@ def new_line(path: Path) -> str:
             return "" if handle.read(1) == b"\n" else "\n"
     except OSError:
         return ""
+
+
+def lines(path: Path) -> list[str]:
+    """Return the lines of the UTF-8 file at ``path``, ended by a newline alone: a text holds U+2028 and the like."""
+    with path.open(encoding="utf-8", newline="") as handle:
+        return handle.read().split("\n")

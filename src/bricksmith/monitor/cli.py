@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from bricksmith._jsonl import lines
 from bricksmith.cli.common import context_from_args, emit, global_parent
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError, ValidationError
 from bricksmith.monitor.adapter import MonitorReport, fit_reference, measure, monitor_frames
@@ -42,7 +43,7 @@ def load_rows(path: str) -> list[dict[str, Any]]:
         msg = f"data file not found: {path}"
         raise UsageError(msg)
     if file.suffix == ".jsonl":
-        return [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines() if line.strip()]
+        return [json.loads(line) for line in lines(file) if line.strip()]
     if file.suffix == ".csv":
         with file.open(encoding="utf-8", newline="") as handle:
             return [{k: _scalar(v) for k, v in row.items()} for row in csv.DictReader(handle)]
