@@ -330,19 +330,17 @@ def _view(name: str, tab: str) -> str:
     """Return the shell's view of a detail: the name and the tab joined by ``~`` (not valid in an identifier)."""
     from urllib.parse import quote  # noqa: PLC0415
 
-    return f"{quote(name, safe='')}~{tab}"
+    return f"{quote(name, safe='', errors='replace')}~{tab}"  # a name can hold half a character
 
 
-def renew(ctx: PortalContext, kind: str) -> None:
-    """Drop the caller's cached reads of one monitor in the mounted API, and of the overview, which holds its status.
+def renew(ctx: PortalContext) -> None:
+    """Drop the caller's cached reads of the mounted API for the press in ``ctx``; before it is mounted there are none.
 
-    Another caller's entries stay. Before the API is mounted there is nothing to drop.
+    Both monitoring panels share that cache and the API's record of presses, so one press drops it once.
     """
     app = ctx.extras.get("shared", {}).get("monitoring")
-    if app is None:
-        return
-    mine = (kind, "*")  # "*" is the overview: the status rows of every monitor
-    app.state.workspace.cache.invalidate(lambda k: k.identity == ctx.identity and k.monitor in mine, monitors=mine)
+    if app is not None:
+        app.state.workspace.read_again(ctx.identity, str(ctx.extras.get("press") or ""))
 
 
 def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:

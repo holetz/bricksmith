@@ -43,7 +43,7 @@ class ModelMonitoring(Panel):
 
     def renew(self, ctx: PortalContext) -> None:
         """Drop the caller's cached monitoring reads, so what is read next comes from the warehouse."""
-        monitoring.renew(ctx, KIND)
+        monitoring.renew(ctx)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         """Critical open alerts and limit proposals awaiting approval."""

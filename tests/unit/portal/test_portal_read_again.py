@@ -349,3 +349,7 @@ def test_a_press_on_another_screen_drops_only_the_callers_monitoring_reads(
     assert served("bo") == ["hit"] * 3
     get("ana", elsewhere, "press-1")  # the same press drops nothing twice
     assert served("ana") == ["hit"] * 3
+    # a press whose monitoring read arrives first: the portal's own read of that press throws nothing away
+    assert get("ana", paths[0], "press-2").headers["x-cache"] == "miss"
+    get("ana", elsewhere, "press-2")
+    assert get("ana", paths[0]).headers["x-cache"] == "hit"

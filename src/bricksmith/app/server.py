@@ -257,7 +257,7 @@ class Workspace:
         """Return the status rows of every configured monitor."""
         if self.cache is None:
             return self._overview(self.monitors(request)[0])
-        who = self._reader(request, self.cache)
+        who = self._reader(request)
         key = Key(who.email, "*", "overview")
 
         def probe() -> tuple[str, ...]:
@@ -269,15 +269,24 @@ class Workspace:
     def _overview(monitors: "Mapping[str, Operations]") -> dict[str, Any]:
         return {"monitors": {kind: ops.status() for kind, ops in monitors.items()}}
 
-    def _reader(self, request: "Request", cache: ReadCache) -> Identity:
+    def _reader(self, request: "Request") -> Identity:
         """Authorize a cached read and return its caller, whose cached reads a new "Read again" drops first."""
         who, _token = self.caller(request, "viewer")
-        self._presses.once(
-            who.email,
-            request.headers.get(READ_AGAIN, ""),
-            lambda: cache.invalidate(lambda key: key.identity == who.email, monitors=("*", *MONITORS)),
-        )
+        self.read_again(who.email, request.headers.get(READ_AGAIN, ""))
         return who
+
+    def read_again(self, identity: str, mark: str) -> None:
+        """Drop the cached reads of ``identity``, once per press ``mark``; other callers keep theirs.
+
+        The portal calls it too, when the press arrives on a read of its own: whichever arrives first drops, so what
+        the press has just read is not thrown away.
+        """
+        cache = self.cache
+        if cache is None:
+            return
+        self._presses.once(
+            identity, mark, lambda: cache.invalidate(lambda key: key.identity == identity, monitors=("*", *MONITORS))
+        )
 
     def _cached(self, request: "Request", key: Key, probe: "Callable[[], Any]", compute: "Callable[[], Any]") -> Any:  # noqa: ANN401
         """Answer through the cache and note on the request how it was served."""
@@ -305,7 +314,7 @@ class Workspace:
         """Answer one read from the cache when one is on, else from the operations."""
         if self.cache is None:
             return self._read(self.monitor(request, kind)[0], kind, name, query)
-        who = self._reader(request, self.cache)
+        who = self._reader(request)
         key = Key(who.email, kind, name, query.get("name") or "", tuple(sorted(query.items())))
 
         def probe() -> str:

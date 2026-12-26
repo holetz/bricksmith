@@ -157,10 +157,11 @@ class Portal:
         figures are the exception: Costs keeps them, and a press renews them only on its own screen.
         """
         mark, identity = request.headers.get(READ_AGAIN, ""), ctx.identity
+        pressed = replace(ctx, extras={**ctx.extras, "press": mark[:64]})
         for panel in self.registry.panels:
             if panel_id in ("", panel.id):
                 self._presses.once(
-                    ("renew", identity, panel.id), mark, lambda panel=panel: self.registry.renew([panel], ctx)
+                    ("renew", identity, panel.id), mark, lambda panel=panel: self.registry.renew([panel], pressed)
                 )
 
         def drop() -> None:
