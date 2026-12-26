@@ -249,12 +249,15 @@ class Assistant:
         """Build the provider ``name`` (the only place a provider is built)."""
         if self._make:
             return self._make(name)
+        from bricksmith.ai.base import AISettingError  # noqa: PLC0415
         from bricksmith.ai.config import make_provider  # noqa: PLC0415
 
         try:
             config = self._config().select(name)
             own = "profile" in config.settings
             return make_provider(config, profile=None if own else self.portal.config.profile)
+        except AISettingError as error:
+            raise Refused(400, provider_reason(error)) from None
         except BricksmithError as error:
             raise Refused(400, error.message) from None
 

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import configparser
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.ai.base import AISettingError
 from bricksmith.ai.openai_compat import OpenAICompatibleProvider
 from bricksmith.errors import ConfigError
 
@@ -74,8 +76,22 @@ class DatabricksGatewayProvider(OpenAICompatibleProvider):
         name: str = "databricks",
         config_factory: Callable[[str], Any] = sdk_config,
     ) -> None:
-        """Configure the route; nothing is resolved or sent until the first call."""
-        self.auth = WorkspaceAuth(profile, config_factory=config_factory)
+        """Configure the route; nothing is resolved or sent until the first call.
+
+        A profile the SDK cannot load is an :class:`AISettingError`, so its message stays at the terminal.
+        """
+        setting = f"[ai.providers.{name}] profile"
+
+        def load(chosen: str) -> Any:  # noqa: ANN401 - optional dependency type
+            try:
+                return config_factory(chosen)
+            except (ValueError, OSError, configparser.Error) as error:  # what the SDK raises for a profile or its file
+                raise AISettingError(str(error), setting=setting) from error
+
+        try:
+            self.auth = WorkspaceAuth(profile, config_factory=load)
+        except ConfigError as error:
+            raise AISettingError(error.message, setting=setting) from None
         self.address_key = "endpoint_base" if endpoint_base else "profile"
         super().__init__(
             endpoint_base or "",

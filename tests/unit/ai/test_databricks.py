@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import configparser
 import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -9,6 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bricksmith.ai import AITimeoutError, DatabricksGatewayProvider, Message
+from bricksmith.ai.base import AISettingError
 from bricksmith.ai.databricks import WorkspaceAuth, sdk_config
 from bricksmith.errors import ConfigError, MissingExtraError
 
@@ -109,6 +111,18 @@ def test_sdk_config_without_the_extra_names_it(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(clients, "import_extra", missing)
     with pytest.raises(MissingExtraError, match=r"bricksmith\[ai\]"):
         sdk_config("dev")
+
+
+@pytest.mark.parametrize("base", ["https://gateway.example.test/v1", None])
+@pytest.mark.parametrize("error", [ValueError("no x profile"), OSError("denied"), configparser.Error("no section")])
+def test_a_profile_the_sdk_cannot_load_names_its_key(base: str | None, error: Exception) -> None:
+    def refuse(_profile: str) -> object:
+        raise error
+
+    provider = DatabricksGatewayProvider("x", model="m", endpoint_base=base, config_factory=refuse, name="gw")
+    with pytest.raises(AISettingError, match=str(error)) as refused:
+        provider.complete([Message("user", "hi")])
+    assert refused.value.setting == "[ai.providers.gw] profile"
 
 
 @pytest.mark.parametrize(("base", "key"), [("https://gateway.example.test/v1", "endpoint_base"), (None, "profile")])

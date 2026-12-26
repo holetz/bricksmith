@@ -66,15 +66,23 @@ def _tries(text: str, key: str) -> list[tuple[str, str]]:
 
 
 CHAT = "POST /api/assistant/chat"
+#: A conversation keeps the name of the model that answered; its id stands as ``kept``.
+CHATS = ("GET /api/assistant/conversations", "GET /api/assistant/conversations/kept")
 #: The answer to a save shows the lines around the change to the caller who may save the file.
 SAVE = "POST /api/panels/settings/save"
-GRID = ("quality/grid", "tool quality/grid")
-NAMED = ("index", "api/panels", "tool settings/current")
+GRID = ("GET /api/panels/quality/grid", "tool quality/grid")
+NAMED = ("GET /api/panels", "tool settings/current")
+#: The GET routes with no parameter that answer whatever the settings are.
+ALWAYS = (
+    "/", "/api/health", "/brand.css", "/api/panels", "/api/summary", "/api/inbox", "/api/find", "/api/account",
+    "/api/assistant", "/api/assistant/conversations",
+)  # fmt: skip
+STATIC = ("/static/vendor", "/static/app", "/static")
 #: What a screen shows on purpose. A bare word there looks like any other value, so only what looks like a secret goes.
 SHOWN = {
     "portal.warehouse": NAMED,
     "portal.brand.name": NAMED,
-    **{f"ai.providers.{name}.model": (*NAMED, "api/assistant", CHAT) for name in ("a", "sub", "gw")},
+    **{f"ai.providers.{name}.model": (*NAMED, "GET /api/assistant", CHAT, *CHATS) for name in ("a", "sub", "gw")},
     **{f"portal.quality.{key}": GRID for key in ("ledger", "revisions", "milestones")},
     **{f"portal.quality.evidence.{key}": GRID for key in ("id", "ref", "dataset")},
     **{f"portal.quality.deliveries.{key}": GRID for key in ("period", "milestone", "cause")},
@@ -205,12 +213,14 @@ def test_a_secret_in_a_setting_leaves_the_server_nowhere(
     reads = [(panel.id, read) for panel in portal.registry.panels for read in panel.reads()]
     seen: dict[str, str] = {}
     with TestClient(app, base_url="http://testserver", cookies={COOKIE: TOKEN}) as client:
-        for path in ("", "api/panels", "api/summary", "api/inbox", "api/account", "api/find?q=files", "api/assistant"):
-            answer = client.get(f"/{path}")
-            assert answer.status_code in (200, 503), path  # 503 is a read that says why it failed
-            seen[path or "index"] = answer.text
-        for panel, read in reads:
-            seen[f"{panel}/{read}"] = client.get(f"/api/panels/{panel}/{read}").text
+        client.post("/api/assistant/chat", json={"message": "hi"}, headers=SAME)  # a conversation to read back
+        kept = [item["id"] for item in client.get("/api/assistant/conversations").json()["conversations"]]
+        assert kept or not name.endswith((".model-word", ".model-address"))
+        for path in _gets(app, kept or ["none"]):
+            answer = client.get(path)
+            if path in ALWAYS:
+                assert answer.status_code in (200, 503), path  # 503 is a read that says why it failed
+            seen[f"GET {path}".replace(kept[0] if kept else "none", "kept")] = answer.text
         for method, path in _routes(app):
             seen[f"{method} {path}"] = client.request(method, path, json={}, headers=SAME).text
         portal.local = Identity("bo@example.com", "approver")
@@ -218,10 +228,10 @@ def test_a_secret_in_a_setting_leaves_the_server_nowhere(
     approver = portal.context(Identity("bo@example.com", "approver"))
     for panel, read in reads:
         seen[f"tool {panel}/{read}"] = chat.run_tool({"panel": panel, "read": read}, approver)
-    assert "settings/current" in seen
+    assert "GET /api/panels/settings/current" in seen
     shown = {SAVE}
     if name.endswith("-word"):  # nothing tells it from the value the setting wants
-        shown |= {"settings/current", *SHOWN.get(name.removesuffix("-word"), ())}
+        shown |= {"GET /api/panels/settings/current", *SHOWN.get(name.removesuffix("-word"), ())}
     assert {where for where, said in seen.items() if SECRET in said} <= shown
     assert SECRET not in caplog.text
 
@@ -239,13 +249,34 @@ def _routes(app: Any) -> list[tuple[str, str]]:  # noqa: ANN401
     return found
 
 
+def _gets(app: Any, conversations: list[str]) -> list[str]:  # noqa: ANN401
+    """Return every GET of the portal's own routes, taken from the app, with each parameter filled in.
+
+    What is mounted is checked too: the monitoring API is walked by :func:`_routes` and the others are static files.
+    """
+    panels = app.state.portal.registry.panels
+    filled = {path: [path] for path in (*ALWAYS, "/brand/logo")}
+    filled["/screens/{panel_id}.js"] = [f"/screens/{panel.id}.js" for panel in panels]
+    filled["/api/panels/{panel_id}/{name}"] = [f"/api/panels/{p.id}/{read}" for p in panels for read in p.reads()]
+    filled["/api/assistant/conversations/{conversation_id}"] = [
+        f"/api/assistant/conversations/{found}" for found in conversations
+    ]
+    known = [(route.path, getattr(route, "methods", None)) for route in app.routes]
+    own = {path for path, methods in known if methods and "GET" in methods}
+    assert own == set(filled), "a new GET route: fill it in here"
+    assert {path for path, methods in known if methods is None} == {API_PATH, *STATIC}, "a new mount: walk it"
+    assert {method for _, methods in known for method in methods or ()} <= {"GET", "HEAD", "POST"}, "a new method"
+    return [path for paths in filled.values() for path in paths]
+
+
 def _posts(app: Any) -> list[tuple[str, dict[str, object]]]:  # noqa: ANN401
     """Return every POST of the portal, taken from the app and its panels, each with a body that passes its checks."""
     portal = app.state.portal
     writes = {f"{panel.id}/{name}" for panel in portal.registry.panels for name in panel.writes()}
     assert writes == set(BODIES), "a new write: give it a body in BODIES"
     own = {route.path for route in app.routes if "POST" in (getattr(route, "methods", None) or ())}
-    assert own == {"/api/panels/{panel_id}/{name}", "/api/assistant/chat", "/api/assistant/clear"}
+    asked = {"/api/panels/{panel_id}/{name}", "/api/assistant/chat", "/api/assistant/clear"}
+    assert own == asked, "a new POST route: give it a body here"
     found = [(f"/api/panels/{write}", BODIES[write]) for write in sorted(writes)]
     found += [("/api/assistant/chat", {"message": "hi"}), ("/api/assistant/clear", {})]
     targets = {"decision": MONITORING_BODY, "targets": [{"name": "d", "alert_id": "a"}]}
@@ -254,6 +285,29 @@ def _posts(app: Any) -> list[tuple[str, dict[str, object]]]:  # noqa: ANN401
         for method, path in _routes(app)
         if method == "POST"
     ]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "said"),
+    [
+        ("GET", "/api/planted", "a new GET route"),
+        ("GET", "/api/planted/{name}", "a new GET route"),
+        ("POST", "/api/planted", "a new POST route"),
+        ("PUT", "/api/planted", "a new method"),
+        ("mount", "/planted", "a new mount"),
+    ],
+)
+def test_a_planted_route_with_no_case_fails_the_walk(secrets_machine: Path, method: str, path: str, said: str) -> None:
+    app = _portal(secrets_machine, WORKSPACE)
+    assert _gets(app, ["none"])
+    assert _posts(app)
+    if method == "mount":
+        app.mount(path, lambda: None)
+    else:
+        app.add_api_route(path, lambda: None, methods=[method])
+    with pytest.raises(AssertionError, match=said):  # noqa: PT012 - either half of the walk may find it
+        _gets(app, ["none"])
+        _posts(app)
 
 
 #: The routes that ask no workspace, so they answer whatever the profile is.
@@ -352,6 +406,43 @@ def test_a_wrong_setting_of_a_provider_is_told_by_the_provider_and_the_key(
     said += ", or run `bricksmith ai check` to see why"
     assert (asked.status_code, asked.json()["error"]) == (503, said)
     assert json.dumps(said) in chat.text
+
+
+def _ask(project: Path, text: str) -> tuple[str, str]:
+    """Return what *Suggest class* of Genie and the assistant's chat say with ``text`` as the project file."""
+    app = _portal(project, text)
+    app.state.portal.local = Identity("bo@example.com", "approver")
+    with TestClient(app, base_url="http://testserver", cookies={COOKIE: TOKEN}) as client:
+        asked = client.post("/api/panels/genie/suggest", json=BODIES["genie/suggest"], headers=SAME)
+        chat = client.post("/api/assistant/chat", json={"message": "hi"}, headers=SAME)
+    assert asked.status_code == 503
+    return asked.json()["error"], chat.text
+
+
+WRONG_PROFILE = (
+    "the AI provider cannot start (AISettingError); check [ai.providers.gw] profile, "
+    "or run `bricksmith ai check` to see why"
+)
+
+
+@pytest.mark.parametrize("base", ["", 'endpoint_base = "http://x"\n'])
+@pytest.mark.parametrize("value", [SECRET, ADDRESS])
+def test_a_wrong_profile_of_a_databricks_provider_is_told_by_the_provider_and_the_key(
+    secrets_machine: Path, caplog: pytest.LogCaptureFixture, value: str, base: str
+) -> None:
+    pytest.importorskip("databricks.sdk.core")  # the real SDK reads the profile
+    caplog.set_level(logging.INFO)
+    suggest, chat = _ask(secrets_machine, WORKSPACE + _set(GATEWAY, "profile", json.dumps(value)) + base)
+    assert suggest == WRONG_PROFILE
+    assert json.dumps(WRONG_PROFILE) in chat
+    assert not [said for said in (suggest, chat, caplog.text) if SECRET in said or str(secrets_machine.parent) in said]
+
+
+@pytest.mark.parametrize("value", ["DEFAULT", " "])
+def test_a_profile_never_used_is_told_by_the_provider_and_the_key(secrets_machine: Path, value: str) -> None:
+    suggest, chat = _ask(secrets_machine, WORKSPACE + _set(GATEWAY, "profile", json.dumps(value)))
+    assert suggest == WRONG_PROFILE
+    assert json.dumps(WRONG_PROFILE) in chat
 
 
 def test_a_provider_that_does_not_answer_is_told_by_the_provider_and_the_key(
