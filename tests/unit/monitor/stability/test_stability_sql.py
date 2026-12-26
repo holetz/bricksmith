@@ -185,7 +185,29 @@ def test_the_timeout_also_bounds_the_reading_of_the_chunks() -> None:
     )  # fmt: skip
     with pytest.raises(MonitorError, match=r"s1 timed out after 100 s and was cancelled"):
         runner.run("SELECT 1")
-    assert api.asked == [("s1", 1), ("s1", 2)] and api.cancelled == ["s1"]
+    assert api.asked == [("s1", 1)] and api.cancelled == ["s1"]  # the clock moves at each look
+
+
+@pytest.mark.parametrize(("seconds", "read"), [(99.0, True), (100.0, False)])
+def test_a_slow_last_chunk_does_not_pass_the_timeout(seconds: float, read: bool) -> None:  # noqa: FBT001 - a case
+    now = [0.0]
+
+    class Slow(_Chunks):
+        def get_statement_result_chunk_n(self, statement_id: str, chunk_index: int) -> SimpleNamespace:
+            now[0] += seconds
+            return super().get_statement_result_chunk_n(statement_id, chunk_index)
+
+    api = Slow([["orders", "2025-01"]], [["orders", "2025-02"]])
+    runner = SqlRunner(
+        SimpleNamespace(statement_execution=api), "wh1", parameter=lambda n, v: (n, v),
+        timeout_seconds=100, clock=lambda: now[0],
+    )  # fmt: skip
+    if read:
+        assert len(runner.run("SELECT 1")) == 2 and not api.cancelled
+        return
+    with pytest.raises(MonitorError, match=r"s1 timed out after 100 s and was cancelled"):
+        runner.run("SELECT 1")
+    assert api.cancelled == ["s1"]
 
 
 def test_a_blank_warehouse_and_an_unsafe_parameter_name_are_refused() -> None:

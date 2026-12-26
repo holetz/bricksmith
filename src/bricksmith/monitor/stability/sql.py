@@ -130,6 +130,7 @@ class SqlRunner:
                 # The type only: callers read "not found" in a message as a table that does not exist yet.
                 msg = f"{name}: chunk {position} of its result could not be read ({type(error).__name__})"
                 raise MonitorError(msg) from error
+            self._check_deadline(response.statement_id, started)  # a slow last chunk has no next one to check before
             rows.extend(getattr(chunk, "data_array", None) or [])
             chunks += 1
         for what, read, total in (
