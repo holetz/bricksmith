@@ -15,6 +15,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.portal.config import profile_state
+from bricksmith.portal.jobsource import job_link
 from bricksmith.portal.panel import WrongSetting
 from bricksmith.portal.registry import Broken
 
@@ -34,7 +35,7 @@ def _specs(value: Any) -> dict[str, Any]:  # noqa: ANN401 - what Tasks kept
 
 
 def _jobs(value: Any) -> dict[str, Any]:  # noqa: ANN401 - what Jobs kept
-    items = [{"id": job["job_id"], "name": job["name"]} for job in value["jobs"]]
+    items = [{"id": job["job_id"], "name": job["name"], "href": job_link(job["job_id"])} for job in value["jobs"]]
     return {"items": items, "cap": value["cap"] if value["capped"] else 0}
 
 

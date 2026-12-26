@@ -31,7 +31,7 @@ from bricksmith.runner.execute import run_plan
 from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.portal.browser.harness import serve
 from tests.unit.portal.test_portal_costs import DAILY, FakeSql
-from tests.unit.portal.test_portal_jobsource import NOW, job, run
+from tests.unit.portal.test_portal_jobsource import NOW, NS, job, run
 from tests.unit.portal.test_portal_jobsource import Jobs as FakeJobs
 from tests.unit.portal.test_portal_runplan import (
     FULL,
@@ -422,6 +422,128 @@ def test_a_capped_job_list_leaves_no_count_looking_exact(
     expect(page.page.locator("[data-test=jobs-table]")).to_contain_text("No listed job matches this filter.")
     page.shot("jobs-capped")
     assert page.console == []
+
+
+@pytest.mark.parametrize(
+    "queue", [{"queue": NS(enabled=True)}, {"queue": NS(enabled=False)}, {}, {"queue": NS(enabled=None)}],
+    ids=["on", "off", "no-queue", "no-enabled"],
+)  # fmt: skip
+def test_the_screen_says_when_a_timeout_would_settle_a_job_and_reads_it_whole_with_one(
+    page: Page, jobs_runs_served: Portal, queue: dict[str, object]
+) -> None:
+    settings = jobs_runs_served.fake.jobs[0].settings
+    vars(settings).update(queue, max_concurrent_runs=3)
+    off = getattr(queue.get("queue"), "enabled", None) is False
+    oldest = 24 + (0 if off else 48) + 1.1  # hours: just past the window, the wait in the queue and an hour's timeout
+    runs = [run(900 - n, 1, "TERMINATED", "SUCCESS", n * 0.1) for n in range(99)]
+    jobs_runs_served.fake.runs[1] = [*runs, run(700, 1, "TERMINATED", "SUCCESS", oldest)]
+    page.sign_in("#/jobs")
+    said = page.page.locator("[data-test=partial]")
+    expect(said).to_contain_text(
+        "A short enough timeout would settle it for Daily load, with none declared.", use_inner_text=True
+    )
+    page.shot("jobs-timeout-would-settle")
+    settings.timeout_seconds = 3600
+    page.page.locator("[data-test=refresh]").click()
+    expect(said).to_have_count(0)
+    expect(page.page.locator("[data-test=jobs-table]")).to_be_visible()
+    assert page.console == []
+
+
+def test_the_address_names_the_job_and_a_pick_writes_it(page: Page) -> None:
+    page.sign_in("#/jobs/2")  # not the job that failed, which the bare address chooses
+    detail = page.page.locator("[data-test=detail]")
+    expect(detail).to_have_attribute("data-detail", "2")
+    expect(page.page.locator("[data-test=no-such-job]")).to_have_count(0)
+    page.shot("jobs-addressed")
+    row = page.page.locator("[data-test=jobs-table] [data-job='1'] .row-pick")
+    row.click()
+    expect(detail).to_have_attribute("data-detail", "1")
+    expect(page.page).to_have_url(re.compile(r"#/jobs/1$"))
+    expect(row).to_be_focused()  # a pick does not take the person to the top of the screen
+    page.page.goto(f"{page.portal.url}/#/jobs/2")
+    expect(detail).to_have_attribute("data-detail", "2")
+    page.page.locator("[data-test=filter] [data-value=failed]").click()  # job 2 has not failed: its name is let go
+    expect(detail).to_have_attribute("data-detail", "1")
+    expect(page.page).to_have_url(re.compile(r"#/jobs$"))
+    page.page.goto(f"{page.portal.url}/#/jobs")
+    assert page.console == []
+
+
+@pytest.mark.parametrize(
+    ("part", "named"),
+    [
+        ("999", "Job 999"),
+        ("0001", "Job 0001"),
+        ("1" * 20, "Job " + "1" * 20),
+        ("1" * 400, "The job named in this address"),
+        ("-1", "The job named in this address"),
+        ("%3Cimg%20src%3Dx%3E", "The job named in this address"),
+        ("%E0%A4%A", "The job named in this address"),
+        ("%", "The job named in this address"),
+        ("%ED%A0%80", "The job named in this address"),
+    ],
+    ids=["unknown", "leading-zeros", "twenty-digits", "huge", "negative", "markup", "cut-escape", "percent", "half"],
+)
+def test_an_address_that_names_no_listed_job_says_so_and_chooses_none(page: Page, part: str, named: str) -> None:
+    page.sign_in(f"#/jobs/{part}")
+    said = page.page.locator("[data-test=no-such-job]")
+    expect(said).to_have_text(f"{named} is not in the list of jobs that was read. No job is selected.")
+    expect(page.page.locator("[data-test=detail]")).to_have_count(0)
+    expect(page.page.locator("[data-test=run-selected]")).to_have_count(0)
+    expect(page.page.locator("[data-test=jobs-table] [data-job]")).to_have_count(2)
+    if part in ("999", "%E0%A4%A"):
+        page.shot("jobs-no-such-job")
+    assert page.console == []
+
+
+def test_an_id_past_what_a_page_counts_exactly_is_the_job_it_names(page: Page, jobs_runs_served: Portal) -> None:
+    fake = jobs_runs_served.fake
+    near, far = 2**53, 2**53 + 1  # the same number to a page
+    fake.jobs = [job(near, "Bed near", "demo"), job(far, "Bed far", "demo")]
+    fake.runs = {near: [], far: []}
+    page.sign_in(f"#/jobs/{far}")
+    expect(page.page.locator("[data-test=detail] h2")).to_have_text("Bed far")
+    assert page.console == []
+
+
+def test_a_job_that_is_not_among_the_first_listed_is_not_said_to_be_gone(
+    page: Page, jobs_runs_served: Portal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("bricksmith.portal.panels.jobs.bundle_name", lambda _project: None)
+    fake = jobs_runs_served.fake
+    fake.jobs = [job(n, f"Bed {n:02}", None) for n in range(1, 60)]
+    fake.runs = {n: [] for n in range(1, 60)}
+    page.sign_in("#/jobs/55")
+    expect(page.page.locator("[data-test=no-such-job]")).to_have_text(
+        "Job 55 is not among the first 50 jobs listed. No job is selected."
+    )
+    assert page.console == []
+
+
+@pytest.mark.parametrize("part", ["1", "999"])
+def test_an_address_under_a_read_that_failed_or_found_nothing_claims_only_what_was_read(
+    page: Page, jobs_runs_served: Portal, part: str
+) -> None:
+    fake, listed = jobs_runs_served.fake, jobs_runs_served.fake.list
+
+    def refused(**_: object) -> None:
+        msg = "not today"
+        raise RuntimeError(msg)
+
+    fake.list = refused  # pyright: ignore[reportAttributeAccessIssue]
+    page.sign_in(f"#/jobs/{part}")
+    said = page.page.locator("[data-test=no-such-job]")
+    expect(page.page.locator("[data-test=screen]")).to_contain_text("RuntimeError")
+    expect(said).to_have_count(0)  # nothing was read: the job is not said to be missing
+    fake.list, fake.jobs = listed, []
+    page.page.locator("[data-test=refresh]").click()
+    expect(page.page.locator("[data-test=no-jobs]")).to_be_visible()
+    expect(said).to_contain_text(f"Job {part} is not in the list of jobs that was read.")
+    fake.list = refused  # pyright: ignore[reportAttributeAccessIssue]
+    page.page.locator("[data-test=refresh]").click()
+    expect(page.page.locator("[data-test=jobs]")).to_contain_text("out of date")
+    expect(said).to_contain_text(f"Job {part} is not in the list of jobs that was read.")
 
 
 def test_a_job_with_no_run_kept_does_not_claim_it_never_ran(page: Page, jobs_runs_served: Portal) -> None:

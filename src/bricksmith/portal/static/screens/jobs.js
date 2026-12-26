@@ -3,7 +3,7 @@
 // Every run state is written as a word with a symbol; colour only repeats it.
 import {
   html, useResource, ResourceView, useState, useEffect, useRef, api, PageHead, Card, Split, Table, Chips, Facts,
-  CodeBlock, Dialog, Notice, Behind, askedTick, atLeast, plural, stylesheet,
+  CodeBlock, Dialog, Notice, Behind, askedTick, atLeast, plural, pickView, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/jobs.css");
@@ -218,10 +218,18 @@ function Partial({ data }) {
     data.capped ? `only the first ${data.cap} jobs are listed` : "",
     data.uncovered.length ? `more may have ended behind the newest ${data.runs_read} runs of ${data.uncovered.join(", ")}` : "",
   ].filter(Boolean).join("; ");
-  return html`<p class="notice" role="status" data-test="partial">${`Not every run of the last 24 h was read: ${why}. A count is a floor, and a count of none is left out.`}</p>`;
+  const settle = data.settle.length ? ` A short enough timeout would settle it for ${data.settle.join(", ")}, with none declared.` : "";
+  return html`<p class="notice" role="status" data-test="partial">${`Not every run of the last 24 h was read: ${why}. A count is a floor, and a count of none is left out.${settle}`}</p>`;
 }
 
-function Jobs({ data, filter, setFilter, job, pick, rows, runNow, repair, runAs, stored }) {
+// The address names a job that is not in the list: it says so and no job is chosen. Only digits are repeated.
+function NoSuchJob({ data, view }) {
+  const named = /^[0-9]{1,20}$/.test(view) ? `Job ${view}` : "The job named in this address";
+  const where = data.capped ? `among the first ${data.cap} jobs listed` : "in the list of jobs that was read";
+  return html`<p class="notice" role="status" data-test="no-such-job">${`${named} is not ${where}. No job is selected.`}</p>`;
+}
+
+function Jobs({ data, view, filter, setFilter, job, pick, rows, runNow, repair, runAs, stored }) {
   const failing = new Set(data.failures.map((f) => f.job_id));
   const columns = [
     { key: "name", label: "Job", className: "col-job", render: (j) => html`${j.name}<span class="sub">job ${j.job_id} · ${taskCount(j.tasks)}</span>` },
@@ -231,11 +239,13 @@ function Jobs({ data, filter, setFilter, job, pick, rows, runNow, repair, runAs,
     { key: "next", label: "Next run", render: (j) => html`<span data-test="next-run"><${Stamp} text=${nextRun(j.schedule)} /></span>` },
     { key: "compute", label: "Compute", className: "col-compute", render: (j) => compute(j, { short: true }) },
   ];
-  if (!data.jobs.length) return html`<${Card}><p class="note" data-test="no-jobs">No job found for this bundle.</p><//>`;
+  const missing = view && !data.jobs.some((j) => j.key === view) ? html`<${NoSuchJob} data=${data} view=${view} />` : null;
+  if (!data.jobs.length) return html`${missing}<${Card}><p class="note" data-test="no-jobs">No job found for this bundle.</p><//>`;
   const floor = (id) => (id === "failed" ? data.partial : data.capped);
   const none = filter === "failed" && data.partial ? "No failure among the runs that were read."
     : `No ${data.capped ? "listed " : ""}job matches this filter.`;
   return html`
+    ${missing}
     <${Partial} data=${data} />
     <${Chips} label="Filter jobs" data-test="filter" value=${filter} onPick=${setFilter}
       options=${FILTERS.map(([id, text, keep]) => [id, text, atLeast(data.jobs.filter((j) => keep(j, failing)).length, floor(id)) ?? undefined])} />
@@ -245,7 +255,7 @@ function Jobs({ data, filter, setFilter, job, pick, rows, runNow, repair, runAs,
         <${Table} data-test="jobs-table" caption="Jobs" columns=${columns} rows=${rows} rowKey=${(j) => j.job_id}
           selected=${job && job.job_id} onPick=${pick} empty=${none}
           rowProps=${(j) => ({ "data-job": j.job_id })}
-          foot="Recent runs, oldest first: a bar's height is the duration, colour is the state, a ring is a run with no duration." />
+          foot="Recent runs, oldest first: a bar's height is the duration, colour is the state, a ring is a run with no duration. Among the failures of the last 24 h, an older run repaired later is not covered." />
       <//>
     <//>`;
 }
@@ -263,7 +273,6 @@ export default function JobsScreen({ panel, view, tick }) {
   const [ask, setAsk] = useState(null);
   const [outcome, setOutcome] = useState(null);
   const [filter, setFilter] = useState("all");
-  const [picked, setPicked] = useState(null);
   const portal = useResource("/api/panels", 0); // read once: the mode never changes while the portal runs
   // A read-only portal refuses every write, so it offers no button; until the answer arrives none is shown either.
   const writes = new Set(portal.data && !portal.data.read_only ? panel.writes || [] : []);
@@ -284,8 +293,16 @@ export default function JobsScreen({ panel, view, tick }) {
   const failing = new Set(data ? data.failures.map((f) => f.job_id) : []);
   const keep = FILTERS.find(([id]) => id === filter)[2];
   const rows = data ? data.jobs.filter((j) => keep(j, failing)) : [];
-  // The chosen row, else the first with a failure of the last day, else the first.
-  const job = rows.find((j) => j.job_id === picked) || rows.find((j) => failing.has(j.job_id)) || rows[0];
+  // The job the address names, or none when it is not listed; with no name, the first with a failure of the last day,
+  // else the first.
+  const job = view ? data && data.jobs.find((j) => j.key === view) : rows.find((j) => failing.has(j.job_id)) || rows[0];
+  const pick = (id) => pickView(panel.id, data.jobs.find((j) => j.job_id === id).key);
+  // A filter that leaves the named job out lets go of its name, so the detail follows the list.
+  const choose = (next) => {
+    const kept = FILTERS.find(([id]) => id === next)[2];
+    if (view && job && !kept(job, failing)) pickView(panel.id, "");
+    setFilter(next);
+  };
 
   // Asked for when a job is opened and on a person's "Read again", never by the periodic refresh.
   const runAs = useResource(job ? `${base}/job?job_id=${job.job_id}` : null, askedTick());
@@ -300,8 +317,8 @@ export default function JobsScreen({ panel, view, tick }) {
         onClick=${() => runNow(job)}>Run selected job</button>` : null} />
     <${Notice} notice=${outcome} onClose=${() => setOutcome(null)} />
     <${Behind} resources=${[jobs, runAs, kept]} />
-    <${ResourceView} resource=${jobs}>${(found) => html`<${Jobs} data=${found} filter=${filter} setFilter=${setFilter}
-      job=${job} pick=${setPicked} rows=${rows} runNow=${runNow} repair=${repair} runAs=${runAs} stored=${stored} />`}<//>
+    <${ResourceView} resource=${jobs}>${(found) => html`<${Jobs} data=${found} view=${view} filter=${filter} setFilter=${choose}
+      job=${job} pick=${pick} rows=${rows} runNow=${runNow} repair=${repair} runAs=${runAs} stored=${stored} />`}<//>
     ${ask ? html`<${Confirm} ask=${ask} done=${done} key=${ask.path + JSON.stringify(ask.body)} />` : null}
   </div>`;
 }

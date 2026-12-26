@@ -368,7 +368,7 @@ number), the jobs and the monitored datasets, at most eight of each with a count
 portal already holds for you: the last answers of Tasks, Jobs and Stability, asked from `GET /api/find` when the
 palette opens and filtered in the page, so typing reads nothing. A kind that was not read, could not be read, is not set
 up, has a wrong setting, is cut (only the first jobs) or is older than a failed read says so under the list, with a link
-to its screen; *Nothing matches* stands alone only when every kind was read whole. A job result opens the Jobs screen.
+to its screen; *Nothing matches* stands alone only when every kind was read whole. A job result opens that job on the Jobs screen.
 
 The **account button** shows your initials and, when opened, your name (or your login, when the portal knows no name),
 the CLI profile and how the portal reads, from `GET /api/account`, which answers about the caller only. Under a

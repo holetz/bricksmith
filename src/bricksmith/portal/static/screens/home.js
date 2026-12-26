@@ -207,7 +207,7 @@ function NextRuns({ held }) {
   const { next, cap } = held.part;
   const size = ({ count, partial }) => (count ? `${atLeast(plural(count, "task"), partial)}` : "");
   return html`${next.runs.length ? html`<ul class="next" data-test="next">${next.runs.map((run) => { const at = new Date(run.at); return html`<li key=${run.job + run.at}>
-      <span class="row-text"><a class="title" href="#/jobs">${run.job}</a>
+      <span class="row-text"><a class="title" href=${run.href}>${run.job}</a>
         <span class="context">${[inZone(at, run.timezone), run.compute, size(run.tasks)].filter(Boolean).join(" · ")}</span></span>
       <time class="when" datetime=${run.at}>${told(at, { today: "today " })}</time></li>`; })}</ul>` : html`<${Empty} text=${noneNext(held.part)} />`}
     <${Notes} data-test="next-notes" items=${[

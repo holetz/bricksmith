@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 from bricksmith.errors import ValidationError
-from bricksmith.portal.jobsource import next_fire
+from bricksmith.portal.jobsource import job_link, next_fire
 from bricksmith.portal.panel import Panel, Partial, Summary, heaviest
 
 if TYPE_CHECKING:
@@ -67,7 +67,7 @@ class Home(Panel):
         return {
             "next": self._next(found["jobs"]), "cap": found["cap"] if found["capped"] else 0,
             "since": recent["since"], "floors": recent["floors"],
-            **_events(recent["runs"], lambda run: (run["job"], "#/jobs")),
+            **_events(recent["runs"], lambda run: (run["job"], job_link(run.get("job_id")))),
         }  # fmt: skip
 
     def _next(self, jobs: list[dict[str, Any]]) -> dict[str, Any]:
@@ -85,7 +85,8 @@ class Home(Panel):
                 unknown += 1
                 continue
             found.append({
-                "job": job["name"], "at": at.isoformat(timespec="seconds"), "timezone": schedule["timezone"],
+                "job": job["name"], "href": job_link(job["job_id"]), "timezone": schedule["timezone"],
+                "at": at.isoformat(timespec="seconds"),
                 "tasks": job["tasks"], "compute": job["compute"]["kind"],
             })  # fmt: skip
         found.sort(key=lambda run: (run["at"], run["job"].lower()))
