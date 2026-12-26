@@ -167,19 +167,19 @@ def _unread(provider: FakeProvider, *models: str) -> None:
     provider.history = history  # type: ignore[method-assign]
 
 
-def test_a_model_whose_history_cannot_be_read_is_named_and_waits(tmp_path: Path) -> None:
+def test_a_model_whose_history_cannot_be_read_is_named_and_not_counted(tmp_path: Path) -> None:
     provider = FakeProvider()
     bi, ctx = panel(FakeWorkspace(), provider), context(tmp_path, {"semantic": SEMANTIC})
     _unread(provider, "m2")
     summary = bi.summary(ctx)
-    assert (summary.state, summary.waiting) == ("unknown", 1)
+    assert (summary.state, summary.waiting) == ("unknown", 0)
     assert "2 semantic models (0 failed, 1 could not be read: Costs)" in summary.text
     [item] = bi.inbox(ctx)
     assert (item.id, item.state, item.href) == ("unread:m2", "unknown", "#/bi/models")
     assert item.title == "Costs: refresh history could not be read"
     _unread(provider, "m1")  # a failure that is known keeps its state
     known = bi.summary(ctx)
-    assert (known.state, known.waiting, known.partial) == ("attention", 2, True)
+    assert (known.state, known.waiting, known.partial) == ("attention", 1, True)
     assert "(1 failed, 1 could not be read: Sales)" in known.text
 
 

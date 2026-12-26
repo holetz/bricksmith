@@ -34,6 +34,9 @@ STATES = ("ok", "unknown", "running", "attention", "critical")
 SECTIONS = ("overview", "work", "development", "engineering", "data", "bi", "ai", "mlops", "support")
 _WEIGHT = {state: weight for weight, state in enumerate(STATES)}
 
+#: The ``kind`` of an :class:`InboxItem` that says something was not read; nobody can act on it.
+NOT_READ = "unread"
+
 type Read = Callable[["PortalContext", Mapping[str, str]], Any]
 type Run = Callable[["PortalContext", Mapping[str, Any]], Any]
 
@@ -50,7 +53,10 @@ def weight(state: str) -> int:
 
 @dataclass(frozen=True)
 class Summary:
-    """One panel's state: the word, how many items wait for a person, one line of text and where it came from."""
+    """One panel's state: the word, how many items wait for a person, one line of text and where it came from.
+
+    ``waiting`` counts what a person can act on: a notice about something not read (:data:`NOT_READ`) is not one.
+    """
 
     state: str
     waiting: int = 0
@@ -82,6 +88,9 @@ class Summary:
 @dataclass(frozen=True)
 class InboxItem:
     """One thing waiting for a person: its panel, a stable id, a title, the state and where the shell opens it.
+
+    One whose ``kind`` is :data:`NOT_READ` is instead a notice that something was not read: it is listed, marked as
+    not read, and out of every count of what waits.
 
     ``role`` is the least access role able to act on it (``viewer``, ``operator`` or ``approver``) and ``action`` the
     primary action the home screen offers, ``{"label", "write", "body"}`` naming one of the panel's writes; both are

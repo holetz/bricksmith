@@ -147,7 +147,7 @@ def test_summary_and_inbox_name_failed_runs_and_stuck_tasks(portal_runs_project:
     early = _at(0.5)
     assert early.read_run(_ctx(portal_runs_project), {})["stuck"] == []
     summary = early.summary(_ctx(portal_runs_project))
-    assert (summary.state, summary.waiting) == ("attention", 2)  # the failure, and the file nobody could read
+    assert (summary.state, summary.waiting) == ("attention", 1)  # the failure; the file nobody could read is a notice
     assert summary.partial
     assert summary.text == "latest r3: running · 1 of 2 tasks ran · 1 trace file could not be read"
     late = _at(3)
@@ -202,7 +202,7 @@ def test_a_line_that_could_not_be_read_never_leaves_the_panel_ok(tmp_path: Path)
     sink.path.parent.mkdir(parents=True)
     sink.path.write_text("not an event\n", encoding="utf-8")
     summary = _at(1).summary(ctx)
-    assert (summary.state, summary.waiting) == ("unknown", 1)
+    assert (summary.state, summary.waiting) == ("unknown", 0)
     assert summary.text == "no run could be read: 1 run log line could not be read"
     _short(sink, "good", START, "succeeded")
     summary = _at(1).summary(ctx)

@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import AuthConflictError, ConfigError, MissingExtraError, PlatformAuthError, ValidationError
 from bricksmith.portal.config import wrong_profile
-from bricksmith.portal.panel import InboxItem, Summary, WrongSetting
+from bricksmith.portal.panel import NOT_READ, InboxItem, Summary, WrongSetting
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -266,13 +266,13 @@ def waiting(ctx: PortalContext, kind: str, panel: str) -> list[InboxItem]:
         # The kind of error only: its text can quote the statement, an address or a setting.
         LOG.warning("panel %s: the alerts could not be read (%s)", panel, type(error).__name__)
         title = f"{NAME[kind]}: alerts could not be read: {read_failure(error)}"
-        items.append(InboxItem(panel, "unread:alerts", title, "unknown", f"#/{panel}", "", "unread"))
+        items.append(InboxItem(panel, "unread:alerts", title, "unknown", f"#/{panel}", "", NOT_READ))
     try:
         items.extend(_proposals(ctx, kind, panel))
     except Exception as error:  # noqa: BLE001 - the same, and the same words: the text of the error stays out
         LOG.warning("panel %s: the limit proposals could not be read (%s)", panel, type(error).__name__)
         title = f"{NAME[kind]}: limit proposals could not be read: {read_failure(error)}"
-        items.append(InboxItem(panel, "unread:proposals", title, "unknown", f"#/{panel}", "", "unread"))
+        items.append(InboxItem(panel, "unread:proposals", title, "unknown", f"#/{panel}", "", NOT_READ))
     return items
 
 
@@ -342,7 +342,7 @@ def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
     yellow = sum(r["state"] == "attention" for r in rows)
     proposals = sum(i.kind == "proposal" for i in items)
     alerts = sum(i.kind == "alert" for i in items)
-    missing = {i.id for i in items if i.kind == "unread"}
+    missing = {i.id for i in items if i.kind == NOT_READ}
     unread = bool(missing)
     uncounted = sum(_uncounted(r) for r in rows)
     unjudged = sum(r["state"] == "unknown" and str(r["status"] or "").lower() != GREEN for r in rows)
@@ -356,7 +356,7 @@ def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
     text += f", {proposals} proposal{'' if proposals == 1 else 's'} waiting" if proposals else ""
     text += ", alerts not read" if "unread:alerts" in missing else ""
     text += ", limit proposals not read" if "unread:proposals" in missing else ""
-    return Summary(state, len(items), text, source, partial=unread)
+    return Summary(state, sum(i.kind != NOT_READ for i in items), text, source, partial=unread)
 
 
 def _health(rows: list[dict[str, Any]], shown: list[dict[str, Any]], items: list[InboxItem]) -> dict[str, Any]:
