@@ -87,11 +87,18 @@ class SettingsOperations:
     def read(self, monitor: str | None = None, entity: str | None = None, *, limit: int = _LIMIT) -> SeriesRead:
         """Return the newest rows, oldest first, with their first ``created_at`` when older ones were left out.
 
+        Every row up to the bound is returned, whatever its instant; ``partial`` says the first instant has more rows.
         This is the history. What is in effect or waits is asked by :meth:`in_force` and :meth:`open_proposals`: a row
         that decides either may be older than every row here.
         """
         where = {k: v for k, v in (("monitor", monitor), ("entity", entity)) if v}
-        return self._newest(self.table, [f"`{c}` = :{c}" for c in where], where, limit)
+        most = min(limit, _LIMIT)
+        rows = self._select(self.table, [f"`{c}` = :{c}" for c in where], where, most + 1)
+        kept = rows[:most][::-1]
+        if len(rows) <= most:
+            return SeriesRead(kept)
+        since = str(kept[0]["created_at"])
+        return SeriesRead(kept, since, partial=rows[most]["created_at"] == kept[0]["created_at"])
 
     def in_force(self, monitor: str, entity: str, on: str) -> SeriesRead:
         """Return the row in effect on the date ``on`` of each parameter of one entity, however old, oldest first.

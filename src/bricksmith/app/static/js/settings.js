@@ -4,10 +4,12 @@ import { html, useState } from "./lib.js";
 import { Block, SettingsCut, Stale, Table, ok, pending } from "./ui.js";
 import { api } from "./api.js";
 import { ago, label, show, words } from "./format.js";
-import { AMONG_READ, Body, Compare, Direction, EditorFields, valuesOf, bodyOf, fieldOf, goneKeys, KEYED } from "./settings-form.js";
+import { AMONG_READ, Compare, Direction, EditorFields, valuesOf, bodyOf, fieldOf, fromJson, goneKeys, parseValue, writtenOver, KEYED, Side } from "./settings-form.js";
 import { Preview } from "./settings-preview.js";
 
-const FRESH = { kind: "", key: "", edits: {}, advanced: false, raw: "", base: null, reason: "", effective_from: "" };
+// `edits` are the fields the person changed, `written` what they changed in the JSON (kept while the id is typed), `raw`
+// the text of the JSON once they typed in it (else it follows the fields) and `from` what the form had filled it with.
+const FRESH = { kind: "", key: "", edits: {}, written: [], advanced: false, raw: null, from: null, reason: "", effective_from: "" };
 
 function Card({ row, current, cut, mine, decide, error }) {
   const [reason, setReason] = useState("");
@@ -51,25 +53,19 @@ export function SettingsTab({ kind, name, resource, reload, onError, series, the
   const keyed = Boolean(KEYED[form.kind]);
   const key = keyed ? form.key.trim() : "";
   const current = settings ? settings.effective.find((r) => r.kind === form.kind && (r.key || "") === key) || null : null;
-  const base = form.base || (current && current.body); // what was typed as JSON, else the value in effect
+  const base = writtenOver(current ? current.body : undefined, form.written);
   const values = { ...valuesOf(form.kind, base), ...form.edits };
-  const built = () => bodyOf(form.kind, key, values, base);
-  const proposed = () => (form.advanced ? JSON.parse(form.raw) : built());
+  const built = () => bodyOf(form.kind, key, form.edits, base);
+  const raw = form.raw ?? JSON.stringify(built(), null, 2);
+  const proposed = () => (form.advanced ? parseValue(raw) : built());
   const gone = () => {
     try { return goneKeys(form.kind, proposed()); } catch { return []; } // half-typed JSON names no key yet
   };
 
   const change = (patch) => {
-    const next = { ...form, ...patch };
-    if ("kind" in patch || "key" in patch) next.base = null;
-    if (patch.advanced === true) next.raw = JSON.stringify(built(), null, 2);
-    if (patch.advanced === false) {
-      try {
-        const typed = JSON.parse(form.raw);
-        next.edits = valuesOf(form.kind, typed);
-        next.base = typed && typeof typed === "object" ? typed : null; // its keys without a field stay in the proposal
-      } catch { /* the raw text is not JSON: keep the fields */ }
-    }
+    let next = { ...form, ...patch };
+    if ("raw" in patch && patch.raw !== null && form.raw === null) next.from = built();
+    if (patch.advanced === false && form.raw !== null) next = { ...next, ...fromJson(form.kind, form), raw: null };
     setState(next);
     setErrors({});
   };
@@ -136,7 +132,7 @@ export function SettingsTab({ kind, name, resource, reload, onError, series, the
           : html`<div class="empty" data-test="settings-pending">${ok(resource) ? `No proposal waits${settings.pending_cut ? AMONG_READ : ""}.` : "The proposals could not be read."}</div>`}</${Block}>
       <${Block} title="Change a parameter">
         <form class="form editor" onSubmit=${submit} data-test="settings-form">
-          <${EditorFields} kinds=${settings.kinds} state=${form} change=${change} current=${current} cut=${cut} gone=${gone()} errors=${errors} values=${values}
+          <${EditorFields} kinds=${settings.kinds} state=${form} change=${change} current=${current} cut=${cut} gone=${gone()} errors=${errors} values=${values} raw=${raw}
             keys=${settings.effective.filter((r) => r.kind === form.kind && r.key).map((r) => r.key)} />
           <label class="field"><span>${label("effective_from")}</span><input name="effective_from" type="date" value=${form.effective_from}
             onInput=${(e) => change({ effective_from: e.target.value })} /></label>
@@ -152,7 +148,7 @@ export function SettingsTab({ kind, name, resource, reload, onError, series, the
       <${HistoryCut} cut=${settings.history_cut} />
       ${settings.history.length ? html`<ol class="entries" data-test="settings-history">${settings.history.map((row) => html`<li>
         <div class="tags"><strong>${row.kind}${row.key ? " · " + row.key : ""}</strong><time class="subtle end" datetime=${row.created_at} title=${row.created_at}>${show("created_at", row.created_at)}</time></div>
-        <code><${Body} value=${row.body} against=${row.body} /></code>
+        <code><${Side} kind=${row.kind} value=${row.body} against=${row.body} /></code>
         <span class="reason">${words(row.state)} by ${row.author}: ${row.reason}</span></li>`)}</ol>`
         : html`<div class="empty" data-test="settings-history">${ok(resource) ? "No change yet." : "The history could not be read."}</div>`}</${Block}></aside></div>
     <${Block} title="In effect" flush=${true}><${Table} columns=${["kind", "key", "body", "effective_from", "state", "author"]} rows=${settings.effective}
