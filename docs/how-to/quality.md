@@ -269,7 +269,7 @@ a delivery is the [local day](#days-and-rows-that-cannot-be-read) of its milesto
 output of `bricksmith milestone status --json`; a file that holds neither is an error naming its path, and
 `milestone_entries(path)` also returns how many entries could not be read. On the Quality screen every delivery then reads
 *not measured*, with the reason, because a missing entry would look like a missed deadline. An outcomes ledger that cannot
-be parsed makes its evidence *unread*, which is neither a pass nor a gap.
+be parsed makes the evidence it holds (every kind but `document`) *unread*, which is neither a pass nor a gap.
 
 ## Days and rows that cannot be read
 
@@ -284,7 +284,10 @@ instant or left out. Of two rows of one `ref` on the same day, the one further d
 read when it is not such a table, has no `ref`, has another `status`, or has an `at` that is neither a date nor an
 instant. Such rows are counted: the Quality summary says how many and the grid says it beside the ledger file.
 
-The evidence whose `ref` such a row names reads `unread` (not known), whatever its other rows say, because that row may
-be its newest outcome; when the last outcome that was read is a failure, the reason says so. It is not counted as a gap
-and no spec is offered for it. A row with no `ref` belongs to no evidence: it is only counted, and keeps the summary
-from `ok`. In code, `ledger_probe(declaration, project).unreadable` is the count.
+A row that cannot be read may be the newest outcome of the `ref` it names. When the newest outcome that was read is a
+failure, the evidence stays `failing`: the reason also says how many rows for it could not be read, it is a gap, the
+summary is `critical` and a spec can be opened for it. Otherwise (a pass, a stale pass, or no outcome that could be
+read) it reads `unread` (not known): neither proven nor stale is known, it is not counted as a gap and no spec is
+offered for it. A `document` is judged by its file alone, whatever the ledger holds. A row with no `ref` belongs to no
+evidence: it is only counted, and keeps the summary from `ok`. In code,
+`ledger_probe(declaration, project).unreadable` is the count.

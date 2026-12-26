@@ -48,12 +48,42 @@ def test_a_requirement_with_an_unreadable_row_is_not_known(tmp_path: Path, row: 
     assert found.source == "ledger.json"
 
 
-def test_a_failure_that_was_read_is_still_said_in_the_reason(tmp_path: Path) -> None:
-    found, unreadable = judged(tmp_path, [{"ref": "r", "status": "fail"}, *UNREADABLE[:2]])
-    assert (found.state, unreadable) == (dims.UNREAD, 2)
+@pytest.mark.parametrize("row", UNREADABLE)
+@pytest.mark.parametrize("place", ["before", "after"])
+def test_a_failure_that_was_read_stays_failing_and_says_what_was_not(tmp_path: Path, row: object, place: str) -> None:
+    failed = {"ref": "r", "status": "fail", "at": "2026-12-03"}
+    found, unreadable = judged(tmp_path, [row, failed] if place == "before" else [failed, row])
+    assert (found.state, found.gap, found.overdue, unreadable) == (dims.FAILING, True, True, 1)
+    assert found.observed == dt.date(2026, 12, 3)
     assert found.reason == (
-        "2 rows of the outcomes ledger for it could not be read; the last outcome that was read is a failure"
+        "the last outcome that was read is a failure; "
+        "1 row of the outcomes ledger for it could not be read; deadline 2026-12-01 passed"
     )
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [{"ref": "r", "status": "fail", "at": "2026-12-01"}, PASSED],
+        [PASSED, {"ref": "r", "status": "fail", "at": "2026-12-01"}],
+    ],
+)
+def test_an_older_failure_behind_a_newer_pass_is_not_known(tmp_path: Path, rows: list[object]) -> None:
+    found, _ = judged(tmp_path, [*rows, UNREADABLE[0]])
+    assert (found.state, found.gap) == (dims.UNREAD, False)
+
+
+def test_a_stale_pass_with_an_unreadable_row_is_not_known(tmp_path: Path) -> None:
+    (tmp_path / "ledger.json").write_text(json.dumps([{**PASSED, "at": "2026-11-01"}, UNREADABLE[0]]))
+    decl = dims.parse(
+        {
+            "dimensions": ["a"],
+            "evidence": [{"dimension": "a", "kind": "freshness", "ref": "r", "max_age_days": 2}],
+            "ledger": "ledger.json",
+        }
+    )
+    found = dims.evaluate(decl, dims.ledger_probe(decl, tmp_path), TODAY)[0].evidence[0]
+    assert (found.state, found.observed) == (dims.UNREAD, None)
 
 
 @pytest.mark.parametrize("row", NAMELESS)

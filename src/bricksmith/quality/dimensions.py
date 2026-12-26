@@ -5,8 +5,9 @@ serves each one and optional per-dataset ``deadlines``. :func:`parse` validates 
 one :class:`Observation` per evidence through an injected ``observe`` function and answers the state of each evidence
 (``proven``, ``failing``, ``stale``, ``missing`` or ``unread``) and of each dimension (its heaviest evidence state, or
 ``uncovered`` when nothing serves it). :func:`ledger_probe` is the default probe: a JSON ledger of outcomes, plus the
-existence of a file for a ``document``. A ledger row that cannot be read is counted, and the evidence whose ``ref``
-it names is ``unread``.
+existence of a file for a ``document``, which is judged by that file alone, whatever the ledger holds. A ledger row
+that cannot be read is counted. The other evidence whose ``ref`` it names stays ``failing`` when the newest outcome that
+was read is a failure, and is ``unread`` otherwise.
 """
 
 # ruff: noqa: EM101, EM102, TRY003 - configuration errors carry their own specific messages
@@ -74,7 +75,7 @@ class Observation:
     status: str
     at: dt.date | None = None
     source: str = ""
-    note: str = ""  #: why an ``unread`` outcome is unread, when the probe knows more than that it was
+    note: str = ""  #: what else the probe knows: why an ``unread`` outcome is unread, or what a ``fail`` left unread
 
 
 @dataclass(frozen=True)
@@ -207,7 +208,12 @@ def _judge(item: Evidence, seen: Observation | None, today: dt.date, deadlines: 
     elif seen.status == UNREAD:
         state, reason = UNREAD, seen.note or "the outcomes ledger could not be read"
     elif seen.status == FAIL:
-        state, reason = FAILING, "the last outcome is a failure"
+        state = FAILING
+        reason = (
+            f"the last outcome that was read is a failure; {seen.note}"
+            if seen.note
+            else "the last outcome is a failure"
+        )
     elif seen.status != PASS:
         state, reason = MISSING, f"unreadable outcome {seen.status!r}"
     elif item.max_age_days is not None and (seen.at is None or (today - seen.at).days > item.max_age_days):
@@ -251,8 +257,9 @@ def _read_ledger(path: Path) -> tuple[dict[str, Observation], int]:
     """Return the ledger's last outcome per ``ref`` and how many of its rows cannot be read.
 
     A row is read when it has a ``ref``, a ``status`` of ``pass`` or ``fail`` and, if it has an ``at``, a date or an
-    instant there. A ``ref`` with a row that cannot be read is ``unread``: that row may be its newest outcome. A file
-    that cannot be read as a JSON list has no outcomes and no rows.
+    instant there. A row of a ``ref`` that cannot be read may be its newest outcome: a failure that was read is kept,
+    with a note of those rows, and anything else (a pass, or no outcome) becomes ``unread``. A file that cannot be read
+    as a JSON list has no outcomes and no rows.
     """
     try:
         rows = json.loads(path.read_text(encoding="utf-8"))
@@ -280,9 +287,11 @@ def _read_ledger(path: Path) -> tuple[dict[str, Observation], int]:
             found[ref] = Observation(status, at, path.name)
     for ref, count in bad.items():
         note = f"{count} {'row' if count == 1 else 'rows'} of the outcomes ledger for it could not be read"
-        if ref in found and found[ref].status == FAIL:
-            note += "; the last outcome that was read is a failure"
-        found[ref] = Observation(UNREAD, source=path.name, note=note)
+        previous = found.get(ref)
+        if previous is not None and previous.status == FAIL:
+            found[ref] = Observation(FAIL, previous.at, path.name, note)
+        else:
+            found[ref] = Observation(UNREAD, source=path.name, note=note)
     return found, unreadable
 
 

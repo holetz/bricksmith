@@ -396,3 +396,40 @@ def test_an_outcomes_ledger_that_cannot_be_read_counts_no_rows(tmp_path: Path) -
 
 def test_an_outcomes_ledger_read_whole_is_not_partial(tmp_path: Path) -> None:
     assert not panel().summary(context(project(tmp_path))).partial
+
+
+BAD = {"ref": "no_nulls", "status": "fail", "at": "SECRET-date"}
+
+
+@pytest.mark.parametrize(
+    ("rows", "state", "cell"),
+    [
+        ([{"ref": "no_nulls", "status": "fail", "at": "2026-12-04"}, BAD], "critical", "failing"),
+        (
+            [{"ref": "no_nulls", "status": "fail", "at": "2026-12-01"}, {"ref": "no_nulls", "status": "pass",
+             "at": "2026-12-04"}, BAD],
+            "unknown",
+            "unread",
+        ),
+        ([{"ref": "no_nulls", "status": "pass", "at": "2026-11-01"}, BAD], "unknown", "unread"),
+        ([BAD], "unknown", "unread"),
+    ],
+    ids=["failure", "failure-then-pass", "stale-pass", "only-bad"],
+)  # fmt: skip
+def test_the_summary_for_a_requirement_with_an_unreadable_row(
+    tmp_path: Path, rows: list[dict[str, Any]], state: str, cell: str
+) -> None:
+    evidence = {"id": "c1", "dimension": "completeness", "kind": "check", "ref": "no_nulls", "max_age_days": 2}
+    ctx = context(project(tmp_path, rows), declaration(dimensions=["completeness"], evidence=[evidence]))
+    summary = panel().summary(ctx)
+    assert (summary.state, summary.partial) == (state, True)
+    assert "1 row of the outcomes ledger could not be read" in summary.text
+    assert ("at least 1 evidence gaps" in summary.text) == (cell == "failing")
+    assert panel().grid(ctx, {})["dimensions"][0]["evidence"][0]["state"] == cell
+
+
+def test_a_gap_spec_opens_for_a_failure_beside_an_unreadable_row(tmp_path: Path) -> None:
+    root = project(tmp_path, [{"ref": "no_nulls", "status": "fail", "at": "2026-12-04"}, BAD])
+    work = FakeWork()
+    assert panel(work).gap_spec(context(root), {"evidence": "c1"})["ok"]
+    assert "SECRET" not in repr(vars(work))
