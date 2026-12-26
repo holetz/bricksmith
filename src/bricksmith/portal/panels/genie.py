@@ -14,6 +14,7 @@ Optional ``[portal.genie]``: ``triage_path`` (the log file), ``provider`` (an ``
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -133,6 +134,9 @@ class Genie(Panel):
     ) -> None:
         """Use the given seams (tests); each default is built on first use."""
         self._api, self._work, self._suggest = api, work, suggest
+        #: The profile's client alone: one built from a caller's token is never kept.
+        self._of_profile: GenieApi | None = None
+        self._lock = threading.Lock()
 
     # -- plumbing -----------------------------------------------------------------------
 
@@ -152,10 +156,15 @@ class Genie(Panel):
         return "Genie needs an explicit Databricks profile: set [portal] profile or pass --profile"
 
     def api(self, ctx: PortalContext) -> GenieApi:
-        """Return the Genie API (the SDK adapter on first use, with the caller's token under a Databricks App)."""
-        if self._api is None:
-            self._api = SdkGenie.connect(ctx.config.profile, ctx.token)
-        return self._api
+        """Return the Genie API: over the caller's own token for this request alone, else the profile's, built once."""
+        if self._api is not None:
+            return self._api
+        if ctx.token:  # kept, it would answer the next person with this one's access
+            return SdkGenie.connect(None, ctx.token)
+        with self._lock:
+            if self._of_profile is None:
+                self._of_profile = SdkGenie.connect(ctx.config.profile)
+            return self._of_profile
 
     def work(self, ctx: PortalContext) -> Capture:
         """Return the work source of the project (opened once)."""
