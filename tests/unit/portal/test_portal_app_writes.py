@@ -71,7 +71,7 @@ def _post(client: TestClient, headers: dict[str, str], route: str, body: dict[st
 
 @pytest.mark.parametrize("role", ROLES)
 @pytest.mark.parametrize("name", WRITES)
-def test_the_app_refuses_the_write_before_the_launcher_starts(
+def test_the_tasks_panel_refuses_the_write_in_the_app_before_the_launcher_starts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, role: str
 ) -> None:
     root = _project(tmp_path, monkeypatch)
@@ -128,7 +128,7 @@ def test_the_refusal_says_why_in_fixed_words(tmp_path: Path, monkeypatch: pytest
     assert "bricksmith portal serve" in APP_WRITES
 
 
-def test_the_app_offers_no_write_and_keeps_the_reads(tmp_path: Path) -> None:
+def test_the_tasks_panel_offers_no_write_in_the_app_and_keeps_the_reads(tmp_path: Path) -> None:
     client, headers = _app_tasks(tmp_path)
     [panel] = client.get("/api/panels", headers=headers).json()["panels"]
     assert panel["writes"] == []

@@ -198,7 +198,7 @@ class Tasks(Panel):
         return f"no quenching launcher (.agents/quenching/bin/cq) and no {STORE_BRANCH} store branch in this project"
 
     def describe(self, ctx: PortalContext) -> dict[str, Any]:
-        """Return the declaration; a Databricks App offers no write and no "New task"."""
+        """Return the declaration; in a Databricks App this panel offers no write and no "New task"."""
         found = super().describe(ctx)
         if writes_off(ctx):
             found["writes"] = []

@@ -67,7 +67,7 @@ def app_tasks_url(tmp_path: Path) -> Iterator[str]:
     thread.join(timeout=10)
 
 
-def test_the_app_screens_offer_no_write_and_say_why(browser: Any, app_tasks_url: str, tmp_path: Path) -> None:  # noqa: ANN401
+def test_the_tasks_screens_in_the_app_say_why(browser: Any, app_tasks_url: str, tmp_path: Path) -> None:  # noqa: ANN401
     context = new_context(browser)
     context.set_extra_http_headers({TOKEN_HEADER: "caller-token", EMAIL_HEADER: "bo@example.com"})
     shots = Path(os.environ.get("BRICKSMITH_SHOTS") or tmp_path)
