@@ -10,7 +10,8 @@ refreshed in the background, by one refresh at a time; reads that arrive while i
 concurrent misses of one key, are coalesced (single flight): one caller probes or computes and the others wait for
 the same value, or the same exception, so a page's parallel reads of one entity pay one probe and one computation
 each. A write drops exactly the keys it can change (:meth:`ReadCache.invalidate`) and forgets the probed version of
-their monitor, so the next read looks again.
+their monitor, so the next read looks again. It also ends the reach of what was on its way for them: a later read never
+joins a read or a probe that began before, and what those bring, like a refresh, is given to who waited and not kept.
 
 Pure: no web framework and no client; the app wires the probe and the computation.
 """
@@ -135,8 +136,10 @@ class ReadCache:
         self._clock, self._spawn = clock, spawn
         self._entries: OrderedDict[Key, _Entry] = OrderedDict()
         self._versions: dict[tuple[str, str], tuple[Hashable, float]] = {}
-        self._refreshing: set[Key] = set()
-        self._flights: dict[Hashable, _Flight] = {}
+        #: The background refresh of each key, by a token of its own: one that lost its place here stores nothing.
+        self._refreshing: dict[Key, object] = {}
+        #: What is on its way, by ``("probe", identity, monitor)`` or ``("read", key)``; one that left keeps nothing.
+        self._flights: dict[tuple[Any, ...], _Flight] = {}
         self._lock = threading.Lock()
         self.metrics = Metrics()
 
@@ -157,10 +160,12 @@ class ReadCache:
             found = probe()  # outside the lock: a probe is a warehouse round trip
             with self._lock:
                 self.metrics.probes += 1
-                self._versions[identity, monitor] = (found, self._clock())
             return found
 
-        return self._single(("probe", identity, monitor), look)
+        def land(found: Hashable) -> None:
+            self._versions[identity, monitor] = (found, self._clock())
+
+        return self._single(("probe", identity, monitor), look, land)
 
     def get(
         self,
@@ -174,9 +179,29 @@ class ReadCache:
         A computed value that ``keep`` refuses is returned and not held, so the next read computes again.
         """
         version = self.version(key.identity, key.monitor, probe)
+        held = self._held(key, version)
+        if held is not None:
+            value, how, token = held
+            if token is not None:  # outside the lock: a refresh stores under it
+                self._spawn(lambda: self._refresh(key, token, version, compute, keep))
+            return value, how
+
+        def build() -> tuple[Any, bool]:
+            value = compute()
+            return value, keep(value)
+
+        def land(built: tuple[Any, bool]) -> None:
+            if built[1]:
+                self._store(key, built[0], version)
+
+        return self._single(("read", key), build, land)[0], MISS
+
+    def _held(self, key: Key, version: Hashable) -> tuple[Any, str, object | None] | None:
+        """Return ``(value, how, token)`` for what may be served at ``version``, or ``None`` for a miss; count it.
+
+        ``token`` is there when the entry is stale and the caller has to start its refresh.
+        """
         now = self._clock()
-        stale: Any = None
-        serve_stale = refresh = False
         with self._lock:
             entry = self._entries.get(key)
             if entry is not None:
@@ -184,30 +209,16 @@ class ReadCache:
                 if entry.version == version and age <= self.max_age:
                     self._entries.move_to_end(key)
                     self.metrics.hits += 1
-                    return entry.value, HIT
+                    return entry.value, HIT, None
                 if entry.version != version and age <= self.stale_seconds:
-                    refresh = key not in self._refreshing
-                    self._refreshing.add(key)
+                    token = None
+                    if key not in self._refreshing:
+                        token = self._refreshing[key] = object()
                     self.metrics.stale += 1
-                    stale, serve_stale = entry.value, True
-                else:
-                    self._entries.pop(key, None)
-            if not serve_stale:
-                self.metrics.misses += 1
-        if serve_stale:
-            if refresh:
-                self._spawn(
-                    lambda: self._refresh(key, version, compute, keep)
-                )  # outside the lock: a refresh stores under it
-            return stale, STALE
-
-        def build() -> Any:  # noqa: ANN401 - the read's value
-            value = compute()
-            if keep(value):
-                self._store(key, value, version)
-            return value
-
-        return self._single(("read", key), build), MISS
+                    return entry.value, STALE, token
+                del self._entries[key]
+            self.metrics.misses += 1
+            return None
 
     def peek(self, key: Key) -> tuple[bool, Any]:
         """Return ``(found, value)`` for what is held under ``key``, whatever its version or age; never computes."""
@@ -215,8 +226,11 @@ class ReadCache:
             entry = self._entries.get(key)
             return (False, None) if entry is None else (True, entry.value)
 
-    def _single(self, flight_key: Hashable, work: Callable[[], Any]) -> Any:  # noqa: ANN401 - the work's value
-        """Run ``work`` once per ``flight_key`` at a time: concurrent callers wait for its value or its exception."""
+    def _single[T](self, flight_key: tuple[Any, ...], work: Callable[[], T], land: Callable[[T], None]) -> T:
+        """Run ``work`` once per ``flight_key`` at a time: concurrent callers wait for its value or its exception.
+
+        ``land`` keeps the value, under the lock, unless :meth:`invalidate` took the flight off the table meanwhile.
+        """
         with self._lock:
             flight = self._flights.get(flight_key)
             leader = flight is None
@@ -228,49 +242,66 @@ class ReadCache:
                 raise flight.error
             return flight.value
         try:
-            flight.value = work()
+            value = flight.value = work()
         except BaseException as error:
             flight.error = error
             raise
         finally:
             with self._lock:
-                del self._flights[flight_key]
+                if self._flights.get(flight_key) is flight:
+                    del self._flights[flight_key]
+                    if flight.error is None:
+                        land(flight.value)
             flight.done.set()
-        return flight.value
+        return value
 
-    def _refresh(self, key: Key, version: Hashable, compute: Callable[[], Any], keep: Callable[[Any], bool]) -> None:
+    def _refresh(
+        self, key: Key, token: object, version: Hashable, compute: Callable[[], Any], keep: Callable[[Any], bool]
+    ) -> None:
+        """Replace the stale entry of ``key``, or drop it when the refresh failed, while ``token`` is its refresh."""
+        value, kept, failed = None, False, False
         try:
             value = compute()
+            kept = keep(value)
         except Exception:  # noqa: BLE001 - a failed refresh drops the entry; the next read computes and reports
-            with self._lock:
-                self.metrics.refresh_failures += 1
-                self._entries.pop(key, None)
-                self._refreshing.discard(key)
-            return
-        kept = keep(value)
-        if kept:
-            self._store(key, value, version)
+            failed = True
         with self._lock:
-            if not kept:
+            self.metrics.refresh_failures += failed
+            if self._refreshing.get(key) is not token:
+                return
+            del self._refreshing[key]
+            if kept:
+                self._store(key, value, version)
+            else:
                 self._entries.pop(key, None)
-            self._refreshing.discard(key)
 
     def _store(self, key: Key, value: object, version: Hashable) -> None:
-        with self._lock:
-            self._entries[key] = _Entry(value, version, self._clock())
-            self._entries.move_to_end(key)
-            while len(self._entries) > self.max_entries:
-                self._entries.popitem(last=False)
-                self.metrics.evictions += 1
+        """Hold a value; the caller holds the lock."""
+        self._entries[key] = _Entry(value, version, self._clock())
+        self._entries.move_to_end(key)
+        while len(self._entries) > self.max_entries:
+            self._entries.popitem(last=False)
+            self.metrics.evictions += 1
 
     def invalidate(self, match: Callable[[Key], bool], *, monitors: Iterable[str] = ()) -> int:
-        """Drop the keys ``match`` selects (any identity's), forget ``monitors``' probed versions; return the count."""
+        """Drop the keys ``match`` selects (any identity's), forget ``monitors``' probed versions; return the count.
+
+        Their reads, refreshes and probes on their way leave the tables: they answer who waits and nobody after.
+        """
         forgotten = set(monitors)
         with self._lock:
             doomed = [k for k in self._entries if match(k)]
             for key in doomed:
                 del self._entries[key]
-            forgotten |= {k.monitor for k in doomed}
+            reads = [k[1] for k in self._flights if k[0] == "read" and match(k[1])]
+            for key in reads:
+                del self._flights["read", key]
+            refreshes = [k for k in self._refreshing if match(k)]
+            for key in refreshes:
+                del self._refreshing[key]
+            forgotten |= {k.monitor for k in (*doomed, *reads, *refreshes)}
+            for probe in [k for k in self._flights if k[0] == "probe" and k[2] in forgotten]:
+                del self._flights[probe]
             for pair in [p for p in self._versions if p[1] in forgotten]:
                 del self._versions[pair]
             self.metrics.invalidations += len(doomed)
