@@ -5,7 +5,9 @@ serves each one and optional per-dataset ``deadlines``. :func:`parse` validates 
 one :class:`Observation` per evidence through an injected ``observe`` function and answers the state of each evidence
 (``proven``, ``failing``, ``stale``, ``missing`` or ``unread``) and of each dimension (its heaviest evidence state, or
 ``uncovered`` when nothing serves it). :func:`ledger_probe` is the default probe: a JSON ledger of outcomes, plus the
-existence of a file for a ``document``.
+existence of a file for a ``document``, which is judged by that file alone, whatever the ledger holds. A ledger row
+that cannot be read is counted. The other evidence whose ``ref`` it names stays ``failing`` when the newest outcome that
+was read is a failure, and is ``unread`` otherwise.
 """
 
 # ruff: noqa: EM101, EM102, TRY003 - configuration errors carry their own specific messages
@@ -18,6 +20,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import ConfigError
+from bricksmith.quality.days import day_of
+from bricksmith.quality.days import today as local_today
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -27,7 +31,7 @@ PROVEN = "proven"
 FAILING = "failing"
 STALE = "stale"
 MISSING = "missing"
-#: The place where the outcome is recorded could not be read, so nothing is known of the evidence.
+#: The place where the outcome is recorded, or a row of it, could not be read, so nothing is known of the evidence.
 UNREAD = "unread"
 UNCOVERED = "uncovered"
 #: Evidence states, heaviest first; a dimension is as heavy as its heaviest evidence.
@@ -71,6 +75,7 @@ class Observation:
     status: str
     at: dt.date | None = None
     source: str = ""
+    note: str = ""  #: what else the probe knows: why an ``unread`` outcome is unread, or what a ``fail`` left unread
 
 
 @dataclass(frozen=True)
@@ -130,9 +135,9 @@ def _text(row: Mapping[str, Any], key: str, where: str, *, required: bool = True
 
 
 def _date(value: object, where: str) -> dt.date:
-    if isinstance(value, dt.datetime):
-        return value.date()
-    if isinstance(value, dt.date):
+    if isinstance(value, dt.datetime) and (found := day_of(value)) is not None:
+        return found
+    if isinstance(value, dt.date) and not isinstance(value, dt.datetime):
         return value
     try:
         return dt.date.fromisoformat(str(value))
@@ -201,9 +206,14 @@ def _judge(item: Evidence, seen: Observation | None, today: dt.date, deadlines: 
     if seen is None:
         state, reason = MISSING, "no outcome recorded"
     elif seen.status == UNREAD:
-        state, reason = UNREAD, "the outcomes ledger could not be read"
+        state, reason = UNREAD, seen.note or "the outcomes ledger could not be read"
     elif seen.status == FAIL:
-        state, reason = FAILING, "the last outcome is a failure"
+        state = FAILING
+        reason = (
+            f"the last outcome that was read is a failure; {seen.note}"
+            if seen.note
+            else "the last outcome is a failure"
+        )
     elif seen.status != PASS:
         state, reason = MISSING, f"unreadable outcome {seen.status!r}"
     elif item.max_age_days is not None and (seen.at is None or (today - seen.at).days > item.max_age_days):
@@ -221,8 +231,11 @@ def _judge(item: Evidence, seen: Observation | None, today: dt.date, deadlines: 
 def evaluate(
     declaration: Declaration, observe: Callable[[Evidence], Observation | None], today: dt.date | None = None
 ) -> list[DimensionState]:
-    """Return one :class:`DimensionState` per declared dimension, in declaration order."""
-    day = today or dt.datetime.now(dt.UTC).date()
+    """Return one :class:`DimensionState` per declared dimension, in declaration order.
+
+    ``today`` is the day deadlines and ages are judged against; without one it is the local day of this process.
+    """
+    day = today or local_today()
     judged = [_judge(e, observe(e), day, declaration.deadlines) for e in declaration.evidence]
     rows: list[DimensionState] = []
     for name in declaration.dimensions:
@@ -232,52 +245,89 @@ def evaluate(
     return rows
 
 
-def _read_ledger(path: Path) -> dict[str, Observation]:
-    """Return the ledger's last outcome per ``ref``; an unreadable ledger or row yields nothing for it."""
-    try:
-        rows = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    found: dict[str, Observation] = {}
-    for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, dict) or not isinstance(row.get("ref"), str):
-            continue
-        try:
-            at = _date(row["at"], "at") if row.get("at") else None
-        except ConfigError:
-            continue
-        status = row.get("status")
-        if status not in (PASS, FAIL):
-            continue
-        previous = found.get(row["ref"])
-        if previous is None or (at or dt.date.min) >= (previous.at or dt.date.min):
-            found[row["ref"]] = Observation(status, at, path.name)
+def _row_day(value: object) -> dt.date:
+    """Return the day of a ledger row's ``at``, a date or an instant; raise :class:`ValueError` otherwise."""
+    found = day_of(dt.datetime.fromisoformat(str(value)))
+    if found is None:
+        raise ValueError("no calendar day here holds the instant")
     return found
 
 
-def ledger_probe(declaration: Declaration, project: Path) -> Callable[[Evidence], Observation | None]:
+def _read_ledger(path: Path) -> tuple[dict[str, Observation], int]:
+    """Return the ledger's last outcome per ``ref`` and how many of its rows cannot be read.
+
+    A row is read when it has a ``ref``, a ``status`` of ``pass`` or ``fail`` and, if it has an ``at``, a date or an
+    instant there. A row of a ``ref`` that cannot be read may be its newest outcome: a failure that was read is kept,
+    with a note of those rows, and anything else (a pass, or no outcome) becomes ``unread``. A file that cannot be read
+    as a JSON list has no outcomes and no rows.
+    """
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}, 0
+    found: dict[str, Observation] = {}
+    bad: dict[str, int] = {}
+    unreadable = 0
+    for row in rows if isinstance(rows, list) else []:
+        ref = row.get("ref") if isinstance(row, dict) else None
+        if not isinstance(ref, str) or not ref:
+            unreadable += 1
+            continue
+        status, at = row.get("status"), None
+        try:
+            at = None if row.get("at") in (None, "") else _row_day(row["at"])
+        except ValueError:
+            status = None
+        if status not in (PASS, FAIL):
+            unreadable += 1
+            bad[ref] = bad.get(ref, 0) + 1
+            continue
+        previous = found.get(ref)
+        if previous is None or (at or dt.date.min) >= (previous.at or dt.date.min):
+            found[ref] = Observation(status, at, path.name)
+    for ref, count in bad.items():
+        note = f"{count} {'row' if count == 1 else 'rows'} of the outcomes ledger for it could not be read"
+        previous = found.get(ref)
+        if previous is not None and previous.status == FAIL:
+            found[ref] = Observation(FAIL, previous.at, path.name, note)
+        else:
+            found[ref] = Observation(UNREAD, source=path.name, note=note)
+    return found, unreadable
+
+
+@dataclass(frozen=True)
+class LedgerProbe:
+    """The default probe over one reading of the ledger; ``unreadable`` counts its rows that could not be read."""
+
+    root: Path
+    ledger: Mapping[str, Observation]
+    unreadable: int = 0
+
+    def __call__(self, item: Evidence) -> Observation | None:
+        """Return the outcome of ``item``: the ledger's by ``ref``, or the file's existence for a ``document``."""
+        if item.kind != DOCUMENT:
+            return self.ledger.get(item.ref)
+        path = _inside(self.root, item.ref)
+        if path is None or not path.is_file():
+            return None
+        written = dt.datetime.fromtimestamp(path.stat().st_mtime, dt.UTC).astimezone().date()
+        return Observation(PASS, written, item.ref)
+
+
+def _inside(root: Path, ref: str) -> Path | None:
+    path = (root / ref).resolve()
+    return path if path.is_relative_to(root) else None
+
+
+def ledger_probe(declaration: Declaration, project: Path) -> LedgerProbe:
     """Return the default probe: ledger outcomes by ``ref``, and file existence for a ``document``.
 
     The ledger path and a document ``ref`` resolve under ``project`` and never outside it.
     """
     root = project.resolve()
-
-    def inside(ref: str) -> Path | None:
-        path = (root / ref).resolve()
-        return path if path.is_relative_to(root) else None
-
-    ledger_path = inside(declaration.ledger) if declaration.ledger else None
-    ledger = _read_ledger(ledger_path) if ledger_path else {}
-
-    def observe(item: Evidence) -> Observation | None:
-        if item.kind == DOCUMENT:
-            path = inside(item.ref)
-            if path is None or not path.is_file():
-                return None
-            return Observation(PASS, dt.datetime.fromtimestamp(path.stat().st_mtime, dt.UTC).date(), item.ref)
-        return ledger.get(item.ref)
-
-    return observe
+    ledger_path = _inside(root, declaration.ledger) if declaration.ledger else None
+    ledger, unreadable = _read_ledger(ledger_path) if ledger_path else ({}, 0)
+    return LedgerProbe(root, ledger, unreadable)
 
 
 def gap_text(dimension: str, gap: EvidenceState | None) -> tuple[str, str]:
@@ -302,6 +352,6 @@ def gap_text(dimension: str, gap: EvidenceState | None) -> tuple[str, str]:
 
 __all__ = [
     "DOCUMENT", "FAILING", "KINDS", "MISSING", "PROVEN", "STALE", "STATES", "UNCOVERED", "UNREAD",
-    "Declaration", "DimensionState", "Evidence", "EvidenceState", "Observation", "evaluate",
+    "Declaration", "DimensionState", "Evidence", "EvidenceState", "LedgerProbe", "Observation", "evaluate",
     "gap_text", "ledger_probe", "parse",
 ]  # fmt: skip

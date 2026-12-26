@@ -15,6 +15,7 @@ from bricksmith.portal.panel import PortalContext, WrongSetting, check
 from bricksmith.portal.panels.quality import PANEL, Quality
 from bricksmith.portal.registry import BUILTINS, Registry
 from bricksmith.portal.work import WorkConflictError, WorkError
+from tests.fixtures.portal_clock import AHEAD, BEHIND, clock_at
 from tests.unit.portal.test_portal_models import FakeWork
 
 if TYPE_CHECKING:
@@ -332,3 +333,103 @@ def test_evidence_behind_a_ledger_that_cannot_be_parsed_is_unread_and_no_gap(tmp
 def test_an_invalid_delivery_makes_the_panel_unavailable(tmp_path: Path) -> None:
     bad = measured(deliveries=[{"period": "p", "milestone": "m", "deadline": "soon"}])
     assert "deadline must be a YYYY-MM-DD" in (PANEL.available(context(project(tmp_path), bad)) or "")
+
+
+@pytest.mark.parametrize(("zone", "now"), [BEHIND, AHEAD], ids=["behind", "ahead"])
+def test_the_panel_judges_a_deadline_of_today_in_the_local_day(tmp_path: Path, zone: str, now: str) -> None:
+    today = now[:10]
+    table = declaration(
+        deadlines={"sales": today},
+        milestones="milestones.json",
+        deliveries=[{"period": "p", "milestone": "published", "deadline": today}],
+    )
+    root = project(tmp_path)
+    (root / "milestones.json").write_text("[]")
+    with clock_at(tmp_path, zone, now):
+        found = Quality().grid(context(root, table), {})
+    assert found["dimensions"][0]["evidence"][0]["overdue"] is False
+    assert [(d["state"], d["delay_days"]) for d in found["deliveries"]["items"]] == [("pending", 0)]
+
+
+def test_unreadable_ledger_rows_are_said_by_the_summary_and_the_grid_without_their_content(tmp_path: Path) -> None:
+    rows: list[Any] = [
+        {"ref": "no_nulls", "status": "pass", "at": "2026-12-04"},
+        {"ref": "no_nulls", "status": "fail", "at": "SECRET-date"},
+        {"ref": "sales_fresh", "status": "pass", "at": "2026-12-04"},
+        {"status": "SECRET-status"},
+    ]
+    ctx = context(project(tmp_path, rows))
+    summary = panel().summary(ctx)
+    grid = panel().grid(ctx, {})
+    assert summary.state == "attention"  # traceability has no evidence
+    assert (summary.partial, summary.waiting) == (True, 0)
+    assert "; 2 rows of the outcomes ledger could not be read" in summary.text
+    assert "1 evidence not read" in summary.text
+    assert "0 evidence gaps" not in summary.text
+    assert grid["ledger_rows_unread"] == 2
+    assert [e["state"] for d in grid["dimensions"] for e in d["evidence"]] == ["unread", "proven", "proven"]
+    for said in (summary.text, json.dumps(grid)):
+        assert "SECRET" not in said
+        assert str(tmp_path) not in said
+
+
+def test_a_row_that_names_nothing_keeps_the_summary_from_ok(tmp_path: Path) -> None:
+    table = declaration(dimensions=["completeness", "timeliness"])
+    good = [{"ref": ref, "status": "pass", "at": "2026-12-04"} for ref in ("no_nulls", "sales_fresh")]
+    ctx = context(project(tmp_path, [*good, {}]), table)
+    summary = panel().summary(ctx)
+    assert summary.partial
+    assert (summary.state, summary.text) == (
+        "unknown",
+        "2 of 2 dimensions proven: 0 uncovered; 1 row of the outcomes ledger could not be read",
+    )
+
+
+def test_an_outcomes_ledger_that_cannot_be_read_counts_no_rows(tmp_path: Path) -> None:
+    ctx = context(project(tmp_path))
+    (tmp_path / "ledger.json").write_text("{")
+    assert panel().grid(ctx, {})["ledger_rows_unread"] == 0
+    summary = panel().summary(ctx)
+    assert summary.partial
+    assert "rows of the outcomes ledger" not in summary.text
+
+
+def test_an_outcomes_ledger_read_whole_is_not_partial(tmp_path: Path) -> None:
+    assert not panel().summary(context(project(tmp_path))).partial
+
+
+BAD = {"ref": "no_nulls", "status": "fail", "at": "SECRET-date"}
+
+
+@pytest.mark.parametrize(
+    ("rows", "state", "cell"),
+    [
+        ([{"ref": "no_nulls", "status": "fail", "at": "2026-12-04"}, BAD], "critical", "failing"),
+        (
+            [{"ref": "no_nulls", "status": "fail", "at": "2026-12-01"}, {"ref": "no_nulls", "status": "pass",
+             "at": "2026-12-04"}, BAD],
+            "unknown",
+            "unread",
+        ),
+        ([{"ref": "no_nulls", "status": "pass", "at": "2026-11-01"}, BAD], "unknown", "unread"),
+        ([BAD], "unknown", "unread"),
+    ],
+    ids=["failure", "failure-then-pass", "stale-pass", "only-bad"],
+)  # fmt: skip
+def test_the_summary_for_a_requirement_with_an_unreadable_row(
+    tmp_path: Path, rows: list[dict[str, Any]], state: str, cell: str
+) -> None:
+    evidence = {"id": "c1", "dimension": "completeness", "kind": "check", "ref": "no_nulls", "max_age_days": 2}
+    ctx = context(project(tmp_path, rows), declaration(dimensions=["completeness"], evidence=[evidence]))
+    summary = panel().summary(ctx)
+    assert (summary.state, summary.partial) == (state, True)
+    assert "1 row of the outcomes ledger could not be read" in summary.text
+    assert ("at least 1 evidence gaps" in summary.text) == (cell == "failing")
+    assert panel().grid(ctx, {})["dimensions"][0]["evidence"][0]["state"] == cell
+
+
+def test_a_gap_spec_opens_for_a_failure_beside_an_unreadable_row(tmp_path: Path) -> None:
+    root = project(tmp_path, [{"ref": "no_nulls", "status": "fail", "at": "2026-12-04"}, BAD])
+    work = FakeWork()
+    assert panel(work).gap_spec(context(root), {"evidence": "c1"})["ok"]
+    assert "SECRET" not in repr(vars(work))

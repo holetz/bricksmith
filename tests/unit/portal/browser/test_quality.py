@@ -13,10 +13,12 @@ import uvicorn
 from playwright.sync_api import expect
 
 from bricksmith.portal.config import PortalConfig
+from bricksmith.portal.panels.home import PANEL as HOME
 from bricksmith.portal.panels.quality import Quality
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
+from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.portal.browser.harness import TOKEN, Harness
 from tests.unit.portal.test_portal_models import FakeWork
 
@@ -24,7 +26,9 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from tests.fixtures.portal_browser import Page
+    from playwright.sync_api import Browser
+
+    from bricksmith.portal.panel import Panel
 
 TABLE: dict[str, Any] = {
     "dimensions": ["completeness", "timeliness", "traceability"],
@@ -54,19 +58,18 @@ ENTRY = {
 
 
 class Point:
-    name = "quality"
-
-    def __init__(self, panel: Quality) -> None:
+    def __init__(self, panel: Panel) -> None:
+        self.name = panel.id
         self.panel = panel
 
-    def load(self) -> Quality:
+    def load(self) -> Panel:
         return self.panel
 
 
 class QualityHarness(Harness):
     """The portal with only the quality panel, over a synthetic project and an in-memory work source."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *more: Panel) -> None:
         self.work = FakeWork()
         project = self.project = root / "demo-project"
         (project / "docs").mkdir(parents=True)
@@ -76,7 +79,7 @@ class QualityHarness(Harness):
         (project / "milestones.json").write_text(json.dumps([ENTRY]))
         work: Any = self.work
         panel = Quality(lambda _ctx: work, lambda: dt.date(2026, 12, 5))
-        registry = Registry.load(builtins=(), plugins=[Point(panel)])  # type: ignore[arg-type]
+        registry = Registry.load(builtins=(), plugins=[Point(p) for p in (panel, *more)])
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
@@ -216,3 +219,61 @@ def test_a_refresh_that_fails_says_the_figures_are_old(page: Page) -> None:
     page.page.click("[data-test=refresh]")
     expect(page.page.locator("[data-test=behind]")).to_contain_text("may be out of date")
     expect(page.page.locator("[data-test=grid-row]")).to_have_count(3)
+
+
+def test_ledger_rows_that_cannot_be_read_are_named_on_the_grid(page: Page, quality_portal: QualityHarness) -> None:
+    rows = [
+        {"ref": "no_nulls", "status": "pass", "at": "2026-12-04"},
+        {"ref": "no_nulls", "status": "fail", "at": "4 Dec"},
+        {"ref": "sales_fresh", "status": "pass", "at": "2026-12-04"},
+        {"status": "pass"},
+    ]
+    (quality_portal.project / "ledger.json").write_text(json.dumps(rows))
+    page.sign_in("#/quality")
+    expect(page.page.locator("[data-test=ledger-rows-unread]")).to_have_text("2 rows could not be read")
+    expect(page.page.locator("[data-test=grid]")).to_contain_text("ledger.json · 2 rows could not be read")
+    first = page.page.locator("[data-test=grid-row]").first
+    expect(first).to_have_attribute("data-state", "unread")
+    counts = page.page.locator("[data-test=counts]")
+    expect(counts).to_contain_text("every evidence passes in the rows that were read")
+    expect(counts).to_contain_text("at least 1")
+    expect(page.page.locator("[data-test=evidence]").first).to_contain_text(
+        "1 row of the outcomes ledger for it could not be read"
+    )
+    page.shot("quality-ledger-rows-unread")
+    assert page.console == []
+
+
+FAILED_AND_BAD = [
+    {"ref": "no_nulls", "status": "fail", "at": "2026-12-04"},
+    {"ref": "no_nulls", "status": "pass", "at": "5 Dec"},
+    {"ref": "sales_fresh", "status": "pass", "at": "2026-12-04"},
+]
+
+
+def test_a_failure_beside_an_unreadable_row_stays_failing_with_its_note(
+    page: Page, quality_portal: QualityHarness
+) -> None:
+    (quality_portal.project / "ledger.json").write_text(json.dumps(FAILED_AND_BAD))
+    page.sign_in("#/quality")
+    cell = page.page.locator("[data-test=evidence]").first
+    expect(cell).to_have_attribute("data-state", "failing")
+    expect(cell).to_contain_text(
+        "the last outcome that was read is a failure; 1 row of the outcomes ledger for it could not be read"
+    )
+    expect(cell.locator("[data-test=gap-spec]")).to_be_visible()
+    assert page.console == []
+
+
+def test_home_says_critical_for_a_failure_beside_an_unreadable_row(browser: Browser, tmp_path: Path) -> None:
+    harness = QualityHarness(tmp_path, HOME)
+    portal = harness.start()
+    try:
+        (harness.project / "ledger.json").write_text(json.dumps(FAILED_AND_BAD))
+        context = new_context(browser)
+        page = Page(context, portal, tmp_path)
+        page.sign_in()
+        expect(page.page.locator("[data-test=screen-footer] [data-state]")).to_have_attribute("data-state", "critical")
+        context.close()
+    finally:
+        portal.stop()

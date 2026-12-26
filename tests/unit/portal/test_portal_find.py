@@ -112,7 +112,7 @@ def test_each_kind_lists_what_was_kept_and_reads_nothing(tmp_path: Path, monkeyp
     assert _kinds(client) == found
     assert kept.all_reads == before
     assert found["specs"]["items"] == [{"id": "7", "name": "Label the seed drawers"}]  # an archived spec is not open
-    assert found["jobs"]["items"] == [{"id": 1, "name": "Water the beds"}]
+    assert found["jobs"]["items"] == [{"id": 1, "name": "Water the beds", "href": "#/jobs/1"}]
     assert found["jobs"]["cap"] == 0
     assert found["datasets"]["items"] == [{"id": "beds", "name": "beds", "note": "Soil"}]
     assert {v["behind"] for v in found.values()} == {False}

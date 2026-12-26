@@ -7,7 +7,8 @@ capped — with their recent runs, the runs that failed in the last 24 hours and
 the Quartz cron expression in the job's time zone (:func:`next_fire`). The same list call carries each job's creator,
 tasks, compute and parameters (:func:`job_shape`); only :meth:`JobsSource.run_as` asks for one job. The API lists runs
 by start and keeps 60 days of them; a failure counts by its end, so each job is read until its runs prove that no older
-one ended inside the window, or up to :data:`RUNS_READ`, and the answer says when that was not enough (``partial``).
+one ended inside the window, or up to :data:`RUNS_READ`. A job with a timeout whose runs read go back further than
+:func:`_reach` plus that timeout is read whole too. The answer says when neither was enough (``partial``).
 ``recent`` holds every run of that window the read brought, for the day Home shows.
 :meth:`JobsSource.run_now` and :meth:`JobsSource.repair` start a run or repair the failed tasks of one; every answer
 carries the equivalent ``databricks jobs`` command.
@@ -40,6 +41,11 @@ RUNS_PER_PAGE = 25
 #: How many runs of one job are read, at most, to cover :data:`FAILURE_WINDOW`.
 RUNS_READ = 4 * RUNS_PER_PAGE
 FAILURE_WINDOW = timedelta(hours=24)
+#: How long a run may wait in the queue before it starts, "queued for up to 48 hours"
+#: (https://docs.databricks.com/aws/en/jobs/advanced, "Enable queueing of job runs").
+QUEUE_WAIT = timedelta(hours=48)
+#: A timeout above this many seconds reaches further back than any run the platform keeps; the cap keeps dates valid.
+_TIMEOUT_CAP = 10**9
 #: How many tasks or parameters of one job the list answer carries, at most.
 ARRAY_CAP = 100
 #: The task types that run on serverless jobs compute when the task names no cluster
@@ -272,6 +278,30 @@ def job_shape(job: object) -> dict[str, Any]:
     }
 
 
+def _reach(settings: object) -> timedelta:
+    """Return how long ago a run must have started, its timeout aside, so that no older one ended inside the window.
+
+    A run can wait :data:`QUEUE_WAIT` before it starts, and nothing says that the timeout covers that wait. Only a job
+    that says ``queue.enabled: false`` is known not to queue; with no ``queue`` or no ``enabled`` the wait is added too.
+    """
+    queues = getattr(getattr(settings, "queue", None), "enabled", None) is not False
+    return FAILURE_WINDOW + (QUEUE_WAIT if queues else timedelta())
+
+
+def _timeout(settings: object) -> timedelta | None:
+    """Return the job's timeout, or ``None`` for a job with none (``timeout_seconds`` missing or ``0``)."""
+    seconds = getattr(settings, "timeout_seconds", None)
+    if not isinstance(seconds, int) or isinstance(seconds, bool) or seconds <= 0:
+        return None
+    return timedelta(seconds=min(seconds, _TIMEOUT_CAP))
+
+
+def job_link(job_id: object) -> str:
+    """Return the portal's address of one job, ``#/jobs/<job_id>``, or of the screen for what is not an id."""
+    ok = isinstance(job_id, int) and not isinstance(job_id, bool) and job_id > 0
+    return f"#/jobs/{job_id}" if ok else "#/jobs"
+
+
 def _listed(jobs_api: Any) -> Any:  # noqa: ANN401 - the SDK's jobs service or a fake
     """Return the list answer as the platform sends it: the first 100 tasks of each job, ``has_more`` kept.
 
@@ -365,17 +395,23 @@ class JobsSource:
                 return sorted(found, key=lambda r: r["started"], reverse=True), True
         return sorted(found, key=lambda r: r["started"], reverse=True), False
 
+    def _before(self, span: timedelta) -> str:
+        """Return the instant ``span`` before now, as the runs write theirs."""
+        return (self._now() - span).isoformat(timespec="seconds")
+
     def jobs(self) -> dict[str, Any]:
         """Return the bundle's jobs with their schedule, recent runs and last state, and the 24-hour failures.
 
         ``partial`` tells that a failure of the window may be missing: the job list was capped, or the runs of the jobs
-        named in ``uncovered`` go back further than what was read. ``recent`` is what was read of the window: ``since``,
-        its ``runs`` (the ones that started or ended in it, or have not ended) and, per job of ``uncovered``, the start
-        of the oldest run read (``floors``): a run that started before it may be missing.
+        named in ``uncovered`` go back further than what was read. ``settle`` names those of them with no timeout
+        that one short enough would read whole. ``recent`` is what was read of the window: ``since``, its ``runs``
+        (the ones that started or ended in it, or have not ended) and, per job of ``uncovered``, the start of the oldest
+        run read (``floors``): a run that started before it may be missing.
         """
-        since = (self._now() - FAILURE_WINDOW).isoformat(timespec="seconds")
+        since = self._before(FAILURE_WINDOW)
         failures: list[dict[str, Any]] = []
         uncovered: list[str] = []
+        settle: list[str] = []
         recent: list[dict[str, Any]] = []
         floors: list[dict[str, str]] = []
         jobs: list[dict[str, Any]] = []
@@ -391,11 +427,18 @@ class JobsSource:
             name = str(getattr(settings, "name", "") or job_id)
             overlaps = (getattr(settings, "max_concurrent_runs", None) or 1) > 1
             read, covered = self._window(job_id, since, overlaps=overlaps) if isinstance(job_id, int) else ([], True)
+            # a run with no start cannot be the oldest one
+            oldest = min((r["started"] for r in read if r["started"]), default="")
+            if not covered:
+                timeout, reach = _timeout(settings), _reach(settings)
+                covered = timeout is not None and "" < oldest < self._before(reach + timeout)
+                if timeout is None and "" < oldest < self._before(reach):
+                    settle.append(name)
             if not covered:
                 uncovered.append(name)
-                floors.append({"job": name, "since": min((r["started"] for r in read if r["started"]), default="")})
+                floors.append({"job": name, "since": oldest})
             recent += [
-                {"job": name, **{key: run[key] for key in ("run_id", "state", "started", "ended")}}
+                {"job": name, "job_id": job_id, **{key: run[key] for key in ("run_id", "state", "started", "ended")}}
                 for run in read
                 if run["state"] == "running" or max(run["started"], run["ended"]) >= since
             ]
@@ -406,7 +449,8 @@ class JobsSource:
             ]
             runs = read[: self.runs_per_job]
             jobs.append({
-                "job_id": job_id, "name": name,
+                # ``key`` is the id as text: a page cannot hold every id as a number
+                "job_id": job_id, "key": str(job_id), "name": name,
                 "schedule": self._schedule(settings), "runs": runs,
                 "last_state": runs[0]["state"] if runs else "no-run",
                 **job_shape(job),
@@ -417,6 +461,7 @@ class JobsSource:
             "jobs": sorted(jobs, key=lambda j: j["name"].lower()),
             "failures": sorted(failures, key=lambda r: r["ended"] or r["started"], reverse=True),
             "partial": capped or bool(uncovered), "uncovered": sorted(uncovered, key=str.lower), "runs_read": RUNS_READ,
+            "settle": sorted(settle, key=str.lower),
             "recent": {"since": since, "runs": recent, "floors": floors},
             "running": sum(r["state"] == "running" for j in jobs for r in j["runs"][:1]),
         }  # fmt: skip
@@ -454,12 +499,14 @@ __all__ = [
     "ARRAY_CAP",
     "FAILURE_WINDOW",
     "JOB_CAP",
+    "QUEUE_WAIT",
     "RUNS_PER_JOB",
     "RUNS_PER_PAGE",
     "RUNS_READ",
     "JobsSource",
     "Quartz",
     "bundle_name",
+    "job_link",
     "job_shape",
     "next_fire",
     "run_state",

@@ -3,7 +3,7 @@
 // screen loaded from "/screens/<id>.js" into the content panel, the only part of the page that scrolls.
 import {
   html, render, useState, useEffect, useLayoutEffect, useRef, useMemo, SECTION_TITLES, route as link, activeLink, ago, plural,
-  useResource, usePendingReload, whatWaits, readInPart, isNotice, notKnown, heaviest, atLeast, askAgain, READ_AGAIN, Icon, PageHead, Loading, Empty, ErrorState,
+  useResource, usePendingReload, whatWaits, readInPart, isNotice, notKnown, heaviest, atLeast, askAgain, READ_AGAIN, PICKED, Icon, PageHead, Loading, Empty, ErrorState,
   Offline, StateView, StateBadge, ScreenFooter,
 } from "./kit.js";
 import { Assistant } from "./assistant.js";
@@ -15,8 +15,11 @@ const FOOT = "support";
 function stored(key) { try { return localStorage.getItem(key); } catch { return null; } }
 function store(key, value) { try { localStorage.setItem(key, value); } catch { /* a private window keeps it for the page only */ } }
 
+// A part typed by hand may be no valid encoding ("%", half a character): it is kept as it stands.
+const decoded = (part) => { try { return decodeURIComponent(part); } catch { return part; } };
+
 function parse() {
-  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decoded);
   return { panel: parts[0] || "", view: parts[1] || "" };
 }
 
@@ -27,9 +30,15 @@ function useRoute() {
       const now = parse();
       return now.panel === old.panel && now.view === old.view ? old : now;
     });
+    // a screen that picked something on itself wrote the address: the content stays where it is
+    const picked = () => setRoute({ ...parse(), inPlace: true });
     window.addEventListener("hashchange", change);
+    window.addEventListener(PICKED, picked);
     change(); // a hash changed between the first render and this effect fired no event we heard
-    return () => window.removeEventListener("hashchange", change);
+    return () => {
+      window.removeEventListener("hashchange", change);
+      window.removeEventListener(PICKED, picked);
+    };
   }, []);
   return route;
 }
@@ -279,7 +288,7 @@ const KINDS = {
     title: "Open specs", noun: "open specs", href: (i) => link("tasks", "spec:" + i.id), side: (i) => "#" + i.id,
     also: (i, q) => q === String(i.id) || q === "#" + i.id,
   },
-  jobs: { title: "Jobs", noun: "jobs", href: () => link("jobs"), side: () => "" },
+  jobs: { title: "Jobs", noun: "jobs", href: (i) => i.href, side: () => "" },
   datasets: {
     title: "Monitored datasets", noun: "datasets", side: (i) => i.note,
     // a name with half a character in it has no address: its stand-in keeps the link from failing
@@ -441,6 +450,7 @@ function useRouteFocus(route, title, main) {
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
+    if (route.inPlace) return;
     if (main.current) { main.current.scrollTop = 0; main.current.focus({ preventScroll: true }); }
     setMessage(title ? `Opened ${title}` : "");
   }, [route.panel, route.view]);

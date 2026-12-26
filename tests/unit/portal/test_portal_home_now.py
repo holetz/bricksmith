@@ -174,7 +174,7 @@ def test_the_day_has_the_starts_and_the_ends_newest_first(sources: Sources) -> N
         ("11", "ended", "failed", False, "08:05"),
         ("11", "started", "failed", False, "08:00"),
     ]
-    assert {(e["title"], e["href"]) for e in found["jobs"]["events"]} == {("Water the beds", "#/jobs")}
+    assert {(e["title"], e["href"]) for e in found["jobs"]["events"]} == {("Water the beds", "#/jobs/1")}
     assert [(e["what"], e["at"][11:16], e["href"]) for e in found["runs"]["events"]] == [
         ("ended", "09:02", "#/runs/spring%20sowing"), ("started", "09:00", "#/runs/spring%20sowing"),
     ]  # fmt: skip

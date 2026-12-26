@@ -189,6 +189,13 @@ export const SECTION_TITLES = {
 };
 
 export const route = (panel, view) => "#/" + [panel, view].filter(Boolean).map(encodeURIComponent).join("/");
+
+// A screen that shows what was picked in its own address, without leaving the screen or adding to the history.
+export const PICKED = "portal:picked";
+export function pickView(panel, view) {
+  history.replaceState(history.state, "", route(panel, view));
+  window.dispatchEvent(new Event(PICKED));
+}
 export const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 // "40 s ago", "3 min ago", "5 h ago", "2 d ago" from a time in milliseconds or an ISO text; "" when it is neither.

@@ -86,7 +86,8 @@ function Figures({ data }) {
   const done = data.dimensions.filter((d) => d.state === "proven").length;
   const partial = data.dimensions.some(unread);
   const open = data.dimensions.filter(gapped).length;
-  const [sure, gaps] = [atLeast(done, partial), atLeast(open, partial)];
+  const skipped = data.ledger_rows_unread > 0; // a row that names no requirement that was read may still be a gap
+  const [sure, gaps] = [atLeast(done, partial), atLeast(open, partial || skipped)];
   const items = data.deliveries.unmeasured ? [] : data.deliveries.items;
   const late = items.filter((d) => d.state === "late" || d.state === "overdue").length;
   const uncaused = items.filter((d) => d.uncaused).length;
@@ -94,10 +95,10 @@ function Figures({ data }) {
   const revised = periods.filter((p) => p.changed).length;
   const seen = atLeast(revised, data.revisions.unreadable > 0); // a row that could not be read may be a revision
   return html`<${KpiRow} data-test="counts">
-    ${sure === null ? null : html`<${Kpi} label="Proven dimensions" value=${sure} unit=${`of ${total}`} tone=${done === total ? "ok" : undefined}
-      text="every evidence passes" />`}
+    ${sure === null ? null : html`<${Kpi} label="Proven dimensions" value=${sure} unit=${`of ${total}`} tone=${done === total && !skipped ? "ok" : undefined}
+      text=${skipped ? "every evidence passes in the rows that were read" : "every evidence passes"} />`}
     ${gaps === null ? null : html`<${Kpi} label="Dimensions with a gap" value=${gaps} unit=${`of ${total}`} tone=${open ? "attention" : undefined}
-      text=${[partial && !data.gaps.length ? "" : `${partial ? "at least " : ""}${plural(data.gaps.length, "evidence gap")}`,
+      text=${[(partial || skipped) && !data.gaps.length ? "" : `${partial || skipped ? "at least " : ""}${plural(data.gaps.length, "evidence gap")}`,
         `${plural(data.uncovered.length, "dimension")} without evidence`].filter(Boolean).join(" · ")} />`}
     ${items.length ? html`<${Kpi} label="Deliveries late or overdue" value=${late} unit=${`of ${items.length}`}
       tone=${late ? "critical" : undefined} text=${`${uncaused} without a declared cause`} />` : null}
@@ -117,10 +118,11 @@ function Grid({ data, filter, selected, pick }) {
           : html`<span class="muted">none declared</span>`) },
         { key: "proven", label: "Proven", num: true, render: share },
         { key: "state", label: "State", render: (d) => html`<${Word} state=${d.state} />` },
-      ]} />` : html`<p class="pad" data-test="no-gaps">${data.dimensions.some(unread)
+      ]} />` : html`<p class="pad" data-test="no-gaps">${data.dimensions.some(unread) || data.ledger_rows_unread
       ? "No gap in the evidence that was read." : "Every declared dimension is proven."}</p>`}
     <p class="table-foot">Outcomes ledger: ${data.ledger ? html`<code>${data.ledger}</code>` : "none declared"}${data.ledger_unread
-      ? html` · <span data-test="ledger-unread">${data.ledger_unread}, so the evidence it holds is unread</span>` : null}</p>
+      ? html` · <span data-test="ledger-unread">${data.ledger_unread}, so the evidence it holds is unread</span>` : null}${data.ledger_rows_unread
+      ? html` · <span data-test="ledger-rows-unread">${plural(data.ledger_rows_unread, "row")} could not be read</span>` : null}</p>
   <//>`;
 }
 
@@ -182,7 +184,7 @@ export default function Quality({ panel, view, tick }) {
   const setNote = (id, note) => setNotes((found) => ({ ...found, [id]: note }));
   const data = resource.data;
   const open = data ? data.dimensions.filter(gapped) : [];
-  const partial = Boolean(data && data.dimensions.some(unread));
+  const partial = Boolean(data && (data.dimensions.some(unread) || data.ledger_rows_unread));
   return html`<div class="stack quality" data-test="quality">
     <${PageHead} panel=${panel} view=${view} lead="Each declared quality dimension, the evidence that serves it and what is still missing."
       actions=${data && data.dimensions.length ? html`<${Segmented} label="Dimensions shown" value=${filter} onPick=${setFilter} data-test="filter"

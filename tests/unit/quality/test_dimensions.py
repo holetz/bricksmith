@@ -152,8 +152,8 @@ def test_the_ledger_probe_reads_outcomes_and_documents(tmp_path: Path) -> None:
     assert rows["n"].state == dims.PROVEN
     assert rows["n"].observed == dt.date(2026, 12, 4)
     assert rows["n"].source == "ledger.json"
-    assert rows["b"].state == dims.MISSING
-    assert rows["s"].state == dims.MISSING
+    assert rows["b"].state == dims.UNREAD
+    assert rows["s"].state == dims.UNREAD
     assert rows["d"].state == dims.PROVEN
     assert rows["d"].source == "policy.md"
     assert rows["m"].state == dims.MISSING

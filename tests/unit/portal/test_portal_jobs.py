@@ -108,7 +108,7 @@ def test_summary_and_inbox_report_the_failures_of_the_last_day(
     assert summary.source == "Databricks Jobs API"
     items = portal_jobs_panel.inbox(ctx)
     assert [(i.panel, i.id, i.title, i.kind, i.href) for i in items] == [
-        ("jobs", "run-11", "Daily load failed", "failed-run", "#/jobs")
+        ("jobs", "run-11", "Daily load failed", "failed-run", "#/jobs/1")
     ]
     assert (items[0].role, dict(items[0].action)) == (
         "operator",
@@ -124,7 +124,10 @@ def test_summary_is_running_then_ok_when_nothing_failed(
     assert portal_jobs_panel.summary(_ctx(portal_jobs_project)).state == "running"
     portal_jobs_fake.runs[2] = portal_jobs_fake.runs[2][1:]
     summary = portal_jobs_panel.summary(_ctx(portal_jobs_project))
-    assert (summary.state, summary.text) == ("ok", "2 jobs, no failure in the last 24 h (bundle demo)")
+    assert (summary.state, summary.text) == (
+        "ok",
+        "2 jobs, no failure in the last 24 h (bundle demo); an older run repaired later is not covered",
+    )
     assert not summary.partial
 
 
