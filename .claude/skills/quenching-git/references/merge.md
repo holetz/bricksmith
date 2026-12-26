@@ -83,7 +83,7 @@ specs_write(verb="reconcile", write=true)
 A `needs-human` row (an open block, `## Outcome` not written, a task still open, a `merge` record the git
 contradicts, a merged PR that lacks commits of the branch, among others) is reported with its `why` and never forced.
 An open block closes only on the person's answer, never yours: `cq specs discover <id> 'unblocked: <answer>'`. <!-- cli: the person types it -->
-Then bring the local base up to the remote with `git_write(verb="refresh")`: fast-forward only, it keeps uncommitted
+Then update the local base with `git_write(verb="refresh", base=<base>)`: fast-forward only, it keeps uncommitted
 changes and switches no branch, and a `diverged` or `merge-refused` result is reported, never forced.
 **Done when:** the record is stamped and pushed and the spec archived or its `needs-human` row
 reported (with an ID), or explicitly skipped (without one).

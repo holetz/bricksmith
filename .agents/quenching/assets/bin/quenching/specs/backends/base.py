@@ -131,6 +131,17 @@ class SpecBackend:
         raise BackendRefusal(notes_unsupported(self.name))
 
     # -- the activity feed (only the git store records one) -------------------- #
+    def kept(self, name: str, key, make):
+        """`make()`, or what it made last time under `name` for the same `key`, on a store that
+        keeps what a long-lived reader derives from it. `key` is the content it was made from
+        (None: nothing names it, so it is made every time), and who gets it never edits it."""
+        return make()
+
+    def events_key(self):
+        """What names the content of the whole activity feed, or None when the store has no such
+        name."""
+        return None
+
     def list_events(self, since: str | None = None,
                     until: str | None = None) -> tuple[list[dict], int]:
         """`(events, skipped)` of the management activity feed between two `YYYY-MM-DD` days."""

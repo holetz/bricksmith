@@ -28,7 +28,81 @@ from quenching.mcp import catalog, server
 
 CLASSES = catalog.CLASSES
 HELP = "help"
-SUMMARY_CHARS = 60
+# The one line a description carries for a verb whose name and signature do not say when to pick it:
+# a sibling answers to a near name, the name points elsewhere, or the effect is not in it. Every
+# other verb is left to the signature and to `verb="help"`.
+WHEN = {
+    "components_read": "a markdown file by section; without `sections`, its heading index",
+    "components_lint": "checks the command sources in the repo, not the install",
+    "components_doctor": "checks the installed command surface, not the sources",
+    "components_session_list": "the commands one session ran, not a list of sessions",
+    "components_session_digest": "one command's evidence: counts, redundant reads, corrections",
+    "components_session_cost": "what a session's subagents spent",
+    "components_session_memory": "where the project memory folder is, not its contents",
+    "components_status": "a summary of the command surface",
+    "components_bridge": "copies .agents/skills into .claude/skills",
+    "components_migrate": "moves a target onto the generic .agents/ layer",
+    "git_audit": "the verifier's facts inside one registered worktree",
+    "git_stale": "branches merged or gone and orphan worktrees, report only",
+    "git_pr_probe": "is there an authenticated PR route at all",
+    "git_builds": "local build folders and their sizes, not CI builds",
+    "git_preflight": "store, push reach, gh auth and base CI availability",
+    "git_hotfix_checks": "lists the hotfix checks matching the diff, never runs them",
+    "git_inventory": "specs on the integration branch the primary does not have yet",
+    "git_window_show": "the open release window and its declared commands",
+    "git_window_check": "would the open release window hold this PR",
+    "git_worktree_link": "links the declared shared paths",
+    "git_worktree_add": "a one-off worktree; `worktree_acquire` takes a reusable slot",
+    "git_worktree_release": "frees a slot, keeping it for reuse",
+    "git_worktree_retire": "removes a merged spec's worktree and its branch",
+    "git_specs": "the spec ids marked on a branch",
+    "git_workarea": "creates and returns the folder for temporary files",
+    "git_release_draft": "drafts the CHANGELOG entry, not a GitHub draft release",
+    "git_refresh": "fast-forwards the local base branch",
+    "git_pr_record": "records on a spec a PR opened elsewhere",
+    "git_prune": "removes one item `stale` reported",
+    "git_release_publish": "the GitHub Release, after `release_push`",
+    "git_back_merge": "brings the primary back into the integration branch by PR",
+    "specs_parallel": "proves a `[P]` task group's files are disjoint",
+    "specs_estimate": "how much reading a build takes, per task section",
+    "specs_roles": "which write verbs the current actor may run",
+    "specs_steps": "human steps outside the build, not spec tasks",
+    "specs_rank": "priority order of the open front; `next` says what to run",
+    "specs_waiting": "what waits for each person",
+    "specs_flow": "throughput and cycle time, with the specs aged against them",
+    "specs_context": "one bounded read to open a chat about the backlog",
+    "specs_doctor": "the workspace's shape",
+    "specs_schedule": "derives dates and the critical path, runs nothing",
+    "specs_status": "one spec's stage, sections, task progress, records and ready gate",
+    "specs_show": "one spec's map, named tasks or whole document",
+    "specs_next": "the next action of a spec, epic, milestone or the ranked front",
+    "specs_milestone_set": "the milestone itself; `milestone` places one spec in it",
+    "specs_okr_link": "what one spec gave one key result",
+    "specs_place": "puts several specs into milestones and projects at once",
+    "specs_note_read": "marks notes read; `notes` reads them",
+    "specs_service": "class of service and due date",
+    "specs_reconcile": "archives merged specs",
+    "specs_agent_time": "measures build time from the sessions; `effort` sets it by hand",
+    "specs_record": "merges fields into one frontmatter record",
+    "specs_task": "check, uncheck, block, descope or `add-files`",
+    "specs_epic_add": "old name of `link_add`",
+    "specs_link_add": "lists a spec as a member of an epic",
+    "specs_discover": "appends a finding to ## Discoveries, searches nothing",
+    "specs_promote": "moves a spec between plans/ and archive/, no git promotion",
+    "specs_claim_acquire": "takes the lease that reserves a spec",
+    "specs_test_cost": "the test-cost gate before a release",
+    "specs_push": "publishes pending spec-store writes, not a git branch",
+    "knowledge_project": "writes the bundle's deterministic projection",
+    "knowledge_listing": "the generated listing rows of standards/index.md",
+    "config_check": "the seeded keys the file lacks, not a validation",
+    "config_host": "the work host and its dispatch plan",
+    "proof_doctor": "static checks, without running the suite",
+    "proof_ratchet": "coverage floors, from an existing artifact",
+    "design_build": "emits every deterministic projection",
+    "design_import": "folds DESIGN.md into tokens.json",
+    "security_leak": "scans for secrets and private data: staged files or the whole tree",
+    "opensource_readiness": "tree and history, before going public",
+}
 # Arguments a signature leaves to `verb="help"`, unless the verb requires one.
 PLUMBING = frozenset({"root", "contract", "as_role", "reason", "opencode_db", "copilot_home",
                       "usd", "remote", "allow_no_checks", "gate_exit"})
@@ -200,17 +274,6 @@ def logical(group: str, verb: str) -> str | None:
     return name if group_of(name) == group else None
 
 
-def _summary(tool: dict) -> str:
-    """One line per verb in the grouped description: the verb's own help, without its `cq` head
-    and class tail."""
-    text = tool.get("description") or ""
-    if text.startswith("`cq "):
-        text = text.split("` — ", 1)[1] if "` — " in text else ""
-    text = text.split(" [class: ", 1)[0]
-    text = catalog.first_sentence(text).rstrip(".")
-    return text if len(text) <= SUMMARY_CHARS else text[:SUMMARY_CHARS - 1].rstrip() + "…"
-
-
 def signature(verb: str, schema: dict) -> str:
     """`verb(required, optional?)`, read off the schema that validates the call."""
     required = set(schema.get("required", ()))
@@ -229,12 +292,12 @@ def _annotations(tools: list[dict]) -> dict:
 
 def describe(group: str, verbs: list[tuple[str, dict]]) -> dict:
     pillar, cls = group.rsplit("_", 1)
-    lines = "; ".join(f"`{verb}` — {_summary(tool)}" if _summary(tool) else f"`{verb}`"
-                      for verb, tool in verbs)
+    lines = "; ".join(f"`{verb}` — {WHEN[name]}" for verb, _ in verbs
+                      if (name := f"{pillar}_{verb}") in WHEN)
     return {
         "name": group,
         "description": (f"`cq {pillar}` {cls} verbs: pass `verb` and its own arguments beside it "
-                        f"(`verb=\"help\"`, `of=<verb>`: its schema). {lines}."),
+                        f"(`verb=\"help\"`, `of=<verb>`: its schema)." + (f" {lines}." if lines else "")),
         "inputSchema": {
             "type": "object",
             "properties": {

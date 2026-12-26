@@ -31,8 +31,8 @@ hold:
    of the session digest (a human correction, a repeated read or shell, an anomaly) with its
    number and its quoted turn;
 3. no open spec already covers it — check the front first
-   (`specs_read(verb="list")`, matched on the title and on the defect it names)
-   and add a `## Discoveries` line there instead of opening a duplicate.
+   (`specs_read(verb="list", limit=200)`, all pages, by title and defect)
+   and add a `## Discoveries` line there, not a duplicate.
 
 **What does not qualify matters as much**: a defect of the delivered product, a nit in one file, a
 preference of this session, or an improvement no fact from this run supports. Zero is a valid

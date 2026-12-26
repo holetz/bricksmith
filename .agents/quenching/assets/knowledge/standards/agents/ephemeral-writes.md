@@ -34,6 +34,12 @@ someone else must read it from a clean clone; that audience makes it a versioned
 irreproducible file belongs in the durable-ignored area when the target declares one, and in the
 versioned tree when it must travel with the repository or be reviewed there.
 
+**A draft that holds a git repository** (a clone, a `git init`, a bare remote for a test) goes outside
+every real repository, whichever row it falls in: a new `mktemp -d` directory, checked with
+`git -C <dir> rev-parse --git-dir`, which must fail. Inside a checkout, the work area included, tools
+that walk up the tree can take the enclosing repository for the draft's own. `cq` stops at the draft's
+own top and refuses its store there (`sp-store-nested-repository`); other tools may not.
+
 ## Declaring the durable-ignored area
 
 The root harness (`AGENTS.md`; `CLAUDE.md` is legacy) may carry one line:

@@ -264,12 +264,13 @@ def guard_line(report: dict | None) -> str | None:
 
 
 def deploy_warning(report: dict | None) -> list[str]:
-    """The one-line `cq deploy` warning when the plugin is not configured."""
+    """The one-line `cq deploy` warning when the plugin is not configured. The deploy calls it only
+    when its source carries no plugin, so it never recommends a plain `cq deploy --write`."""
     if report is not None and report.get("duplicates"):
         return [f"opencode: {_duplicate_text(report)}"]
     if report is None or report["installed"]:
         return []
     return ["opencode: the quenching-guard plugin is not in the OpenCode configuration or plugin "
-            "folder (`cq deploy --write` installs it under `.opencode/plugins/`); without it "
-            "an OpenCode session refuses no shell, edit or worktree_create guard — "
+            "folder, and this source does not carry it (deploy from a complete quenching checkout "
+            "or a wheel that does); without it an OpenCode session refuses no shell, edit or worktree_create guard — "
             "`cq doctor` lists them"]

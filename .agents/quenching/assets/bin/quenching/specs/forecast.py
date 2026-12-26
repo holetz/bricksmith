@@ -563,9 +563,10 @@ def read_store(backend) -> dict:
         batch = backend.read_specs([s["id"] for s in listed])
         phases[phase] = [batch.get(str(s["id"])) or derive_info(s, "") for s in listed]
     try:
-        events, _ = backend.list_events(None, None)
+        events = backend.kept("events", backend.events_key(),
+                              lambda: events_by_spec(backend.list_events(None, None)[0]))
         feed = "events"
     except BackendRefusal:
-        events, feed = [], "unsupported"
+        events, feed = {}, "unsupported"
     return {"open": phases["plans"], "archived": phases["archive"],
-            "events": events_by_spec(events), "feed": feed}
+            "events": events, "feed": feed}

@@ -33,7 +33,7 @@ declares in its operating section (`AGENTS.md`; legacy `CLAUDE.md`), whose comma
 - **Relevance over activity.** A spec enters the run with evidence (`path:line`, a command's
   output, a measurement) and a concrete consequence, the bar of `/quenching-specs improve`. With nothing left to polish, the round ends.
 - **Findings become specs.** What the correctness review finds is a spec of the
-  next round, and the conductor leaves `main` to the workers.
+  next round, and the conductor leaves `<base>` to the workers.
 - **A rule born of an incident follows the order of the criterion** (`components-command-new/doctrine.md` §The destination of a directive): code that refuses first, then an edit of the rule that already exists, then a higher effort, and a new line last. The spec a finding creates names which of the four it takes.
 - **Liveness.** A worker with no activity for more than **20 min** (its transcript's mtime) and no
   live child process is stopped with `TaskStop` and relaunched **once**. `shared.autonomy.livenessMinutes` replaces the 20 minutes when set. A stall is a claim about
@@ -90,7 +90,7 @@ declares in its operating section (`AGENTS.md`; legacy `CLAUDE.md`), whose comma
 Resolve `cq` per [align/tool-resolution.md](.agents/quenching/references/align/tool-resolution.md)
 §Resolving the tool; branch on the exit code. Read the root harness for the gate command and the
 ephemeral area, and `shared.guidance.autopilot` from `config_read(verb="show", effective=true)` when declared: the project's focus and cautions, a criterion for
-steps 2–3 within the forced-decisions invariant. Check, on `main`: `git stash list` is empty, `git worktree list` holds only this
+steps 2–3 within the forced-decisions invariant. Check, on `<base>` (`git_read(verb="base")`): `git stash list` is empty, `git worktree list` holds only this
 run's worktrees, and the gate is green. Anything red there → this round's first spec is fixing it
 (`specs_write(verb="create")`, then steps 4–5 on it alone).
 
@@ -126,21 +126,21 @@ false` (CI unavailable) → steps 4–5 plan no merges and no chain that depends
 report says why. `warnings` (on Azure DevOps, the integration branch whose PRs no build policy
 validates, or whose policies could not be read) → each one goes verbatim into the round block and
 the report, before the first merge. Read the
-round record first: an `open` round whose start ref is still reachable from `main` resumes at its
+round record first: an `open` round whose start ref is still reachable from `origin/<base>` resumes at its
 recorded next step and keeps its `launches`; any other record opens a new round. Record the
-round's start ref: `git rev-parse main`.
-**Done when:** `main` is green, and either the checkout is clean or the dirty base was decided —
+round's start ref: `git rev-parse origin/<base>`.
+**Done when:** `origin/<base>` is green, and either the checkout is clean or the dirty base was decided —
 a fix spec, or an authorized cut from `origin/<base>` — and recorded.
 
 ### 2. Queue
-List the loose specs (open, in no epic) plus the open members of epics of earlier rounds (`Autopilot <date> — rodada <n>`), of the "decide with the human" epics and of every other open epic of the store, with `specs_read(verb="list")` (lean: no stage) and their stage, records and ready verdict in one `specs_read(verb="status", specs=[<id>, …])` per 20 ids, never one `status` per spec, and the store's
-errors with `specs_read(verb="validate", by_code=true)` (the open specs by default; `phase="all"` adds the archive, whose warnings run to ~118k chars). Before any of them enters or is developed, one `quenching-spec-scout` per batch proves
+List the loose specs (open, in no epic) plus the open members of epics of earlier rounds (`Autopilot <date> — rodada <n>`), of the "decide with the human" epics and of every other open epic of the store, with `specs_read(verb="list", limit=200)` (all pages, no stage) and their stage, records and ready verdict in one `specs_read(verb="status", specs=[<id>, …])` per 20 ids, never one `status` per spec, and the store's
+errors with `specs_read(verb="validate", by_code=true)` (open specs by default; `phase="all"` adds the archive, ~118k chars of warnings). Before any enters or is developed, a `quenching-spec-scout` per batch proves
 it is still relevant against the current code and the `shared.guidance.autopilot` of step 1, and classifies it
 `relevant`, `superseded` (another spec or merge already absorbed the pain: cite it), `stale` (a cited `path:line` or command no longer exists) or `needs-human`:
 
 - `superseded` or `stale` → record the evidence in `## Outcome`
   (`specs_write(verb="section_write", spec=<id>, heading="Outcome", body=<body>)`) and `specs_write(verb="promote", spec=<id>, outcome="abandoned")`; a round epic left with no open member is closed;
-- it needs the human (the forced-decisions list) → into the human composite, every such spec in one `specs_write(verb="link_add", epic=<human-composite>, members=[{"spec": <id>}, …])`;
+- it needs the human (the forced-decisions list) → into the human composite, all in one `specs_write(verb="link_add", epic=<human-composite>, members=[{"spec": <id>}, …])`;
 - its `claim` is `live` and not `mine`, or a `step` of `specs_read(verb="waiting")` names it or its
   composite and no `claim` of it is `live` and `mine` (that build goes on) → it stays out of this
   round's queue, named in the report with the holder (`take` is the human's) or the step's owner; an
@@ -160,7 +160,7 @@ rows go to the final report with their reason, and the map of step 3 is skipped.
 **Done when:** every loose spec and every open member of an open epic (a scoped run: every `order` and `leftOut` row) is queued, abandoned with evidence, reported or in the human epic, and every complete epic with members is closed.
 
 ### 3. Map
-When the queue is short (fewer than three specs): run the mapping of
+When the queue has fewer than three specs, run the mapping of
 `/quenching-specs improve` steps 1–3 — read-only `quenching-spec-scout` agents per area, evidence plus
 consequence, no duplicate of an open spec, at most 15 candidates, every `high` re-checked — with
 this session deciding the owner's questions as the delegated owner, except those on the
@@ -172,11 +172,11 @@ The map is ephemeral, under `<ephemeral area>/autopilot/<date>/`.
 **An epic taken from the queue is reused as it stands**: its waves are declared; composition creates a composite for the loose members, and the reused epic receives the round's dated bullets in its `## Design` as below.
 **Mechanical capture, by default.** When the queue and the kept candidates already decide the
 members (title, `complexity`, dependencies), this session creates the composite and the members
-itself: search by title in `specs_read(verb="list")` first
+itself: search all pages of `specs_read(verb="list", limit=200)` by title first
 (a match is reused), then `specs_write(verb="create", name=<title>, complexity=<level>)` per member and
 every member in one `specs_write(verb="link_add", epic=<composite>, members=[{"spec": <spec>, "group": <wave>, "after": [<label or member spec>]}, …])`
 (one atomic write, refused whole; `after` may name a member spec of the same list, and the payload returns each `S<n>`), serializing any two members that touch the same files with `after:`.
-Read an exit 2's message before the next attempt.
+Read an exit 2 before retrying.
 **Decomposition, by this session.** Members not yet decided, or waves that need reading file
 overlap, are decomposed here from the queue and the kept candidates (file overlap, not a token estimate),
 then the composite and the members are created with the same `specs_write(verb="create")` and `specs_write(verb="link_add")`.
@@ -209,7 +209,7 @@ A `GATE: ci` claim left `inconclusive` takes one more spec-verifier run at most,
 The order is verify once, sync at the merge: the verifier runs once on the head the runner
 returned, and on a `merge-state` from `pr_merge` the runner goes back with `conclude` to merge the
 base in (step 7), then the merge follows on green CI without a new verifier, unless the return
-declares no clean merge. A PASS with `probes: not-run` is stamped `run.verifier=not-run`, never `pass`, and holds the merge until this session has run those probes under `agents/spec-verifier.md` §Behavior probes. `queued` or `unknown` from `pr_merge` means not confirmed merged: call it again, up to 30 minutes in all, then report to the person. A `release-window` from `pr_merge` is a wait: the PR stays open, the member and its
+declares no clean merge. A PASS with `probes: not-run` is stamped `run.verifier=not-run`, never `pass`, and holds the merge until this session has run those probes under `agents/spec-verifier.md` §Behavior probes. From `pr_merge`, `queued`, `unknown` or `pending` with `message` `completion queued…` is not confirmed merged: call it again, up to 30 minutes in all, then report to the person. A `release-window` from `pr_merge` is a wait: the PR stays open, the member and its
 dependents are reported as `waiting release-window: release <window.spec>`, and the run goes on with
 the rest; it never abandons or closes the window.
 Each prompt is ≤ 1,500 characters, and it OPENS with the fixed text every prompt of that type
@@ -234,7 +234,7 @@ fixed report and every non-`done` spec is placed.
 
 ### 6. Correctness review
 After every epic that changed code, start `quenching-spec-reviewer` once (`model: opus`) over the epic's
-merges (`git log --merges <round start>..main`); the orchestrator does not launch it. It is
+merges (`git log --merges <round start>..origin/<base>`); the orchestrator does not launch it. It is
 read-only, and the gate is the only thing it executes. It reports the findings it **reproduced** —
 a command, its output, the `path:line` — and omits style, plus a security review of the same range when
 the epic touched a grant, a hook or anything that executes. That review hunts the widening a worker
@@ -245,7 +245,7 @@ Each finding the reviewer reproduced becomes a loose spec, its `## Problem` carr
 **Done when:** the review returned and each reproduced finding is a spec.
 
 ### 7. Gate and audit
-On `main`: pull, run the gate, and the audit of step 1. Red → the first spec of the next round.
+On `<base>`: pull, run the gate, and the audit of step 1. Red → the first spec of the next round.
 Then **release this round's reservations**: `specs_read(verb="claim_list")`, and for every row
 with `mine: true` whose spec is a member of this round's epics, `specs_external(verb="claim_release", claim_id=<id>)`
 (a worker that stopped without concluding leaves no lease to expire on its own). A lease of this

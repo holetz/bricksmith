@@ -15,7 +15,8 @@ import threading
 import time
 from queue import Queue
 
-from quenching.common.config import azure_detect, declared_alias_provider, detect_provider
+from quenching.common.config import (azure_detect, declared_alias_provider, detect_provider,
+                                      origin_remote)
 from quenching.common.tools import spawn_argv
 from quenching.specs.backends import open_backend
 from quenching.specs.commands.output import Emitter, front_fields
@@ -44,6 +45,9 @@ HELD = ("blocked", "dropped", "missing", "unmerged", "unverified", "unreadable")
 AZURE_PR_STATE = {"completed": "MERGED", "active": "OPEN", "abandoned": "CLOSED"}
 # The most PR lookups `pr_states` keeps in flight at once.
 PR_LOOKUPS = 8
+# The same behind a page of the portal: `az` spends seconds of CPU per call, and eight at once take
+# it from the page being read.
+DEFERRED_LOOKUPS = 3
 # `(provider, repo, root, target) -> (state, head)` of the PRs already seen MERGED, a terminal
 # state whose head never changes either. None keeps it off: only a long-lived server turns it on
 # (`remember_merged`), because a one-shot CLI process would never read it back.
@@ -59,23 +63,33 @@ def remember_merged() -> None:
 
 class DeferredLookups:
     """PR lookups answered from memory and asked on background threads, for a server whose pages
-    never wait on the provider. `MERGED` is final; an open or failed answer is asked again after
-    `RETRY_S`, the last one standing meanwhile. `answers` counts the answers that arrived, so a
-    caller that caches a read knows when to redo it."""
+    never wait on the provider. `MERGED` is final, and kept for the next run too (`merged_prs`); an
+    open or failed answer is asked again after `RETRY_S`, the last one standing meanwhile. `reads`
+    counts the questions and `answers` the answers that changed one, so a caller that caches a read
+    knows whether it depends on them and when to redo it."""
 
     RETRY_S = 600.0
 
     def __init__(self) -> None:
         self.answers = 0
+        self.reads = 0
+        self._merged: dict[str, dict] = {}      # repository -> what earlier runs saw merged
         self._known: dict = {}      # key -> (answer or None, monotonic instant)
         self._asking: set = set()
         self._queue: Queue = Queue()
         self._lock = threading.Lock()
         self._workers = 0
 
-    def get(self, key, ask):
-        """The answer held for `key`, or None; `ask` is queued when there is none worth keeping."""
+    def get(self, key, ask, repository: str = "", pr: str = ""):
+        """The answer held for `key`, or None; `ask` is queued when there is none worth keeping.
+        `repository` and `pr` name the PR outside this process; without them nothing is kept."""
+        from quenching.specs import merged_prs
         with self._lock:
+            self.reads += 1
+            if repository and repository not in self._merged:
+                self._merged[repository] = merged_prs.load(repository)
+            if pr in self._merged.get(repository, ()):
+                return self._merged[repository][pr]
             held = self._known.get(key)
             if held is not None:
                 got, at = held
@@ -83,8 +97,8 @@ class DeferredLookups:
                     return got
             if key not in self._asking:
                 self._asking.add(key)
-                self._queue.put((key, ask))
-                if self._workers < PR_LOOKUPS:
+                self._queue.put((key, ask, repository, pr))
+                if self._workers < DEFERRED_LOOKUPS:
                     self._workers += 1
                     threading.Thread(target=self._work, daemon=True,
                                      name="quenching-pr-lookup").start()
@@ -96,16 +110,20 @@ class DeferredLookups:
             return len(self._asking - set(self._known))
 
     def _work(self) -> None:
+        from quenching.specs import merged_prs
         while True:
-            key, ask = self._queue.get()
+            key, ask, repository, pr = self._queue.get()
             try:
                 got = ask()
             except Exception:  # noqa: BLE001 — a failed lookup is an answer to retry later
                 got = None
             with self._lock:
+                before = self._known.get(key, (None, 0))[0]
                 self._known[key] = (got, time.monotonic())
                 self._asking.discard(key)
-                self.answers += 1
+                self.answers += got != before       # the same answer changes no read
+                if got and got[0] == "MERGED" and repository:
+                    merged_prs.add(repository, pr, got)
 
 
 # None keeps every lookup inline, as the CLI and the MCP server read.
@@ -214,13 +232,15 @@ def pr_states(members: dict, root: str | None = None, timeout: int = 15) -> dict
     out: dict[str, str] = dict.fromkeys(recorded, "MERGED")
     wanted = [w for w in wanted if w[0] not in recorded]
     provider = (_provider(root) or "github") if any(r is None for _, _, r in wanted) else None
+    origin = origin_remote(root or os.getcwd()) if deferred is not None and provider else ""
 
     def key(w):
         return (None if w[2] else provider, w[2], root, _pr_target(w[1]))
 
     def view(w):
         if deferred is not None:
-            return deferred.get(key(w), lambda: _pr_view(w[1], key(w)[0], root, timeout, w[2]))
+            return deferred.get(key(w), lambda: _pr_view(w[1], key(w)[0], root, timeout, w[2]),
+                                w[2] or origin, _pr_target(w[1]))
         if _MERGED is not None and key(w) in _MERGED:
             return _MERGED[key(w)]
         return _pr_view(w[1], key(w)[0], root, timeout, w[2])

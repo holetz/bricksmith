@@ -23,6 +23,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from quenching.common.io import read_utf8
+
 
 GLOSSARY_REL = "glossary.md"
 # `assets/` is pruned from the OKF walk, and `.txt` keeps the generator from rendering the
@@ -216,9 +218,9 @@ def write_projection(bundle: Path, snippet_rel: str = DEFAULT_SNIPPET) -> dict:
     """Materialize the snippet. Byte-identical on a second run, which is what makes the check
     above a comparison rather than a judgement."""
     source, snippet = projection_paths(bundle, snippet_rel)
-    if not source.is_file() or not source.read_text(encoding="utf-8").strip():
+    if not source.is_file() or not (text := read_utf8(source)).strip():
         return {"source": str(source), "skipped": "canonical glossary is absent or empty"}
-    entries = parse_glossary(source.read_text(encoding="utf-8"))
+    entries = parse_glossary(text)
     snippet.parent.mkdir(parents=True, exist_ok=True)
     snippet.write_text(render_abbreviations(source, entries), encoding="utf-8")
     return {"source": str(source), "snippet": str(snippet),

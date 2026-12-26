@@ -14,7 +14,7 @@ from quenching.specs.commands.output import Emitter
 def scrub_report(backend, root: str) -> tuple[list[dict], list[tuple[dict, str]]]:
     """One row per spec that needs attention, and the `(info, normalized text)` writes the
     path rows would land."""
-    pats = patterns(require_denylist=False)
+    pats = patterns(root, require_denylist=False)
     ids = [row["id"] for row in backend.list_specs()]
     rows, writes = [], []
     for spec_id, info in backend.read_specs(ids).items():
@@ -43,7 +43,7 @@ def cmd_scrub(args, root: str, out: Emitter) -> int:
             for info, text in writes:
                 backend.write_spec(info, text)
     flagged = [row for row in rows if row["findings"]]
-    denylist = denylist_path()
+    denylist = denylist_path(root)
     payload = {"ok": True, "applied": bool(args.apply), "normalized": len(writes) if args.apply else 0,
                "denylist": "present" if denylist.is_file() else "absent", "specs": rows}
     human = "".join(

@@ -6,16 +6,20 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from quenching.common import access
 from quenching.common.git import real_git_path
-from quenching.common.links import _linked_part
-from quenching.common.deploy import DEPLOYING, MANIFEST, dumps_hash_manifest, read_manifest
+from quenching.common.links import (_git_folders, _in_git_dir, _is_link, _linked_part, _outside,
+                                    _safe_relative)
+from quenching.common.deploy import (COMPILED, DEPLOYING, MANIFEST, drop_bytecode, dumps_hash_manifest,
+                                     is_bytecode, read_manifest)
 from quenching.common.modules import hook_rules_refusal
 from quenching.common.opencode_guard import deploy_warning, guard_report
 from quenching.common import workspace as workspace_settings
@@ -45,6 +49,12 @@ TOOL_REWRITTEN = {deploy_tree.CLAUDE_SKILLS + "/.generated-files.json"}
 # The sha256 of what the last deploy wrote in the source repository, whose tracked manifest records
 # none. Local and git-ignored, so two branches never conflict on it.
 WRITTEN = ".quenching/deploy-written.json"
+# `{rel: [sha256]}` a write meant to leave, recorded before its first file and dropped after the
+# manifest: what an interrupted write left is the deploy's, not an edit made in the target.
+PENDING = ".quenching/deploy-pending.json"
+# The suffix of the file `_replace` writes beside its destination; a killed write leaves it behind.
+TEMPORARY = ".cq-tmp"
+LEFTOVER = re.compile(rf"\.(.+)\.[0-9a-f]{{8}}{re.escape(TEMPORARY)}", re.DOTALL)
 HOOKS_PATH = deploy_tree.PAYLOAD + "/assets/githooks"
 # The client families a repository may ask the deploy to project. `github` is the `.github/agents`
 # tree; 463 and 464 extend the same value with their own artifacts, never a harness branch.
@@ -370,8 +380,39 @@ def _bridge_hashes(target: Path) -> dict[str, str]:
 
 
 def _owned_hashes(target: Path, previous: dict | None) -> dict[str, str]:
-    """The files this deploy owns: its own manifest's, plus the bridge's (the deploy's wins)."""
-    return {**_bridge_hashes(target), **_recorded_hashes(previous)}
+    """The files this deploy owns: its own manifest's, plus the bridge's (the deploy's wins), plus
+    what an interrupted write created before any manifest named it."""
+    owned = {**_bridge_hashes(target), **_recorded_hashes(previous)}
+    for rel, digests in _interrupted(target).items():
+        path = target / rel
+        if (rel not in owned and _safe_relative(rel) and _contained(target, path)
+                and not path.is_symlink() and _holds(path, digests)):
+            owned[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return owned
+
+
+def _interrupted(target: Path) -> dict[str, set[str]]:
+    """`PENDING`: empty when no write was interrupted, or the record cannot be read."""
+    record = target / PENDING
+    if record.is_symlink() or not _contained(target, record):
+        return {}
+    try:
+        document = json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(document, dict):
+        return {}
+    return {rel: {digest for digest in digests if isinstance(digest, str)}
+            for rel, digests in document.items() if isinstance(digests, list)}
+
+
+def _holds(path: Path, digests: set[str] | None) -> bool:
+    """The file holds one of the hashed contents, a CRLF work-tree copy of it included."""
+    if not digests or not path.is_file():
+        return False
+    data = path.read_bytes()
+    return bool(digests & {hashlib.sha256(data).hexdigest(),
+                           hashlib.sha256(deploy_tree.eol_canonical(data)).hexdigest()})
 
 
 def _mcp_recorded(previous: dict | None) -> list[str]:
@@ -416,15 +457,15 @@ def _opencode_wanted(target: Path, current: str | None, env: dict,
     checkout, so they live in that machine's global config, written by the per-user bootstrap;
     one a past deploy recorded is stripped before this merge and not written again.
 
-    `recorded` (`--check`) hands back what the last deploy decided instead of deriving it: the
-    depth names that machine's global config, so another clone of a committed `opencode.json` is
-    not drift."""
+    `recorded` (`--check`) hands back the depth the last deploy decided instead of deriving it: it
+    names that machine's global config, so another clone of a committed `opencode.json` is not
+    drift. The shell rules are the source's on every machine, so one it no longer ships leaves."""
     # No permission key refuses `worktree_create` (OpenCode v2.4.4), so nothing is denied; a
     # recorded deny of an earlier deploy is stripped before this merge and not written again.
     deny: list[str] = []
     if recorded is not None:
         return {"subagentDepth": recorded.get("subagentDepth"), "externalDirectory": [],
-                "bash": list(recorded.get("bash") or []), "denyTools": deny}, []
+                "bash": list(access.OPENCODE_BASH), "denyTools": deny}, []
     warnings: list[str] = []
     depth: int | None = mcpfiles.SUBAGENT_DEPTH
     try:
@@ -463,7 +504,8 @@ def _mcp_merge(target: Path, wanted: dict[str, list[str]], previous: dict | None
     `wanted` maps each file to the argv its entry carries; a file the last deploy wrote and that is
     no longer wanted loses only that entry. Nothing is touched that cannot be read safely.
     `opencode.json` also carries the extras of `_opencode_wanted`; what a past deploy recorded
-    there (`opencodeConfig`) is taken out first, so a changed pattern never lingers.
+    there (`opencodeConfig`) and this one no longer wants is taken out, and the rest stays where it
+    is, because OpenCode applies the last rule that matches.
     `keep_patterns` (`--check`) reuses the recorded depth: it names the deploying machine's
     global config, so another clone of a committed `opencode.json` is not drift. A write does the
     same when the file already carries every recorded value, so it never swaps a checkout's own
@@ -492,25 +534,24 @@ def _mcp_merge(target: Path, wanted: dict[str, list[str]], previous: dict | None
             extras, why = _opencode_wanted(target, base, os.environ if env is None else env,
                                            recorded=recorded if reuse else None)
             warnings.extend(why)
+            gone = mcpfiles.retired(recorded, extras) if recorded else None
+            kept = (mcpfiles.opencode_strip(current, gone)
+                    if current and gone and any(v not in (None, []) for v in gone.values()) else current)
             new = (None if current is not None and base is None
-                   else mcpfiles.merged(rel, base, wanted[rel], extras))
-            # Record only what this merge writes: a depth or an allow the user already had is
+                   else mcpfiles.merged(rel, kept, wanted[rel], extras))
+            # Record only what the deploy writes: a depth or an allow the user already had is
             # theirs, and the removal must not take it out.
-            written = mcpfiles.written_extras(base, extras)
-            opencode = written if new is not None and (
-                written["subagentDepth"] is not None or written["externalDirectory"]
-                or written["bash"] or written["denyTools"]) else None
-            if (opencode is None and recorded is None and not keep_patterns and new is not None
-                    and current is not None and mcpfiles.NAME in current
-                    and (extras["subagentDepth"] is not None or extras["externalDirectory"]
-                         or extras["bash"] or extras["denyTools"])):
+            written = mcpfiles.written_extras(kept, extras, recorded)
+            if (recorded is None and not keep_patterns and current is not None
+                    and mcpfiles.NAME in current and not any(written.values())):
                 # A merge dropped the record of an `opencode.json` that already carries this
                 # machine's extras: write nothing there, but record them again, so another
                 # machine's `--check` reuses them instead of deriving its own.
-                opencode = {"subagentDepth": extras["subagentDepth"],
-                            "externalDirectory": list(extras["externalDirectory"]),
-                            "bash": list(extras["bash"]),
-                            "denyTools": list(extras["denyTools"])}
+                written = mcpfiles.written_extras(kept, extras, recorded=extras)
+            opencode = written if new is not None and any(
+                v not in (None, []) for v in written.values()) else None
+            if new is not None:
+                warnings.extend(mcpfiles.overridden_warnings(new, extras))
         elif rel in wanted:
             new = mcpfiles.merged(rel, current, wanted[rel])
         elif current is not None and mcpfiles.NAME in current:
@@ -543,6 +584,8 @@ def _edited(target: Path, rel: str, recorded: str | None, deleting: bool = False
     """
     if deleting and (target / rel).is_symlink():
         return True
+    if _holds(target / rel, _interrupted(target).get(rel)):
+        return False
     if recorded == deploy_tree.SOURCE_DERIVED and deleting and rel not in TOOL_REWRITTEN:
         status = _git_status(target, rel)
         if not status:
@@ -550,12 +593,28 @@ def _edited(target: Path, rel: str, recorded: str | None, deleting: bool = False
         recorded = _written(target).get(rel)
         if recorded is None:
             return True
-    if recorded in (None, deploy_tree.SOURCE_DERIVED) or rel in TOOL_REWRITTEN:
+    if (recorded in (None, deploy_tree.SOURCE_DERIVED) or rel in TOOL_REWRITTEN
+            or Path(rel).suffix in COMPILED):
         return False
-    data = (target / rel).read_bytes()
+    data = _without_bridge_marker(rel, (target / rel).read_bytes())
     # The raw hash still matches a manifest a Windows deploy recorded before the tree was canonical.
     return recorded not in {hashlib.sha256(data).hexdigest(),
                             hashlib.sha256(deploy_tree.eol_canonical(data)).hexdigest()}
+
+
+def _without_bridge_marker(rel: str, data: bytes) -> bytes:
+    """`data` of a skill's source `SKILL.md`, without the marker line when that line, where the
+    bridge puts it, is all an older version's write through a link added; else `data` as is."""
+    parts = PurePosixPath(rel).parts
+    if len(parts) != 4 or parts[:2] != (".agents", "skills") or parts[3] != bridge_cmd.SKILL_FILE:
+        return data
+    marked = deploy_tree.eol_canonical(data)
+    plain = marked.replace(f"{bridge_cmd.marker(parts[2])}\n".encode(), b"", 1)
+    try:
+        again = bridge_cmd.with_marker(plain.decode("utf-8"), parts[2]).encode("utf-8")
+    except UnicodeDecodeError:
+        return data
+    return plain if again == marked else data
 
 
 def _written(target: Path) -> dict:
@@ -600,11 +659,11 @@ def _tracked_bytecode(target: Path) -> list[str]:
         return []
     if done.returncode != 0:
         return []
-    tracked = [name for name in done.stdout.split("\0") if name and deploy_tree._is_build(Path(name))]
+    tracked = [name for name in done.stdout.split("\0") if name and is_bytecode(Path(name))]
     if not tracked:
         return []
     # Only bytecode: the pathspecs match `.pyc`, `.pyo` and anything under `__pycache__` (what
-    # `_is_build` counts), never the `.py` sources; single quotes serve bash and PowerShell alike.
+    # `is_bytecode` counts), never the `.py` sources; single quotes serve bash and PowerShell alike.
     specs = " ".join(f"':(glob){folder}/**/{tail}'" for tail in ("*.pyc", "*.pyo", "__pycache__/**"))
     return [f"git tracks {len(tracked)} bytecode file(s) under {folder}/, which the generated "
             f"{folder}/.gitignore does not untrack; run `git rm -r --cached --ignore-unmatch -- "
@@ -793,13 +852,13 @@ def plan(target: Path, built: dict, previous: dict | None,
     owned = set(hashes)
     mirrored = set(built.get("mirrored", ()))
     changes: list[dict] = []
-    conflicts: list[dict] = []
+    conflicts = _escaping(target, {*tree, MANIFEST, *_present(target, owned)})
+    escaping = {conflict["path"] for conflict in conflicts}
     for rel, (data, _mode_) in sorted(tree.items()):
         path = target / rel
-        if not _contained(target, path):
-            conflicts.append({"path": rel, "why": "a symlinked directory resolves it outside "
-                                                  "the target"})
-        elif not path.exists():
+        if rel in escaping:
+            continue
+        if not path.exists():
             changes.append(_change("create", rel))
         elif not path.is_file():
             conflicts.append({"path": rel, "why": "a directory occupies a generated file's path"})
@@ -824,14 +883,16 @@ def plan(target: Path, built: dict, previous: dict | None,
             # The executable bit is the only part of the mode git carries and a caller can
             # observe; a checkout under umask 0002 creates every file 0o664, which is not drift.
             changes.append(_change("mode", rel))
-    for rel in sorted(owned - set(tree)):
+    for rel in sorted(owned - set(tree) - escaping):
         if (target / rel).is_file():
             changes.append(_change("edited" if _edited(target, rel, hashes.get(rel), deleting=True)
                                    else "delete", rel))
     # A file no manifest owns inside a folder this deploy writes whole (a merge that took another
     # branch's manifest leaves one behind): the commit is the record, as on the owned delete path.
+    written = set(tree) | owned | set(_interrupted(target))
     for rel in _strays(target, built, owned):
-        changes.append(_change("edited" if _uncommitted(target, rel) else "delete", rel))
+        changes.append(_change("edited" if not _leftover(target, rel, written)
+                               and _uncommitted(target, rel) else "delete", rel))
     # The generated per-user bootstraps live in `.quenching/`, which git ignores: a clone that lacks
     # them is not drift (the CI checkout never has them), and a present copy that differs is stale but
     # local and regenerable: a warning, never a change, so a release leaves the gate green.
@@ -867,6 +928,13 @@ def plan(target: Path, built: dict, previous: dict | None,
             changes.append(_change("manifest", MANIFEST))
     else:
         changes.append(_change("create", MANIFEST))
+    # The strays and the seeds are only known here; the files the deploy merges keys into are the
+    # person's, and may be links to a dotfile.
+    late = _escaping(target, {change["path"] for change in changes
+                              if change["change"] in ("edited", "delete", "seed")})
+    conflicts += [conflict for conflict in late if conflict["path"] not in escaping]
+    escaping |= {conflict["path"] for conflict in late}
+    changes = [change for change in changes if change["path"] not in escaping]
     return {"changes": changes, "conflicts": conflicts, "warnings": warnings,
             "suggestions": _workspace_suggestions(target, workspace)}
 
@@ -920,16 +988,98 @@ def _settings_merge(target: Path, built: dict, previous: dict | None,
             "changed": delete or (merged.text is not None and merged.text != current)}
 
 
-def _safe_relative(rel: str) -> bool:
-    path = Path(rel)
-    return not path.is_absolute() and ".." not in path.parts and "\\" not in rel
-
-
 def _contained(target: Path, path: Path) -> bool:
     """The path resolves inside the target: a symlinked directory cannot carry a write out."""
     root = os.path.realpath(target)
     parent = os.path.realpath(path.parent)
     return parent == root or parent.startswith(root + os.sep)
+
+
+def _present(target: Path, rels: set[str]) -> set[str]:
+    """The `rels` with something on disk to delete, a dangling link included."""
+    return {rel for rel in rels if os.path.lexists(target / rel)}
+
+
+def _linked_caches(target: Path, rels: set[str]) -> set[str]:
+    caches = {f"{folder}/__pycache__" for folder in
+              {rel.rpartition("/")[0] for rel in rels if rel.endswith(".py")}}
+    return {rel for rel in caches if _is_link(str(target / rel))}
+
+
+def _escaping(target: Path, rels: set[str]) -> list[dict]:
+    """The conflicts of the generated `rels` that resolve outside the target, `--force` or not. A
+    linked `__pycache__` beside a generated `.py` counts: the deploy writes and deletes bytecode."""
+    generated = {*rels, *_linked_caches(target, rels)}
+    return [{"path": rel, "why": why} for rel in sorted(generated)
+            if _safe_relative(rel) and (why := _outside(target, rel))]
+
+
+def _destinations(target: Path, built: dict, previous: dict | None) -> set[str]:
+    """Every path a write of `built` may create, change or delete."""
+    owned = set(_owned_hashes(target, previous))
+    assets = f"{deploy_tree.PAYLOAD}/assets"
+    rels = {*built["tree"], *(built.get("bootstrap") or {}), *_present(target, owned),
+            *_strays(target, built, owned), *(built["manifest"].get("mcpFiles") or []),
+            *_mcp_recorded(previous), MANIFEST, PENDING, WRITTEN,
+            *(rel for rel in built["seeds"] if not (target / rel).exists()),
+            # `_precompile` compiles this whole folder and `_sweep_bytecode_only` empties the other.
+            assets, f"{assets}/bin/quenching", f"{assets}/bin/{DEPLOYING}",
+            *(path.relative_to(target).as_posix() for path in (target / assets).rglob("__pycache__")
+              if _is_link(str(path)))}
+    if built.get("settings") is not None or (previous or {}).get("claudeSettings"):
+        rels.add(SETTINGS)
+    return rels
+
+
+def _link_refusal(target: Path, rels: set[str]) -> dict | None:
+    """The refusal of the whole run, `--force` or not, before its first byte: one of `rels` really
+    is in git's own folder, where a file can run as a hook, or is the source of its own copy."""
+    folders = _git_folders(str(target))
+
+    def in_git(rel: str) -> bool:
+        return _in_git_dir(str(target), os.path.realpath(target / rel), folders)
+    found: dict[str, str] = {}
+    entries = False
+    for rel in sorted({*rels, *_linked_caches(target, rels)}):
+        if not _safe_relative(rel) or not in_git(rel):
+            continue
+        parts = rel.split("/")
+        way = next(way for way in (".", *("/".join(parts[:n + 1]) for n in range(len(parts))))
+                   if in_git(way))
+        if _is_link(str(target / way)):
+            found[way] = f"a symlink leads it into git's own folder, to {os.path.realpath(target / way)}"
+        elif way == ".":
+            found[way] = "the target itself is git's own folder, or in it"
+        else:
+            entries = True
+            found[rel] = "a deploy record names a path in git's own folder"
+    if found:
+        return {"code": "ct-deploy-git-folder",
+                "conflicts": [{"path": path, "why": why} for path, why in found.items()],
+                "message": "the deploy never touches git's own folder, where a file can run as a "
+                           "hook, so nothing was written or deleted: "
+                           + "; ".join(f"{path} ({why})" for path, why in found.items()),
+                "remedy": ("after review, delete each path named from the record that lists it "
+                           f"({MANIFEST}, {bridge_cmd.MANIFEST.as_posix()} or {PENDING}), and remove "
+                           "each symlink named" if entries else
+                           "point --target at a checkout with git's folder elsewhere" if "." in found else
+                           "remove each symlink named (what it points to stays)")
+                          + ", then run the same command again"}
+    source, home = bridge_cmd.SOURCE.as_posix(), bridge_cmd.DESTINATION.as_posix()
+    found = bridge_cmd.shared_with_source(target, {
+        rel.removeprefix(home + "/") for rel in rels
+        if _safe_relative(rel) and rel.startswith(home + "/")})
+    if not found:
+        return None
+    shared, links = [f"{home}/{name}" for name in found], sorted(set(found.values()))
+    return {"code": "ct-deploy-same-file",
+            "conflicts": [{"path": path, "why": "a symlink makes the copy and its source the same "
+                                                "files"} for path in shared],
+            "message": f"a symlink ({', '.join(links)}) makes these copies and their source in "
+                       f"{source} the same files, so nothing was written or deleted: "
+                       + ", ".join(shared),
+            "remedy": f"make {source} hold the real files, remove the symlink {', '.join(links)}, "
+                      "then run the same command again"}
 
 
 def _strays(target: Path, built: dict, owned: set[str]) -> list[str]:
@@ -943,10 +1093,17 @@ def _strays(target: Path, built: dict, owned: set[str]) -> list[str]:
             continue
         for path in root.rglob("*"):
             rel = path.relative_to(target).as_posix()
-            if (path.is_file() and not deploy_tree._is_build(path)
+            if (path.is_file() and not is_bytecode(path)
                     and rel not in tree and rel not in owned):
                 found.add(rel)
     return sorted(found)
+
+
+def _leftover(target: Path, rel: str, written: set[str]) -> bool:
+    """A temporary `_replace` left behind: its exact name, beside a file this deploy writes."""
+    found = LEFTOVER.fullmatch(PurePosixPath(rel).name)
+    return (bool(found) and not (target / rel).is_symlink()
+            and PurePosixPath(rel).with_name(found[1]).as_posix() in written)
 
 
 def _unlink_owned(target: Path, rel: str) -> None:
@@ -954,16 +1111,11 @@ def _unlink_owned(target: Path, rel: str) -> None:
     if not (path.is_file() and _safe_relative(rel) and _contained(target, path)):
         return
     path.unlink()
-    if path.suffix == ".py":
-        # The bytecode `_precompile` (or the first import) wrote beside it is no one's file once
-        # the source is gone, and it would keep the directory from ever emptying.
-        cache = path.parent / "__pycache__"
-        for stale in cache.glob(f"{path.stem}.*.pyc"):
-            stale.unlink()
-        if cache.is_dir() and not any(cache.iterdir()):
-            cache.rmdir()
+    drop_bytecode(path)
     parent = path.parent
-    while parent != target and parent.is_dir() and not any(parent.iterdir()):
+    # A link on the way up is the person's: it stays, and `rmdir` refuses it.
+    while (parent != target and not _is_link(str(parent)) and parent.is_dir()
+           and not any(parent.iterdir())):
         parent.rmdir()
         parent = parent.parent
 
@@ -985,6 +1137,41 @@ def _sweep_bytecode_only(target: Path) -> None:
             shutil.rmtree(package)
 
 
+def _replace(path: Path, data: bytes, mode: int | None = None) -> None:
+    """Swap `data` in at `path` through a temporary file beside it, so a write killed half way
+    leaves the old bytes or the new ones, never a cut file.
+
+    A link stays a link: the file it names is replaced. Without `mode` an existing file keeps its
+    own and a new one takes the umask's."""
+    path = Path(os.path.realpath(path))
+    if mode is None and path.is_file():
+        mode = stat.S_IMODE(path.stat().st_mode)
+    temporary = path.parent / f".{path.name}.{secrets.token_hex(4)}{TEMPORARY}"
+    try:
+        # Born private when a mode follows: the umask must not expose a private file's bytes first.
+        with open(temporary, "xb", opener=lambda name, flags: os.open(
+                name, flags, 0o666 if mode is None else 0o600)) as handle:
+            handle.write(data)
+        if mode is not None:
+            os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _record_pending(target: Path, tree: dict) -> None:
+    """Add this write's plan to `PENDING`, keeping what an earlier interrupted one meant to leave."""
+    record = target / PENDING
+    if record.is_symlink() or not _contained(target, record):
+        return
+    intended = _interrupted(target)
+    for rel, (data, _mode_) in tree.items():
+        intended.setdefault(rel, set()).add(hashlib.sha256(data).hexdigest())
+    record.parent.mkdir(parents=True, exist_ok=True)
+    _replace(record, json.dumps({rel: sorted(found) for rel, found in sorted(intended.items())})
+             .encode("utf-8"))
+
+
 def _write_mcp(target: Path, merge: dict | None) -> None:
     for item in (merge or {}).get("files", []):
         path = target / item["rel"]
@@ -992,7 +1179,7 @@ def _write_mcp(target: Path, merge: dict | None) -> None:
             _unlink_owned(target, item["rel"])
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(item["text"].encode("utf-8"))
+            _replace(path, item["text"].encode("utf-8"))
 
 
 def _write_bootstrap(target: Path, built: dict, written: list[str] | None = None) -> list[str]:
@@ -1028,6 +1215,7 @@ def write(target: Path, built: dict, result: dict, prune_legacy: bool) -> None:
     tree, seeds = built["tree"], built["seeds"]
     previous = read_manifest(str(target)) or {}
     owned = set(_owned_hashes(target, previous))
+    _record_pending(target, tree)
     # From the first file touched to the manifest, a running MCP server starts no new code; a
     # write that dies half way leaves the marker for the next one to remove.
     server_bin = f"{deploy_tree.PAYLOAD}/assets/bin"
@@ -1045,12 +1233,13 @@ def write(target: Path, built: dict, result: dict, prune_legacy: bool) -> None:
         if not _safe_relative(rel):
             raise ValueError(f"unsafe deploy path: {rel}")
         path = target / rel
-        if not _contained(target, path):
+        if _outside(target, rel):
             raise ValueError(f"deploy path leaves the target through a symlink: {rel}")
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.is_file() or not _same(path, data):
-            path.write_bytes(data)
-        os.chmod(path, mode)
+            _replace(path, data, mode)
+        else:
+            os.chmod(path, mode)
     _write_bootstrap(target, built)
     legacy_config = (target / ".claude/quenching.json").exists()
     for rel, text in seeds.items():
@@ -1059,7 +1248,7 @@ def write(target: Path, built: dict, result: dict, prune_legacy: bool) -> None:
         path = target / rel
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8", newline="\n")
+            _replace(path, text.encode("utf-8"))
     merged = built.get("merged")
     if merged and merged["changed"]:
         path = target / SETTINGS
@@ -1067,24 +1256,24 @@ def write(target: Path, built: dict, result: dict, prune_legacy: bool) -> None:
             path.unlink()
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(merged["text"], encoding="utf-8", newline="\n")
+            _replace(path, merged["text"].encode("utf-8"))
     _write_mcp(target, built.get("mcpMerge"))
     if prune_legacy:
         pointer = target / "CLAUDE.md"
         if pointer.is_file() and pointer.read_text(encoding="utf-8").strip() == "@AGENTS.md":
             pointer.unlink()
     (target / MANIFEST).parent.mkdir(parents=True, exist_ok=True)
-    # `newline="\n"` on every text write: the deployed tree is LF on Windows too, and a merged
-    # user file goes out with the line endings its text already carries.
-    (target / MANIFEST).write_text(dumps_hash_manifest(built["manifest"]),
-                                   encoding="utf-8", newline="\n")
+    # Every text goes out as bytes: the deployed tree is LF on Windows too, and a merged user
+    # file goes out with the line endings its text already carries.
+    _replace(target / MANIFEST, dumps_hash_manifest(built["manifest"]).encode("utf-8"))
     record = target / WRITTEN
     if (deploy_tree.SOURCE_DERIVED in built["manifest"]["files"].values()
             and _contained(target, record) and not record.is_symlink()):
         record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text(json.dumps({rel: hashlib.sha256(data).hexdigest()
-                                      for rel, (data, _mode_) in sorted(tree.items())}),
-                          encoding="utf-8", newline="\n")
+        _replace(record, json.dumps({rel: hashlib.sha256(data).hexdigest()
+                                     for rel, (data, _mode_) in sorted(tree.items())})
+                 .encode("utf-8"))
+    _unlink_owned(target, PENDING)
     if _contained(target, marker):
         marker.unlink(missing_ok=True)
 
@@ -1174,6 +1363,19 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+def _guard_missing(harnesses: list[str], built: dict, previous: dict | None) -> dict | None:
+    """A source without the OpenCode plugin would delete the one the target carries, unannounced."""
+    prefix = deploy_tree.OPENCODE_PLUGIN + "/"
+    if "opencode" not in harnesses or any(rel.startswith(prefix) for rel in built["tree"]) \
+            or not any(rel.startswith(prefix) for rel in (previous or {}).get("files") or {}):
+        return None
+    return {"code": "ct-deploy-guard-missing",
+            "message": "the target carries the quenching-guard plugin and this source does not; "
+                       "the deploy would remove it, so nothing was written",
+            "remedy": "deploy from a complete quenching checkout (`python3 quenching/assets/bin/cq "
+                      "deploy`) or a wheel that carries the plugin"}
+
+
 def _evaluate(args, target: Path, previous: dict | None) -> tuple[dict | None, dict | None]:
     """What `cq deploy` would do for `args`, without writing: `(refusal, None)` or `(None, state)`."""
     unreadable = deploy_rules.config_error(target)
@@ -1259,6 +1461,10 @@ def _evaluate(args, target: Path, previous: dict | None) -> tuple[dict | None, d
         return {"code": "ct-deploy-source", "message": str(exc),
                 "remedy": getattr(exc, "remedy", None)
                 or "run deploy from a complete quenching checkout or wheel"}, None
+    refusal = (_guard_missing(harnesses, built, previous)
+               or _link_refusal(target, _destinations(target, built, previous)))
+    if refusal:
+        return refusal, None
     try:
         built["merged"] = _settings_merge(target, built, previous, keep=args.check)
     except claude_settings.SettingsRefusal as exc:
@@ -1387,8 +1593,11 @@ def main(argv: list[str], before_write=None) -> int:
                       regress["lost"])
     if args.write and result["conflicts"]:
         return refuse({"code": "ct-deploy-unowned", "conflicts": result["conflicts"],
-                       "message": "the target holds files no deploy manifest owns; nothing was written",
-                       "remedy": "move or rename the listed files, or remove them after review"},
+                       "message": "the target holds files no deploy manifest owns, or generated "
+                                  "files a symlink takes outside it; nothing was written",
+                       "remedy": "move or rename the listed files, or remove them after review; "
+                                 "replace a listed symlink by a regular file or folder (--force "
+                                 "does not write through it)"},
                       args.json, [f"{c['path']} — {c['why']}" for c in result["conflicts"]])
     written = False
     refusal = before_write() if args.write and before_write else None
@@ -1450,6 +1659,23 @@ def _remove_main(target: Path, previous: dict | None, args) -> int:
                                   "nothing is removed",
                        "remedy": "a surface installed before the manifest existed is removed by "
                                  "reverting the commit that installed it"}, args.json, [])
+    listed = previous.get("bootstrap")
+    generated = {*_owned_hashes(target, previous), MANIFEST, *(
+        rel for rel in (listed if isinstance(listed, list) else []) if isinstance(rel, str))}
+    present = _present(target, generated)
+    refusal = _link_refusal(target, present | _present(target, {
+        SETTINGS, PENDING, WRITTEN, *_mcp_recorded(previous)}))
+    if refusal:
+        return refuse(refusal, args.json, [])
+    conflicts = _escaping(target, present)
+    if conflicts:
+        return refuse({"code": "ct-deploy-unowned", "conflicts": conflicts,
+                       "message": "a symlink takes generated files outside the target; nothing was "
+                                  "removed",
+                       "remedy": "after review, replace each symlink named above with a regular "
+                                 "file or folder holding the same content, then run the same "
+                                 "command again"},
+                      args.json, [f"{c['path']} — {c['why']}" for c in conflicts])
     try:
         result = remove_plan(target, previous)
     except claude_settings.SettingsRefusal as exc:
@@ -1471,10 +1697,11 @@ def _remove_main(target: Path, previous: dict | None, args) -> int:
             if merged["delete"]:
                 path.unlink()
             elif merged["text"] is not None:
-                path.write_text(merged["text"], encoding="utf-8", newline="\n")
+                _replace(path, merged["text"].encode("utf-8"))
         _write_mcp(target, result["mcp"])
         (target / MANIFEST).unlink()
         _unlink_owned(target, WRITTEN)
+        _unlink_owned(target, PENDING)
         written = True
     warnings = [f"kept {rel}: edited in the target, so it is now the target's own file"
                 for rel in kept] + result["mcp"]["warnings"]

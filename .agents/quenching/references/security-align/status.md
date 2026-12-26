@@ -14,9 +14,9 @@ The read-only status/audit view of the security pillar. It reports live evidence
 security_read(verb="audit", root="$TARGET_ROOT")
 ```
 
-Branch on the JSON and exit code: `0` is a measured report, `1` carries reported observations, and
-`2` is a refusal. On exit `2`, preserve the refusal and affected path exactly. On exit `0` or `1`, the returned payload is the
-complete read model.
+Branch on the JSON and exit code: `0` is a report with no question `refused`; `2` with `questions`
+is the full report, some `refused`; `2` without it is a refusal: preserve it and the affected path
+exactly. A payload with `questions` is the complete read model.
 
 ## Workflow
 

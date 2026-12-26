@@ -22,6 +22,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from quenching.common.frontmatter import split_key
 from quenching.common.output import finding
 from quenching.components.commands import bridge
 from quenching.components.commands.cost import STAGE_FILE_RE, measure_command
@@ -116,10 +117,10 @@ def _frontmatter(text: str) -> dict[str, str]:
     out: dict[str, str] = {}
     key = None
     for line in text[3:end].splitlines():
-        match = re.match(r"([A-Za-z_-]+):\s*(.*)$", line)
-        if match:
-            key = match.group(1)
-            out[key] = match.group(2).strip().strip("'\"").lstrip(">|-").strip()
+        found = split_key(line)
+        if found:
+            key = found[0]
+            out[key] = found[1].strip().strip("'\"").lstrip(">|-").strip()
         elif key and line.startswith((" ", "\t")):
             out[key] = (out[key] + " " + line.strip()).strip()
     return out

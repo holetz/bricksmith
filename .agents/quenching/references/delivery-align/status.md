@@ -48,7 +48,7 @@ Report one compact table:
 
 Preserve every finding's code, band, severity, message and path. Distinguish no delivery signal
 (`not-applicable`) from an applicable provider whose workflow shape was not measured. For an
-actionable mechanical or structural finding, name `/quenching-align delivery`; for a judgement
+actionable structural finding, name `/quenching-align delivery`; for a judgement
 finding, retain the evidence and name the target owner's closing decision from `delivery-align/bands.md`.
 
 **Done when:** every returned field has an evidence row, every finding keeps its code and band,

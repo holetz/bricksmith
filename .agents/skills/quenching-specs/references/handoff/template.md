@@ -2,9 +2,8 @@
 
 The sections every quenching handoff carries, in this order, each as a `## ` heading exactly as
 named. `/quenching-specs handoff` writes it. `specs_write(verb="handoff_write")` refuses a handoff without
-`## Last Request` and `## Next Actions`. Leave out any other section that would be empty. Do not
-list edited files or commits: `specs_read(verb="handoff_facts")` adds those exactly,
-under `## Facts`.
+`## Last Request` and `## Next Actions`. Leave out any other section that would be empty. Close with
+`## Facts`: the branch, spec, files and commits `specs_read(verb="handoff_facts")` returned.
 
 ## Handoff Confidence
 One line: High, Medium or Low, then why ("Medium: the reason for the last test failure is not in

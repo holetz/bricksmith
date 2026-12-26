@@ -1,11 +1,14 @@
 """Static finding checks over one toolchain inventory."""
 from __future__ import annotations
 
+import posixpath
 import re
 from itertools import combinations
 from pathlib import Path
 
 from quenching.common.front import register_checks
+from quenching.git.slots import location
+from quenching.toolchain.inventory import _read_text, _read_toml
 from quenching.toolchain.model import Artifact, Finding, ToolchainInventory
 
 
@@ -26,6 +29,20 @@ def _finding(code: str, message: str, path: str) -> Finding:
         "tc-lock-stale", "tc-config-duplicate", "tc-generated-stale"
     } else "Structural"
     return Finding(code, "error", message, path=path, band=band)
+
+
+def check_manifest_unreadable(inventory: ToolchainInventory) -> list[Finding]:
+    findings = []
+    for artifact in inventory.manifests:
+        reason = artifact.details.get("parse")
+        # `tomllib`, which pip and hatchling read `pyproject.toml` with, rejects the mark.
+        if reason == "ok" and artifact.details.get("byteOrderMark"):
+            reason = "byte-order mark, which Python's `tomllib` rejects"
+        if reason != "ok":
+            findings.append(_finding("tc-manifest-unreadable",
+                                     f"manifest `{artifact.path}` could not be read: {reason}",
+                                     artifact.path))
+    return findings
 
 
 def check_lock_stale(inventory: ToolchainInventory) -> list[Finding]:
@@ -174,7 +191,7 @@ def check_build_backend(inventory: ToolchainInventory) -> list[Finding]:
             continue
         if artifact.details.get("uvPackage") is False:
             continue
-        # An unreadable manifest stays accused: no other finding reports it.
+        # An unreadable manifest is accused here too: nothing proves it is not buildable.
         if artifact.details.get("parse") == "ok" and not artifact.details.get("hasProject"):
             continue
         findings.append(_finding("tc-build-backend-missing",
@@ -193,11 +210,94 @@ def check_key_unarbitered(inventory: ToolchainInventory) -> list[Finding]:
     return findings
 
 
+_SDIST_RULES = {"/.worktrees/**", ".worktrees/**"}
+# Unanchored is not one: a build inside a slot matches it and hatch drops the whole `.gitignore`.
+_GITIGNORE_RULES = {"/.worktrees", "/.worktrees/", "/.worktrees/**"}
+_DOCKER_RULES = {".worktrees", ".worktrees/**", "**/.worktrees", "**/.worktrees/**", "*", "**"}
+
+
+def _table(data: object, *keys: str) -> dict:
+    for key in keys:
+        data = data.get(key) if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else {}
+
+
+def _strings(value: object) -> list[str]:
+    """The string items of a TOML list; any other shape reads as absent."""
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def _listed_reaches_slots(path: str) -> bool:
+    """Whether an `only-include` or `packages` path is the root or lies in `.worktrees/`."""
+    return posixpath.normpath(path).strip("/").split("/")[0] in {"", ".", ".worktrees"}
+
+
+def _pattern_skips_slots(pattern: str) -> bool:
+    """Whether an `include` pattern is anchored at a literal first segment outside `.worktrees/`."""
+    first = pattern[1:].split("/")[0]
+    return pattern.startswith("/") and first != ".worktrees" and not set(first) & set("*?[")
+
+
+def _sdist_carries_slots(root: Path) -> bool:
+    """Whether the root's hatch sdist has nothing keeping `.worktrees/` out."""
+    project, error = _read_toml(root / "pyproject.toml")
+    if error or _table(project, "build-system").get("build-backend") != "hatchling.build":
+        return False
+    hatch = _table(project, "tool", "hatch")
+    if (root / "hatch.toml").is_file():  # replaces `[tool.hatch]`
+        hatch = _read_toml(root / "hatch.toml")[0] or {}
+    build = _table(hatch, "build")
+    options = {**build, **_table(build, "targets", "sdist")}
+    # An exclusion beats every selection below.
+    if _SDIST_RULES & set(_strings(options.get("exclude"))):
+        return False
+    if options.get("ignore-vcs") is not True:
+        ignored = (_read_text(root / ".gitignore") or "").splitlines()
+        if _GITIGNORE_RULES & {line.rstrip() for line in ignored}:
+            return False
+    # A listed selection makes hatch skip `include`.
+    listed = _strings(options.get("only-include") or options.get("packages"))
+    if listed:
+        return any(_listed_reaches_slots(path) for path in listed)
+    include = _strings(options.get("include"))
+    return not (include and all(_pattern_skips_slots(item) for item in include))
+
+
+def _context_carries_slots(root: Path) -> str | None:
+    """The ignore file a root `Dockerfile` builds under when it lets `.worktrees/` in."""
+    if not (root / "Dockerfile").is_file():
+        return None
+    name = "Dockerfile.dockerignore"
+    if not (root / name).is_file():
+        name = ".dockerignore"
+    rules = {line.strip().strip("/") for line in (_read_text(root / name) or "").splitlines()}
+    return None if _DOCKER_RULES & rules else name
+
+
+def check_slots_packaged(inventory: ToolchainInventory) -> list[Finding]:
+    """Advisory: slots inside the checkout are hidden from git, not from a packer."""
+    if location(inventory.repo_root) != "inside":
+        return []
+    root = Path(inventory.repo_root)
+    carriers = []
+    if _sdist_carries_slots(root):
+        carriers.append(("pyproject.toml",
+                         "the hatch sdist packs `.worktrees/`; add `\"/.worktrees/**\"` to its "
+                         "`exclude`, anchored: unanchored, a build inside a slot packs its `.env`"))
+    ignore = _context_carries_slots(root)
+    if ignore:
+        carriers.append((ignore, "the root Docker context carries `.worktrees/`; "
+                                 "add `/.worktrees/` to this file"))
+    return [Finding("tc-slots-packaged", "warn", message, path=path, band="Judgement")
+            for path, message in carriers]
+
+
 def run_checks(inventory: ToolchainInventory) -> list[Finding]:
     return CHECK_REGISTRY.run(inventory)
 
 
 CHECK_REGISTRY = register_checks(
+    ("manifest-unreadable", check_manifest_unreadable),
     ("lock-stale", check_lock_stale),
     ("config-duplicate", check_config_duplicate),
     ("generated-stale", check_generated_stale),
@@ -205,4 +305,5 @@ CHECK_REGISTRY = register_checks(
     ("tool-unpinned", check_tool_unpinned),
     ("build-backend", check_build_backend),
     ("key-unarbitered", check_key_unarbitered),
+    ("slots-packaged", check_slots_packaged),
 )

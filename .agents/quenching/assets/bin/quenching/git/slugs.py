@@ -15,6 +15,7 @@ from quenching.common.git import _git, _git_run
 from quenching.common.output import emit, refuse
 
 LINE_RE = re.compile(r"quenching-specs: (.*)")
+SPEC_ID_RE = re.compile(r"[0-9]+")
 
 
 def _read_specs(cwd: str, branch: str) -> tuple[list[str], list[str], int | None]:
@@ -34,6 +35,11 @@ def _read_specs(cwd: str, branch: str) -> tuple[list[str], list[str], int | None
 
 def cmd_specs(args) -> int:
     cwd = "."
+    # `--remove` takes any text, so a marking already written wrong can be cleaned.
+    if args.add is not None and not SPEC_ID_RE.fullmatch(args.add):
+        return refuse({"code": "git-specs-bad-id", "branch": args.branch,
+                       "message": f"{args.add!r} is not a spec id (digits only): --add takes "
+                                  "one id per call — nothing was written"}, args.json)
     lines, specs, idx = _read_specs(cwd, args.branch)
     if not args.add and not args.remove:
         emit(args.json, {"ok": True, "branch": args.branch, "specs": specs},

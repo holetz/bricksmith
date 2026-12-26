@@ -217,8 +217,7 @@ so they do not fail exit-0; the skill reads them from `--json` and treats them a
 **Resource activity is not part of this gate**, and cannot be: it emits no finding to gate on.
 The skill also confirms the method-level completeness the validator can't see:
 applicable homes present, each standards subject's **coverage/deferral ledger** filled (every
-candidate present or listed), and `backlog/index.md`'s task listing rebuilt exclusively from
-the frontmatter on disk.
+candidate present or listed).
 
 **`standards/index.md`'s "Current docs" zone left that prose list on 2026-08-17.** Its membership
 and its descriptions are now decided by `generated-listing-missing`/`generated-listing-drift`,

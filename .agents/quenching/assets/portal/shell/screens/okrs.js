@@ -4,7 +4,7 @@
 // aparece com o motivo, sempre em palavras.
 import {
   html, useState, useEffect, api, useResource, ResourceView, Page, Card, Pill, Tag, StepPill, FormDialog, plural, shortDate,
-  formatNumber, understood, whyNoBar,
+  formatNumber, understood, whyNoBar, may, RoleNote,
 } from "/static/js/kit.js";
 
 const BASE = "/api/panels/okrs";
@@ -213,8 +213,8 @@ function Intro({ data, writes }) {
     <p>Um objetivo tem um período e resultados-chave. Cada resultado diz quando uma spec conta: uma <strong>medida</strong>${" "}
       (um número, numa unidade) ou uma <strong>participação</strong> (só o vínculo). Ao concluir a spec, o agente registra a
       contribuição, e aqui cada número leva às specs e à evidência.</p>
-    ${data.writable ? html`<p><button type="button" class="btn primary" onClick=${() => writes.setAsking({ kind: "objective" })}>Criar o primeiro objetivo</button></p>`
-      : html`<p class="note">O portal está só em leitura.</p>`}</div><//>`;
+    ${!data.writable ? html`<p class="note">O portal está só em leitura.</p>`
+      : may(data, "okrs/objective") ? html`<p><button type="button" class="btn primary" onClick=${() => writes.setAsking({ kind: "objective" })}>Criar o primeiro objetivo</button></p>` : null}</div><//>`;
 }
 
 function List({ data, writes }) {
@@ -230,20 +230,21 @@ function Table({ item, result, data, writes }) {
   const rows = result.contributions || [];
   if (!rows.length) return null;
   let held = null;
+  const fixes = data.writable && may(data, "okrs/contribution");
   return html`<div class="scroll-x" tabindex="0" role="group" aria-label=${`Contribuições de ${result.name}`}><table class="table okr-table">
-    <thead><tr><th>Spec</th><th>Valor</th><th>Origem</th><th>Evidência e parcela</th><th>Data</th>${data.writable ? html`<th><span class="sr-only">Ações</span></th>` : null}</tr></thead>
+    <thead><tr><th>Spec</th><th>Valor</th><th>Origem</th><th>Evidência e parcela</th><th>Data</th>${fixes ? html`<th><span class="sr-only">Ações</span></th>` : null}</tr></thead>
     <tbody>${rows.slice(0, shown).map((row) => {
       const epic = row.epic ? row.epic.id : "";
       const head = epic !== held;
       held = epic;
-      return html`${head ? html`<tr class="okr-epic" key=${"e" + epic}><td colspan=${data.writable ? 6 : 5}><strong>${row.epic ? `Épico · ${row.epic.title}` : "Sem épico"}</strong></td></tr>` : null}
+      return html`${head ? html`<tr class="okr-epic" key=${"e" + epic}><td colspan=${fixes ? 6 : 5}><strong>${row.epic ? `Épico · ${row.epic.title}` : "Sem épico"}</strong></td></tr>` : null}
         <tr key=${row.spec} data-spec=${row.spec}>
           <td><a href=${specHref(row.spec)}>#${row.spec} ${row.title}</a><span class="sub"><${StepPill} step=${row.step} /></span></td>
           <td class="num">${"value" in row ? amount(row.value, row.unit) : "—"}</td>
           <td>${BASIS[row.basis] || STATUS[row.status] || row.status}${row.left ? html`<span class="sub"><${Pill} tone="attention" class="pill tone-attention wrap">Não contado: ${LEFT[row.left]}<//></span>` : null}</td>
           <td>${row.evidence ? html`<span>${row.evidence}</span>` : null}<span class="sub">${row.why}</span></td>
           <td class="num">${row.at ? shortDate(row.at) : "—"}<span class="sub">${row.by || ""}</span></td>
-          ${data.writable ? html`<td><span class="okr-actions">
+          ${fixes ? html`<td><span class="okr-actions">
             <button type="button" class="btn btn-small" aria-label=${`Corrigir a contribuição da #${row.spec}`} onClick=${() => writes.setAsking({ kind: "correct", item, result, row })}>Corrigir</button>
             <button type="button" class="btn btn-small" aria-label=${`Retirar a contribuição da #${row.spec}`} onClick=${() => writes.setAsking({ kind: "retire", item, result, row })}>Retirar</button></span></td>` : null}
         </tr>`;
@@ -256,15 +257,15 @@ function Detail({ item, data, writes }) {
   return html`
     <${Card}><${Header} item=${item} />${item.text ? html`<p class="okr-text">${item.text}</p>` : null}
       ${data.writable ? html`<div class="page-actions">
-        <button type="button" class="btn" onClick=${() => writes.setAsking({ kind: "objective", item })}>Editar objetivo</button>
-        <button type="button" class="btn" onClick=${() => add("measure")}>Novo resultado de medida</button>
-        <button type="button" class="btn" onClick=${() => add("participation")}>Novo resultado de participação</button></div>` : null}<//>
+        ${may(data, "okrs/objective") ? html`<button type="button" class="btn" onClick=${() => writes.setAsking({ kind: "objective", item })}>Editar objetivo</button>` : null}
+        ${may(data, "okrs/result") ? html`<button type="button" class="btn" onClick=${() => add("measure")}>Novo resultado de medida</button>
+        <button type="button" class="btn" onClick=${() => add("participation")}>Novo resultado de participação</button>` : null}</div>` : null}<//>
     ${item.keyResults.length ? null : html`<${Card}><p class="muted">Sem resultado-chave ainda.</p><//>`}
     ${item.keyResults.map((result) => html`<section class="card okr-objective" key=${result.id}>
       <${Result} result=${result} detail />
       <p class="note"><strong>Quando conta:</strong> ${result.when}${result.how ? html` · <strong>Como medir:</strong> ${result.how}` : null}</p>
       <${Table} item=${item} result=${result} data=${data} writes=${writes} />
-      ${data.writable ? html`<p><button type="button" class="btn btn-small" onClick=${() => writes.setAsking({ kind: "result", item, result })}>Editar este resultado</button></p>` : null}</section>`)}`;
+      ${data.writable && may(data, "okrs/result") ? html`<p><button type="button" class="btn btn-small" onClick=${() => writes.setAsking({ kind: "result", item, result })}>Editar este resultado</button></p>` : null}</section>`)}`;
 }
 
 export default function OkrsScreen({ view, tick }) {
@@ -275,9 +276,11 @@ export default function OkrsScreen({ view, tick }) {
   const crumbs = [{ text: "Specs" }, { text: "OKRs", href: "#/okrs" }, ...(view ? [{ text: (item && item.name) || view }] : [])];
   return html`<div class="page" data-test="okrs"><${Page} crumbs=${crumbs} title=${view ? (item && item.name) || view : "OKRs"}
       lead=${view ? null : "O que cada objetivo pede das specs e o que elas registraram. Medido e estimado nunca se somam."}
-      actions=${!view && data && data.writable && data.objectives.length
+      actions=${!view && data && data.writable && may(data, "okrs/objective") && data.objectives.length
         ? html`<button type="button" class="btn primary" onClick=${() => writes.setAsking({ kind: "objective" })}>Novo objetivo</button>` : null}>
     <${ResourceView} resource=${res}>${(d) => html`<${Alerts} data=${d} notice=${writes.notice} />
+      ${d.writable ? html`<${RoleNote} data=${d} writes=${[["okrs/objective", view ? "editar o objetivo" : "criar objetivo"],
+        ...(view ? [["okrs/result", "criar ou editar resultado"], ["okrs/contribution", "corrigir contribuição"]] : [])]} />` : null}
       ${!view ? html`<${List} data=${d} writes=${writes} />` : item ? html`<${Detail} item=${item} data=${d} writes=${writes} />`
         : html`<${Card}><p data-test="unknown-okr">Não há objetivo <code>${view}</code>. <a href="#/okrs">Ver todos</a></p><//>`}
       <${Forms} writes=${writes} people=${d.people} />`}<//><//></div>`;

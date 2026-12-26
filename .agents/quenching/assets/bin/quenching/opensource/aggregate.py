@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from quenching.common.config import load_config
-from quenching.controls.evaluate import load_catalog, owner_controls
+from quenching.controls.evaluate import community_file, load_catalog, owner_controls
 
 TEMPLATES = Path(__file__).resolve().parents[3] / "opensource" / "templates"
 OWNER = "opensource"
@@ -264,9 +264,11 @@ def _artifacts(root: str) -> list[dict[str, Any]]:
         if entry["artifact"] in seen:
             continue
         seen.add(entry["artifact"])
+        found = community_file(root, entry["artifact"])
+        if not found and os.path.isfile(os.path.join(root, entry["target"])):
+            found = entry["target"]
         rows.append({"artifact": entry["artifact"], "target": entry["target"],
-                     "language": entry["language"],
-                     "present": os.path.isfile(os.path.join(root, entry["target"]))})
+                     "language": entry["language"], "present": bool(found), "found": found})
     return rows
 
 

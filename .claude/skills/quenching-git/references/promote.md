@@ -59,8 +59,9 @@ git_external(verb="pr_merge", url=<url>, wait=<seconds>)
 ```
 No `spec=` on the PR: a spec is `done` when it enters the integration branch. `pr_merge` reads the
 PR's base from the provider, so `shared.ci.enforce` and a `full` gate record apply; a red, pending
-or unproven check is reported verbatim with the PR left open. `queued` or `unknown` is a wait, not yet
-merged: run the same `pr_merge` call again, up to 30 minutes in all, then report to the person.
+or unproven check is reported verbatim with the PR left open. `queued`, `unknown` and `pending`
+with `message` `completion queued…` (not a pending check) are waits: run `pr_merge` again, up to 30
+minutes in all, then report to the person.
 
 **Once the promote PR merged, stamp the day the carried specs reached production** — each spec id
 the PR body lists, with the merge day (UTC):

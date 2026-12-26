@@ -58,7 +58,7 @@ function groupsOf(data, mode, filters) {
       const t = m.totals;
       return {
         key: m.id, date: dayMonth(m.due), title: m.name, due: m.due, tone: m.situation && m.situation.tone,
-        sub: t.remaining ? [`faltam ${t.remaining} de ${plural(t.total, "story", "stories")}`, m.situation ? m.situation.word.toLowerCase() : ""].filter(Boolean).join(" · ")
+        sub: !t.total ? "sem specs" : t.remaining ? [`faltam ${t.remaining} de ${plural(t.total, "story", "stories")}`, m.situation ? m.situation.word.toLowerCase() : ""].filter(Boolean).join(" · ")
           : `entregue · ${plural(t.total, "story", "stories")}`,
         bar: all && { start: all.start, end: m.due && m.due > all.start ? m.due : all.end, share: t.total ? t.done / t.total : 0 },
         rows: rows.map((i) => ({ item: i, sub: [i.type, i.person, m.stories.length && alsoText(data, i.id, m.id)].filter(Boolean).join(" · ") })),

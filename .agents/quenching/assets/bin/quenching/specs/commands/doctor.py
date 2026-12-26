@@ -265,7 +265,39 @@ def cmd_config(args, root: str, out: Emitter) -> int:
         lines.append(f"  legacy config still on disk, unread: {cfg['legacyPath']}")
     # `fileDeclared` is the writes' fallback, no part of the answer.
     shown = {k: v for k, v in cfg.items() if k != "fileDeclared"}
-    out.emit(args.json, {"ok": True, **front_fields(root), **shown}, "\n".join(lines))
+    payload = {"ok": True, **front_fields(root), **shown}
+    if getattr(args, "fields", None) is not None:
+        return _config_fields(args, payload, out)
+    out.emit(args.json, payload, "\n".join(lines))
+    return 0
+
+
+# Keys the payload carries only when the repository declares them: asked and absent, they read null.
+_DECLARED_ONLY = ("store", "storeRefusal")
+# What says the configuration could not be read: a narrow answer carries them unasked, or its
+# empty values read as "nothing declared".
+_READ_SIGNALS = ("unparseable", "migrationRefusal", "storeRefusal", "configProviderRefusal")
+
+
+def _config_fields(args, payload: dict, out: Emitter) -> int:
+    """`config --fields`: `ok` and each dotted path as its own key, one line of JSON, as `status`,
+    then any read signal the whole answer carries."""
+    fields = list(dict.fromkeys(f for f in args.fields if f))
+    valid = [*payload, *(k for k in _DECLARED_ONLY if k not in payload)]
+    unknown = [f for f in fields if f.split(".")[0] not in valid]
+    if unknown or not fields:
+        return out.emit_err(args.json, {
+            "code": "sp-unknown-field", "exit": 2, "fields": valid,
+            "message": f"unknown field(s) {', '.join(unknown) or '(none given)'}; the top-level "
+                       f"fields are {', '.join(valid)}"})
+    row = {"ok": True}
+    for path in fields:
+        value = payload
+        for part in path.split("."):
+            value = value.get(part) if isinstance(value, dict) else None
+        row[path] = value
+    row.update({k: payload[k] for k in _READ_SIGNALS if payload.get(k)})
+    print(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
     return 0
 
 

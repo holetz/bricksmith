@@ -59,7 +59,8 @@ design_write(verb="genre_new", slug=<slug>, name="<name>", register="<register>"
 
 Fill the generated genre's Composition and Guardrails sections with the accepted content without
 putting primitive values in them. Merge only that gap; never overwrite an existing genre or
-template.
+template. A refusal naming a file the build did not generate writes nothing: report it
+with the ways out it names and stop.
 
 **Done when:** the genre and every declared medium template exist with the accepted contract.
 

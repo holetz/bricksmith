@@ -30,7 +30,7 @@ import sys
 from importlib.machinery import SourceFileLoader
 from typing import NamedTuple
 
-from quenching.common.output import CliHelp
+from quenching.common.output import CliHelp, comma_list
 from quenching.mcp import server, shorten
 from quenching.mcp.server import ToolArgs
 
@@ -559,7 +559,8 @@ def _coerce(action: argparse.Action, value):
         return text
 
     if prop["type"] == "array" and isinstance(value, list):
-        return [one(v) for v in value]
+        # an empty list would emit no flag and answer as if none was asked: the verb refuses `""`
+        return [one(v) for v in value] or ([""] if action.type is comma_list else value)
     return one(value)
 
 

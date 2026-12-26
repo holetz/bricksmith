@@ -38,6 +38,8 @@ git_external(verb="release_publish", release_version="<X.Y.Z>", remote="<remote>
 returns `needs-human:`). Then read `release_status` again: publish only once `signal.unpushed` is gone
 and `signal.tag` is `<X.Y.Z>`, both read from the remote; step 6 follows.
 
+`release_tag` exit 2 `git-release-fragment-missing` → add the lines of its `paths` to the entry and
+run it again; `allow_missing_fragments=true` only when the entry already says them.
 `release_push` refuses (exit 2) all but a clean, tagged, lockstep, fast-forward primary. `release_tag` refuses (exit 2), writing nothing; `partial: true` (commit left untagged) → report it and stop, as on a refused push. `release_publish` exit 2
 `git-release-no-provider` → tag only. Exit 1 (`gh` refused) → the tag stands: report **provider release pending** with `gh`'s message and stop before part d, whose stamp
 says it is done; a re-run is idempotent (`action: edit`).

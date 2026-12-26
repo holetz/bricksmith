@@ -78,14 +78,15 @@ def _is_fixture_decorator(node: ast.AST) -> bool:
     return False
 
 
-def _fixture_names(tree: ast.AST) -> tuple[str, ...]:
-    values: list[str] = []
+def _fixture_definitions(tree: ast.AST) -> dict[str, tuple[str, ...]]:
+    """Fixture name to its definitions, as syntax trees that ignore formatting and comments."""
+    values: dict[str, set[str]] = {}
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         if any(_is_fixture_decorator(decorator) for decorator in node.decorator_list):
-            values.append(node.name)
-    return tuple(sorted(set(values)))
+            values.setdefault(node.name, set()).add(ast.dump(node))
+    return {name: tuple(sorted(values[name])) for name in sorted(values)}
 
 
 def _test_count(tree: ast.AST) -> int:
@@ -278,10 +279,11 @@ def build_inventory(root: str) -> tuple[ProofInventory | None, dict]:
             relative = _rel(str(absolute), proof_root)
             tree = _parse(absolute)
             imports = _imports(tree)
-            fixture_names = _fixture_names(tree)
+            definitions = _fixture_definitions(tree)
+            fixture_names = tuple(definitions)
             is_library = relative == "fixtures/conftest.py" or relative.startswith("fixtures/")
-            for name in fixture_names:
-                fixtures.append(Fixture(name, relative, is_library))
+            for name, dumps in definitions.items():
+                fixtures.append(Fixture(name, relative, is_library, definitions=dumps))
             if filename == "conftest.py":
                 conftests.append(Conftest(relative, relative.startswith("fixtures/"),
                                            fixture_names, imports))

@@ -134,10 +134,19 @@ def _change(args, root, store, me, spec_id, out) -> int:
                  f"{spec_id}: not reserved — waits for {'; '.join(map(said, waits))}")
         return 1
 
-    keep = current["acquired"] if current and current["mine"] else None
-    lease_new = claims.new_lease(spec_id, me, args.label, claims.claim_minutes(root), at,
-                                 acquired=keep)
-    if not store.swap(spec_id, store.make(lease_new), sha):
+    def write(mine: dict | None, expected: str | None) -> dict | None:
+        lease = claims.new_lease(spec_id, me, args.label, claims.claim_minutes(root), at,
+                                 acquired=mine["acquired"] if mine and mine["mine"] else None)
+        return lease if store.swap(spec_id, store.make(lease), expected) else None
+
+    lease_new = write(current, sha)
+    if lease_new is None and action == "renew":
+        # a sibling write of this machine: read again and try once more
+        sha, lease = store.read(spec_id)
+        again = claims.view(lease, me, at, terminal) if sha else None
+        if again and again["mine"] and again["live"]:
+            lease_new = write(again, sha)
+    if lease_new is None:
         return held("lost", _reread(store, spec_id, me, root))
     payload = {"ok": True, **base, "lease": claims.view(lease_new, me, at), **unread}
     if action == "take" and current and not current["mine"]:

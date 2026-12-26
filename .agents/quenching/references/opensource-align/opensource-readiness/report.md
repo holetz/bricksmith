@@ -49,10 +49,10 @@ documentation placeholders `org`, `example`, `contoso` and their kin) is not a f
 ### The owner's denylist
 
 Employer, client, team and project names no generic pattern finds. `--denylist <path>` takes a
-UTF-8 file of terms, one per line; blank lines and lines starting with `#` are ignored. The file
+UTF-8 file of terms (a BOM is accepted), one per line; blank lines and lines starting with `#` are ignored. The file
 must live **outside** the target, so the list never enters the repository: a path inside it
 refuses the class (`pr-denylist-inside-target`). No `--denylist` is `pr-denylist-absent`, an
-unreadable file `pr-denylist-unreadable` and a file with no term `pr-denylist-empty`; each leaves
+unreadable file, another encoding or a NUL byte `pr-denylist-unreadable` and a file with no term `pr-denylist-empty`; each leaves
 `owner-terms` unmeasured. A `pr-owner-term` row carries the `location` of a `HEAD` file or the
 `commit` whose diff or message holds a term, never the term.
 

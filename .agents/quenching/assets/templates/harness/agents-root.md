@@ -27,9 +27,6 @@ one entry per term with a link to its full doc when one exists. `grep -i '<term>
   its [glossary.md](/docs/glossary.md) is the term lookup.
 - [/docs/external/](/docs/external/index.md) — facts about what we consume (tools, libs, regulations).
 - [/docs/<other-home>/](/docs/<other-home>/index.md) — <boundary one-liner>.
-- [specs/backlog/](specs/backlog/index.md) — task inbox (park now, triage later); a
-  quenching-managed sibling of the plan folders in `specs/`, **outside** the `/docs/` bundle. Drop
-  this bullet if the repo has no `specs/`.
 
 <!-- HOW TO FIND A TERM: the glossary is the repo's A–Z vocabulary index at
      /docs/glossary.md — a flat, alphabetically sorted bullet list (the same syntax

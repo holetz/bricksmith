@@ -7,30 +7,9 @@ from __future__ import annotations
 
 import os
 
+from quenching.common.checkouts import _checkout_root, _common_dir, _read_path, worktree_gitdir
 from quenching.common.paths import claude_project_name
 from quenching.common.slot_paths import slot_number
-
-
-def _read_path(path: str) -> str | None:
-    """The text of a git file that names a path, decoded as the system spells paths: a directory
-    name need not be UTF-8. None when it is unreadable or holds what no path can."""
-    try:
-        with open(path, "rb") as stream:
-            text = os.fsdecode(stream.read()).rstrip("\r\n")
-    except (OSError, ValueError):
-        return None
-    return None if "\0" in text else text
-
-
-def worktree_gitdir(git_file: str) -> str | None:
-    """The real gitdir a linked worktree's `.git` file points at."""
-    value = next((line[len("gitdir:"):].strip() for line in (_read_path(git_file) or "").split("\n")
-                  if line.startswith("gitdir:")), "")
-    if not value:
-        return None
-    if not os.path.isabs(value):
-        value = os.path.join(os.path.dirname(git_file), value)
-    return os.path.realpath(value)
 
 
 def worktree_branch(gitdir: str) -> str | None:
@@ -38,34 +17,6 @@ def worktree_branch(gitdir: str) -> str | None:
     head = (_read_path(os.path.join(gitdir, "HEAD")) or "").strip()
     prefix = "ref: refs/heads/"
     return head[len(prefix):] if head.startswith(prefix) else None
-
-
-def _checkout_root(start: str) -> str | None:
-    """The nearest directory at or above `start` that holds a `.git` entry."""
-    current = os.path.realpath(start)
-    while True:
-        if os.path.lexists(os.path.join(current, ".git")):
-            return current
-        parent = os.path.dirname(current)
-        if parent == current:
-            return None
-        current = parent
-
-
-def _common_dir(root: str) -> str | None:
-    checkout = _checkout_root(root)
-    if checkout is None:
-        return None
-    dot_git = os.path.join(checkout, ".git")
-    if os.path.isdir(dot_git):
-        return os.path.realpath(dot_git)
-    gitdir = worktree_gitdir(dot_git)
-    if not gitdir:
-        return None
-    value = (_read_path(os.path.join(gitdir, "commondir")) or "").strip()
-    if not value:
-        return gitdir
-    return os.path.realpath(value if os.path.isabs(value) else os.path.join(gitdir, value))
 
 
 def same_repository(where, cwd) -> bool:

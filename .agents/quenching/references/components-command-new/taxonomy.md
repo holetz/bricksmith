@@ -110,7 +110,8 @@ absent, and no command moves it.
 
 **`components_write(verb="registry_reindex")` owns the zone's format.** The row shape, the column
 order, the sort, and the placeholders are the tool's. To see the current shape, run the
-tool; to change it, change the tool.
+tool; to change it, change the tool. A write that would empty a filled `Typical trigger` is
+refused (`sk-trigger-emptied`) and changes nothing; the finding's remedy says the way out.
 
 This file owns, because no tool decides it:
 

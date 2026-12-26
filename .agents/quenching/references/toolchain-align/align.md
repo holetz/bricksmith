@@ -51,8 +51,8 @@ Keep severity separate from who may close the finding:
 | Band | Finding codes | Disposition |
 | --- | --- | --- |
 | Mechanical | `tc-lock-stale`, `tc-config-duplicate`, `tc-generated-stale` | regenerate or normalize from the deterministic source, then re-run the doctor |
-| Structural | `tc-runtime-drift`, `tc-tool-unpinned`, `tc-build-backend-missing`, `tc-key-unarbitered` | apply one bounded contract repair only when the target declaration identifies the answer, then re-run the doctor |
-| Judgement | none in the initial vocabulary | report the evidence and the target owner's closing action; version, tool, backend, lock policy and owner stay the owner's |
+| Structural | `tc-runtime-drift`, `tc-tool-unpinned`, `tc-build-backend-missing`, `tc-key-unarbitered`, `tc-manifest-unreadable` | apply one bounded contract repair only when the target declaration identifies the answer, then re-run the doctor |
+| Judgement | `tc-slots-packaged` | report the evidence and the target owner's closing action; version, tool, backend, lock policy and owner stay the owner's |
 
 A lock that the ecosystem does not require,
 a language version with no chosen source, and a tool with no target-owned pin are decisions for

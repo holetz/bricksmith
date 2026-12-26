@@ -34,6 +34,7 @@ BOOTSTRAP_HINT = ("the slot and store grants are per machine: run "
 AUTO_APPROVE = "chat.tools.terminal.autoApprove"
 BLOCK_WRITES = "chat.tools.terminal.blockDetectedFileWrites"
 BLOCK_VALUE = "never"
+NOT_UTF8 = "is not valid UTF-8; save it as UTF-8"
 
 # The `cq` entry point with any arguments: the relative form, the `./` form and the python-prefixed
 # form the hooks and the fallback use. VS Code matches the regex against each command of a chain.
@@ -186,12 +187,22 @@ def _static_parent(pattern: str) -> str:
     return "/".join(kept) or os.sep
 
 
-def _read_json(path: str) -> tuple[dict | None, str | None]:
+def _read_text(path: str) -> tuple[str | None, str | None]:
     try:
         with open(path, encoding="utf-8") as handle:
-            text = handle.read()
-    except OSError:
+            return handle.read(), None
+    except UnicodeDecodeError:
+        return None, f"unreadable: {path} {NOT_UTF8}"
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
         return None, "absent"
+    except OSError as error:
+        return None, f"unreadable: {error}"
+
+
+def _read_json(path: str) -> tuple[dict | None, str | None]:
+    text, error = _read_text(path)
+    if text is None:
+        return None, error
     try:
         document = json.loads(text)
     except ValueError as error:
@@ -202,11 +213,9 @@ def _read_json(path: str) -> tuple[dict | None, str | None]:
 
 
 def _read_jsonc(path: str) -> tuple[dict | None, str | None]:
-    try:
-        with open(path, encoding="utf-8") as handle:
-            text = handle.read()
-    except OSError:
-        return None, "absent"
+    text, error = _read_text(path)
+    if text is None:
+        return None, error
     try:
         document = jsonc_loads(text)
     except ValueError as error:
@@ -226,9 +235,21 @@ def _source(path: str, label: str, reader) -> tuple[dict, dict | None]:
     return item, document
 
 
+def _unread_globals(sources: list[dict]) -> list[str]:
+    """The user's global OpenCode files that exist and could not be read; the first source is the
+    project's."""
+    return [item["path"] for item in sources[1:] if item["state"] == "unreadable"]
+
+
 def _opencode_report(root: str, wanted: list[str], env: dict) -> dict:
     """The project `opencode.json` (the `cq` shell rules) and, with the user's global config, the
-    `external_directory` allows: a pattern held in either counts."""
+    `external_directory` allows: a pattern held in either counts. A pattern that a `deny` or `ask`
+    of the user's global config refuses whole is their choice (`userRules`), not a missing one. A
+    rule that refuses only part of a missing pattern is named beside it (`partialRules`), and
+    `unwrittenPatterns` are the missing ones the bootstrap leaves unwritten because of it, or all of
+    them while a global file is unreadable: a refusal in it would go unseen."""
+    from quenching.deploy.opencode_rules import external_access, refused_whole  # noqa: PLC0415
+
     path = os.path.join(root, OPENCODE)
     document, error = _read_jsonc(path)
     sources = [{"path": OPENCODE, "state": "absent" if error == "absent"
@@ -239,14 +260,30 @@ def _opencode_report(root: str, wanted: list[str], env: dict) -> dict:
     if error not in (None, "absent"):
         out["reason"] = sources[0]["reason"] = error
     held = opencode_allowed(document) if document is not None else []
+    project = list(held)
+    configs: list[tuple[bool, dict]] = []
+    target = None  # the first global file is the one the bootstrap writes
+    mine: dict = {}
     for global_path in dict.fromkeys(opencode_global_paths(env)):
         if not os.path.isfile(global_path):
             continue
         item, global_document = _source(global_path, global_path, _read_jsonc)
         sources.append(item)
+        target = target or global_path
         if global_document is not None:
+            configs.append((global_path == target, global_document))
+            if global_path == target:
+                mine = global_document
             held += [p for p in opencode_allowed(global_document) if p not in held]
-    out.update(patterns=held, missingPatterns=[p for p in wanted if p not in held],
+    home = os.path.expanduser("~")
+    writable, lost = external_access(configs, mine, [p for p in wanted if p not in project], home)
+    documents = [config for _mine, config in configs]
+    chosen = {p: rules for p in lost if (rules := refused_whole(documents, p, home, document or {}))}
+    missing = [p for p in wanted if p not in held and p not in chosen]
+    partial = {p: lost[p] for p in missing if p in lost}
+    unread = _unread_globals(sources)
+    out.update(patterns=held, userRules=chosen, partialRules=partial, missingPatterns=missing,
+               unwrittenPatterns=[p for p in missing if unread or (p in partial and p not in writable)],
                stalePatterns=[p for p in held if p not in wanted  # `.worktrees/` may not exist yet
                               and not os.path.isdir(_static_parent(p))])
     if document is not None:
@@ -353,6 +390,9 @@ def summary(value: dict) -> str:
         gaps.append(f"opencode {len(value['opencode']['stalePatterns'])} stale")
     if not value["vscode"]["complete"]:
         gaps.append(f"vscode {value['vscode']['state']}")
+    gaps += [item["reason"] for item in (*value["opencode"]["sources"], *value["claude"]["sources"],
+                                         value["vscode"])
+             if item.get("reason", "").endswith(NOT_UTF8)]
     if not gaps:
         gaps.append("complete")
     return ("access: " + ", ".join(gaps)
@@ -368,14 +408,28 @@ def human(value: dict) -> str:
     else:
         lines.append(f"family: {family['primary']}")
         lines.extend(f"  {pattern}" for pattern in family["patterns"])
+    unread = _unread_globals(value["opencode"]["sources"])
     for name in ("opencode", "claude", "vscode"):
         item = value[name]
         lines.append(f"{name}: {item['path']} ({item['state']})")
-        lines.extend(f"  also read: {source['path']} ({source['state']})"
-                     for source in item.get("sources", [])[1:])
+        if "reason" in item:
+            lines.append(f"  {item['reason']}")
+        for source in item.get("sources", [])[1:]:
+            lines.append(f"  also read: {source['path']} ({source['state']})")
+            if "reason" in source:
+                lines.append(f"    {source['reason']}")
         if name == "opencode":
-            lines.extend(f"  missing pattern: {pattern}"
-                         for pattern in item["missingPatterns"])
+            for pattern in item["missingPatterns"]:
+                line = f"  missing pattern: {pattern}"
+                if pattern in item["partialRules"]:
+                    line += (f" — your rule(s) {', '.join(item['partialRules'][pattern])} "
+                             "refuse part of it")
+                if pattern in item["unwrittenPatterns"]:
+                    line += ("; the bootstrap does not write it while a global file is unreadable"
+                             if unread else "; the bootstrap does not write it over them")
+                lines.append(line)
+            lines.extend(f"  your choice: {pattern} — your rule(s) {', '.join(rules)} prevail; "
+                         "the bootstrap leaves them" for pattern, rules in item["userRules"].items())
             lines.extend(f"  stale pattern: {pattern}" for pattern in item["stalePatterns"])
             lines.extend(f"  missing bash: {pattern}" for pattern in item["missingBash"])
         elif name == "claude":
@@ -383,7 +437,11 @@ def human(value: dict) -> str:
         else:
             lines.extend(f"  missing key: {key}" for key, present in item["keys"].items()
                          if not present)
-    if value["opencode"]["missingPatterns"] or [
+    unwritten = value["opencode"].get("unwrittenPatterns", [])
+    if unread and unwritten:
+        lines += ["", f"remedy: repair {', '.join(unread)} first: a refusal in it may prevail over "
+                  "the missing patterns"]
+    if [p for p in value["opencode"]["missingPatterns"] if p not in unwritten] or [
             rule for rule in value["claude"]["missingRules"] if rule not in CLAUDE_BASH]:
         lines += ["", f"remedy: {BOOTSTRAP_HINT}"]
     cli = value["copilotCli"]

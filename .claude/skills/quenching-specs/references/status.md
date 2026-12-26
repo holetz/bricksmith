@@ -16,10 +16,10 @@ not create a local specs store or infer missing configuration.
 
 1. Resolve `cq` through the repository's declared tool-resolution rule.
    **Done when:** the tool path is resolved or refusal is reported.
-2. With an ID, run `specs_read(verb="status", spec=<id>)`; without one, run `specs_read(verb="list")`.
-   The command's payload is the source of the stage, records, task progress and provider locator.
-   **Done when:** the requested spec list or record is in hand.
-3. Run `specs_read(verb="config")` when the report needs to explain provider selection. A missing or
+2. With an ID, run `specs_read(verb="status", spec=<id>)`; without one, `specs_read(verb="list",
+   limit=200)` (the maximum) to a null `nextOffset`, then `status` with `specs=[…]`, 20 ids a call,
+   for stage and tasks. **Done when:** the list or record is in hand.
+3. Run `specs_read(verb="config")` to explain provider selection. A missing or
    unrecognised provider is a refusal, never a fallback to local files. **Done when:** provider
    configuration is reported when needed.
 4. Report the tool's JSON and exit code. Do not enumerate local folders, infer a filesystem root,
@@ -28,7 +28,7 @@ not create a local specs store or infer missing configuration.
 
 ## Invariants
 
-- Never write, scaffold, align, migrate or repair anything.
+- Never write, scaffold, align, migrate or repair.
 - Never treat an absent local `/.specs/` directory as a finding; external backends do not use it.
 - Never call `FilesBackend`, infer `backend: files`, or offer a local fallback.
 - Use `/quenching-specs develop`, `/quenching-specs execute`, or `/quenching-specs conclude` for

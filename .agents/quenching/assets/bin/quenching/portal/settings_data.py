@@ -24,7 +24,8 @@ STDIO_LOCK = threading.Lock()
 LAYERS = ("project", "local")
 ACTIONS = ("set", "unset")
 # A refusal the human can fix by changing the request is a 400; the rest is a state conflict.
-BAD_REQUEST = ("cq-config-key-unknown", "cq-config-value-invalid", "cq-config-scope-project")
+BAD_REQUEST = ("cq-config-key-unknown", "cq-config-value-invalid", "cq-config-scope-project",
+               "cq-config-scope-private")
 
 
 def settings_payload(root: str, query: dict) -> tuple[int, dict]:

@@ -90,7 +90,7 @@ plus one `Glob` for the legacy pairs the tool cannot see (below). Branch as
 | the only findings are description codes (`sk-metadata-cap`, `sk-description-portable`, `sk-trigger-position`, `sk-no-boundary`) | **Skip to §8.** There is nothing to migrate, and an inventory, a plan and a confirmation for zero renames is ceremony — §8 carries its own gate. |
 | `migrate` exit 1 (a non-empty plan) or `bridge --check` exit 1 (drift), and nothing else | **Skip to §4** with only that block: the `operations`, `conflicts` and `renames` of the plan and the bridge's `changes`. |
 | everything exits 0 but `migrate` `routers` lists a family | **Skip to §4** with only the family decisions: `routers` never moves `conformant`, so the layout is green and the grouping is still the human's to answer. |
-| `migrate` or `bridge` exit 2 | Report the refusal with its code (`ct-bridge-unowned`: a `.claude/skills/<name>/` the bridge did not generate) and stop; it is a human's call. |
+| `migrate` or `bridge` exit 2 | Report the refusal with its code (`ct-bridge-unowned`: a `.claude/skills/<name>/` the bridge did not generate; `ct-bridge-unrecorded`: a file it did not write where the source has one; `ct-bridge-escape`: a path or a link that leaves `.claude/skills/`) and stop; it is a human's call. |
 | anything else exits 1 or 2, or a legacy pair exists | Continue to step 2. |
 
 An **empty** surface (no commands, no skills) also stops. Note whether an OKF bundle exists

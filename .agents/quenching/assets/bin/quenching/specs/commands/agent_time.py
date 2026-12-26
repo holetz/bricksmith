@@ -18,7 +18,7 @@ from quenching.common.output import FINDINGS, OK
 from quenching.session import active_time, spec_sessions
 from quenching.session.commands import cache
 from quenching.session.opencode_transcript import malformed_rows, opencode_timeline
-from quenching.session.transcript import claude_timeline, started_in
+from quenching.session.transcript import claude_timeline, session_folder, started_in
 from quenching.session.worktrees import removed_slot, same_repository
 from quenching.specs.backends import open_backend
 from quenching.specs.backends.base import BackendRefusal
@@ -106,10 +106,10 @@ def _claude(root: Path, seen: dict) -> list:
     files, _, _ = cache.claude_files(None)
     found, known = [], {}
     for role, agent, path in files:
-        main = path if role == "main" else path.parent.parent.with_suffix(".jsonl")
+        main = path if role == "main" else session_folder(path).with_suffix(".jsonl")
         if not _ran_in(started_in(main if main.is_file() else path), root, known):
             continue
-        name = path.stem if role == "main" else f"{path.parent.parent.name}/{path.stem}"
+        name = path.stem if role == "main" else f"{session_folder(path).name}/{path.stem}"
         seen["sessions"].setdefault(session_key("claude", name), []).append(("claude", path))
         # A verifier is not a builder, whatever spec its transcript names.
         if not spec_sessions.is_verifier(agent) and (spec := spec_sessions.claude_spec(path, root)):
@@ -140,7 +140,7 @@ def measure(root: Path, database: Path, seen: dict | None = None) -> tuple[dict,
             anomalies: list = []
             requests = cache.opencode_requests(database, None, anomalies, attributed=False)[0]
             for _, path, role, agent, _, _ in claude:
-                requests += cache._claude_file(path, role, agent, anomalies, attributed=False)
+                requests += [req for req, _ in cache._claude_file(path, role, agent, anomalies, attributed=False)]
             kept = {r.session for r in cache.dedupe(requests)[0] if r.harness == "claude"}
             mirrored = {r.session for r in requests if r.harness == "claude"} - kept
             claude = [row for row in claude if str(row[1]) not in mirrored]
@@ -150,7 +150,7 @@ def measure(root: Path, database: Path, seen: dict | None = None) -> tuple[dict,
     for spec, sid, intervals, unseen, before in opencode:
         by_spec.setdefault(spec, []).append(("opencode", sid, intervals, unseen, before))
     for spec, path, role, _, intervals, unseen in claude:
-        name = path.stem if role == "main" else f"{path.parent.parent.name}/{path.stem}"
+        name = path.stem if role == "main" else f"{session_folder(path).name}/{path.stem}"
         by_spec.setdefault(spec, []).append(("claude", name, intervals, unseen, intervals))
     return by_spec, unavailable
 

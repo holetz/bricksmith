@@ -7,6 +7,7 @@ present. It never executes a workflow or a test runner.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from quenching.common.azure_yaml import find_pipelines
@@ -43,6 +44,17 @@ def _text(path: Path) -> str:
         return ""
 
 
+def _without_comments(text: str) -> str:
+    """Drop comments, erring on the side of seeing a gate: a line with a quote is kept whole."""
+    lines: list[str] = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        quoted = "'" in line or '"' in line
+        lines.append(line if quoted else re.split(r"\s#", line, maxsplit=1)[0])
+    return "\n".join(lines)
+
+
 def _proof_lines(text: str) -> list[str]:
     lines: list[str] = []
     for line in text.splitlines():
@@ -66,7 +78,7 @@ def discover_ci(repo_root: str, proof_root: str | None = None) -> tuple[CIInvoca
     root = Path(repo_root)
     result: list[CIInvocation] = []
     for path, provider, included in _candidates(root):
-        text = "\n".join(_text(part) for part in [path, *included])
+        text = _without_comments("\n".join(_text(part) for part in [path, *included]))
         lines = _proof_lines(text)
         command = " | ".join(lines)
         result.append(CIInvocation(

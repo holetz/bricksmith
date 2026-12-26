@@ -61,6 +61,8 @@ class Fixture:
     path: str
     library: bool
     reach: str | None = None
+    #: One dump per definition of the name in the module; comparison only, not in the payload.
+    definitions: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {"name": self.name, "path": self.path, "library": self.library,

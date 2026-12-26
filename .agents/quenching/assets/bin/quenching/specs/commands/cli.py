@@ -15,13 +15,15 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import importlib
 import os
 import re
 import sys
 
+from quenching.common.leak import DenylistRefused
 from quenching.common.output import (CQArgumentParser, OK, _positional_at, _takes_value,
-                                     fold_option, refuse, verb_at)
+                                     fold_option, refuse, verb_at, comma_list)
 from quenching.common.version import VERSION
 from quenching.specs.backends.base import BackendRefusal
 from quenching.specs.parse.fields import RecordNotReadBack, UnclosedFence
@@ -789,7 +791,8 @@ def _add_inspection(sub) -> None:
     sp = add_json(sub.add_parser("push", help="send the git store's pending local writes in "
                                               "one push; the store branch keeps one commit"))
     sp.add_argument("--drop", action="append", type=int, metavar="ID",
-                    help="discard this spec's pending local writes before the push (repeatable)")
+                    help="discard this spec's pending local writes, the unsent notes on it "
+                         "included, before the push (repeatable)")
 
     sp = add_json(sub.add_parser("artifact", help="the text a spec carries beside its document, "
                                                  "on the store branch: list, read, write or rm"))
@@ -831,7 +834,9 @@ def _add_inspection(sub) -> None:
     sp.add_argument("--with-specs", action="store_true", dest="with_specs",
                     help="the summary lists the affected specs per code in the JSON")
 
-    add_json(sub.add_parser("config", help="the workspace's declared parameters, as data"))
+    sp = add_json(sub.add_parser("config", help="the workspace's declared parameters, as data"))
+    sp.add_argument("--fields", action="extend", type=comma_list,
+                    help="only these dotted paths, comma-separated")
 
     sp = add_json(sub.add_parser("people", help="the store's directory of people (`specs.people`)"))
     sp.add_argument("--role", help="only the people holding this role")
@@ -1011,7 +1016,11 @@ def _claim_parser(sub, add_json) -> None:
             cp.add_argument("--label", help="an optional label the user declares; never inferred")
 
 
+@functools.cache
 def build_parser() -> tuple[argparse.ArgumentParser, argparse._SubParsersAction]:
+    """The whole verb tree, built once per process and shared by every call: parsing never
+    changes it, and a caller must not either. Building it costs tens of milliseconds, which the
+    MCP server paid twice on every call."""
     p = CQArgumentParser(prog="cq specs",
                          description="deterministic trail for the specs front")
     p.add_argument("--root", help="the repository directory (default: current repository)")
@@ -1172,9 +1181,16 @@ def _force_utf8_output() -> None:
             pass
 
 
+@functools.lru_cache(maxsize=1)
+def _parser() -> tuple[argparse.ArgumentParser, argparse._SubParsersAction]:
+    """The parser `main` reads every argv with: parsing leaves it as it was, and a server that runs
+    many verbs in one process (the portal, the MCP) builds it once."""
+    return build_parser()
+
+
 def main(argv: list[str]) -> int:
     _force_utf8_output()
-    parser, sub = build_parser()
+    parser, sub = _parser()
     argv = _read_aliases(argv, parser)
     argv = _second_positional(_record_pairs(argv, parser), parser)
     args = parser.parse_args(fold_option(argv, parser, _id_first(sub), "--spec", r"\d+"))
@@ -1226,6 +1242,8 @@ def main(argv: list[str]) -> int:
             # fail in the middle of a primitive that has no error channel, and the contract is
             # a legible refusal and never a traceback — so the failure is raised where it
             # happens, carrying the message already built, and converted exactly once here.
+            return out.emit_err(args.json, e.err)
+        except DenylistRefused as e:
             return out.emit_err(args.json, e.err)
         except UnclosedFence as e:
             return out.emit_err(args.json, {"ok": False, "code": "sp-unclosed-fence", "exit": 2,

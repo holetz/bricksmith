@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from quenching.common.io import keep_eol, read_utf8
 from quenching.proof.model import ProofInventory
 
 
@@ -96,12 +97,27 @@ def render_readme_block(inventory: ProofInventory) -> str:
     return "\n".join(lines)
 
 
+class ReadmeError(ValueError):
+    """A proof README the generator cannot read or safely rewrite."""
+
+
+def read_readme(path: Path) -> str:
+    """The document with LF endings; an absent file is empty."""
+    try:
+        return read_utf8(path)
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError) as exc:
+        reason = "is not UTF-8" if isinstance(exc, ValueError) else f"cannot be read ({exc.strerror})"
+        raise ReadmeError(f"proof README {path} {reason}") from exc
+
+
 def render_readme_document(document: str, inventory: ProofInventory) -> str:
     """Replace the generated zone, preserving every byte outside it."""
     block = render_readme_block(inventory)
     matches = list(_README_ZONE.finditer(document))
     if len(matches) > 1:
-        raise ValueError("proof README has more than one generated zone")
+        raise ReadmeError(f"proof README {readme_path(inventory)} has more than one generated zone")
     if matches:
         match = matches[0]
         return document[:match.start()] + block + document[match.end():]
@@ -117,12 +133,9 @@ def readme_path(inventory: ProofInventory) -> Path:
 def write_readme(inventory: ProofInventory) -> bool:
     """Write the generated zone and return whether the document changed."""
     path = readme_path(inventory)
-    try:
-        document = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        document = ""
+    document = read_readme(path)
     updated = render_readme_document(document, inventory)
     if updated == document:
         return False
-    path.write_text(updated, encoding="utf-8", newline="\n")  # LF on Windows too
+    path.write_text(keep_eol(path, updated), encoding="utf-8", newline="")  # a new file is LF
     return True

@@ -6,12 +6,22 @@ read in-process through the module `cq` lends as `portal.store` (`quenching.spec
 this pillar never imports `specs`.
 
 A panel write is followed by a push of the store's pending writes, in the background (`send_soon` of
-the loan); `/api/shell` says `unsent` while the remote lacks any, and `POST /api/send` tries again.
+the loan); `/api/shell` says `unsent` while the remote lacks any, `GET /api/send` answers it alone,
+and `POST /api/send` tries again.
+
+Nothing renews itself: a page reads the store as this clone holds it, and `POST /api/refresh`, which
+the person clicks, fetches it (`refresh` of the loan). It is no write, so a read-only portal takes it,
+and it holds no lock, so the pages go on answering meanwhile.
 
 Routes: `GET /` (the shell page), `GET /static/<file>` (the shell's assets), `GET /screens/<id>.js`
 (a panel's screen), `GET /brand/logo` and `GET /brand/brand.css` (what `shared.portal.brand` declares,
-`quenching/common/brand.py`), `GET /api/shell` (the project, the sections, every panel with its summary, and
-the inbox), `GET /api/panels/<id>/<read>` and `POST /api/panels/<id>/<write>`.
+`quenching/common/brand.py`), `GET /api/frame` (the project, the sections and the panels, read without the
+store), `GET /api/shell` (the same, every panel with its summary, and the inbox),
+`GET /api/panels/<id>/<read>` and `POST /api/panels/<id>/<write>`.
+
+The frame, the shell and every panel read carry `denied` while the role policy refuses this person a write:
+`{"<panel>/<write>": "<who may>"}`, asked of the same guard the write asks, so a screen offers no button the server
+would answer 403 to. The refusal stays the server's.
 
 SECURITY (`docs/standards/architecture/specs-portal.md` §Security guarantees, the same codes as
 `cq specs serve`)
@@ -29,6 +39,7 @@ SECURITY (`docs/standards/architecture/specs-portal.md` §Security guarantees, t
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import html
@@ -55,9 +66,10 @@ STORE = "portal.store"  # the capability name `cq` lends under
 TOKEN_HEADER = "X-Quenching-Token"
 COOKIE_NAME = "qtoken"
 MAX_BODY = 1_000_000
+#: The creation forms whose answer the server remembers.
+MAX_KEYS = 256
 MAX_DEPTH = 32                  # no write sends a body nested deeper
 MAX_DRAIN = 4_000_000           # read off a refused body before the connection closes
-REFRESH_SECONDS = 30
 MAX_TODAY = 7  # the newest events of the day the home screen lists
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
        "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -96,7 +108,7 @@ def _error(status: int, code: str, message: str, extra: dict | None = None) -> t
 
 def _validated(headers: dict, obj) -> tuple[int, dict, bytes]:
     """A read with a change token: the ETag hashes the content, and a matching `If-None-Match`
-    is a bodyless 304, so the page's polling costs no transfer when nothing moved."""
+    is a bodyless 304, so reading a screen again costs no transfer when nothing moved."""
     status, head, body = _json(200, obj)
     tag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
     head = {**head, "ETag": tag}
@@ -141,6 +153,7 @@ class Portal:
                 raise ValueError(broken)
         self.assets = assets if assets is not None else assets_dir()
         self.lock = threading.RLock()
+        self._answered: dict = {}       # (route, key) -> (body sent, answer)
 
     # ── gates ────────────────────────────────────────────────────────────────────────────
     def allowed_hosts(self) -> set[str]:
@@ -271,8 +284,16 @@ class Portal:
             return _error(410, "sp-portal-root-missing",
                           f"the project at {self.root} is gone: put it back, or stop this server")
         route = path[len("/api/"):].strip("/").split("/")
+        if method == "GET" and route == ["frame"]:
+            return _json(200, self.frame())
         if method == "GET" and route == ["shell"]:
             return _validated(headers, self.shell())
+        if method == "GET" and route == ["send"]:
+            return _json(200, {"unsent": self._unsent(self.context()).get("unsent")})
+        if method == "POST" and route == ["refresh"]:
+            if "application/json" not in headers.get("content-type", ""):
+                return _error(415, "sp-portal-content-type", "send application/json")
+            return _json(200, self.refresh())
         resend = method == "POST" and route == ["send"]
         if not resend and (len(route) != 3 or route[0] != "panels" or not all(_NAME.match(r) for r in route[1:])):
             return _error(404, "sp-portal-not-found", f"no such route: {path}")
@@ -306,6 +327,13 @@ class Portal:
         if send is not None:
             send(self.root, delay)
 
+    def refresh(self) -> dict:
+        """Bring the store up to date, waiting for the network; `storeRead` when it did not answer."""
+        renew = getattr(self.lender, "refresh", None)
+        if renew is not None:
+            renew(self.root)
+        return {"ok": True, **self._store_read()}
+
     # ── the shell and the panels ─────────────────────────────────────────────────────────
     def _summary(self, panel: Panel, ctx: PortalContext) -> dict:
         try:
@@ -318,16 +346,37 @@ class Portal:
             return {"state": "unknown", "waiting": 0, "text": "", "source": panel.source,
                     "reason": f"o resumo falhou: {type(exc).__name__}"}
 
+    def _one_read(self):
+        """The lender's one state of the store for the page being read, where it offers one."""
+        hold = getattr(self.lender, "one_read", None)
+        return hold(self.root) if hold is not None else contextlib.nullcontext()
+
     def _store_read(self) -> dict:
         """`{"storeRead": …}` while the store's last fetch stands refused, else {}."""
         notice = getattr(self.store, "read_notice", lambda: None)()
         return {"storeRead": notice} if notice else {}
 
+    def frame(self) -> dict:
+        """The shell with nothing counted yet: no verb and no lock, so the page draws its navigation at
+        once while `shell` reads the store."""
+        ctx = self.context()
+        rows = [{**panel.describe(), "summary": {"state": "unknown", "waiting": 0, "text": "",
+                                                 "source": panel.source, "reason": ""}}
+                for panel in self.panels]
+        return {**self._frame(ctx, rows), "inbox": [], "today": [], **self._denied(ctx)}
+
+    def _frame(self, ctx: PortalContext, rows: list[dict]) -> dict:
+        found = brand.read(self.root)
+        rows.sort(key=lambda p: (SECTIONS.index(p["section"]), p["order"], p["id"]))
+        return {"project": ctx.project, "root": self.root, "sections": list(SECTIONS),
+                "read_only": ctx.read_only, **self._refresh_state(),
+                "brand": {"name": found.name, "logo": "/brand/logo" if found.logo else ""},
+                "store": getattr(self.store, "name", "") or "", "panels": rows}
+
     def shell(self) -> dict:
         ctx = self.context()
-        found = brand.read(self.root)
         rows, inbox, today = [], [], []
-        with self.lock:
+        with self.lock, self._one_read():
             for panel in self.panels:
                 summary = self._summary(panel, ctx)
                 rows.append({**panel.describe(), "summary": summary})
@@ -337,16 +386,43 @@ class Portal:
                             kept.extend(item.payload() for item in answer(ctx))
                         except Exception:  # noqa: BLE001 — a failing list drops that panel's items only
                             pass
-        rows.sort(key=lambda p: (SECTIONS.index(p["section"]), p["order"], p["id"]))
         # the single queue: heaviest state first, then oldest
         inbox.sort(key=lambda i: (-weight(i["state"]), i.get("since") or "", i["panel"], i["id"]))
         today.sort(key=lambda e: e["at"], reverse=True)
-        return {"project": ctx.project, "root": self.root, "sections": list(SECTIONS),
-                "refresh_seconds": REFRESH_SECONDS, "read_only": ctx.read_only,
-                "brand": {"name": found.name, "logo": "/brand/logo" if found.logo else ""},
-                "store": getattr(self.store, "name", "") or "",
-                "panels": rows, "inbox": inbox, "today": today[:MAX_TODAY], **self._store_read(),
-                **self._unsent(ctx)}
+        denied = self._denied(ctx)
+        for item in inbox:
+            if f"{item['panel']}/{item['action'].get('write')}" in denied.get("denied", {}):
+                item["action"] = {}
+        return {**self._frame(ctx, rows), "inbox": inbox, "today": today[:MAX_TODAY], **self._store_read(),
+                **self._unsent(ctx), **denied}
+
+    def _denied(self, ctx: PortalContext) -> dict:
+        """`{"denied": …}` while the role policy refuses the person one of the panels' writes, else {}. The answer is
+        the write's own `guard`, asked once per action; a read-only portal offers no write, so it asks nothing."""
+        guard = getattr(self.lender, "guard", None)
+        if guard is None or ctx.read_only:
+            return {}
+        asked: dict[str, str] = {}
+
+        def who(action: str) -> str:
+            """Who may take `action`, "" when the person may."""
+            if action not in asked:
+                _warning, refusal = guard(action, self.root)
+                asked[action] = "" if not refusal else " ou ".join(refusal.get("allowed") or ()) or (
+                    "nenhum papel" if "allowed" in refusal else "ninguém enquanto a configuração não é lida")
+            return asked[action]
+
+        denied = {}
+        for panel in self.panels:
+            for name, write in panel.writes().items():
+                missing = [who(a) for a in (write.action, *write.also) if a and who(a)]
+                if missing:
+                    denied[f"{panel.id}/{name}"] = " e ".join(dict.fromkeys(missing))
+        return {"denied": denied} if denied else {}
+
+    def _refresh_state(self) -> dict:
+        read = getattr(self.lender, "refresh_state", None)
+        return read(self.root) if read else {"refreshing": False, "refreshedAt": None}
 
     def _unsent(self, ctx: PortalContext) -> dict:
         """`{"unsent": …}` while writes of this clone are not on the remote and this portal may send them."""
@@ -360,14 +436,42 @@ class Portal:
         if read is None:
             return _error(404, "sp-portal-not-found", f"no read {name} on panel {panel_id}")
         try:
-            with self.lock:
+            with self.lock, self._one_read():
                 answer = read(self.context(), query)
-                notice = self._store_read()
-                if notice and isinstance(answer, dict):
-                    answer = {**answer, **notice}
+                if isinstance(answer, dict):
+                    answer = {**answer, **self._store_read(), **self._denied(self.context())}
                 return _validated(headers, answer)
         except Refused as refused:
             return _error(refused.status, refused.code, refused.message, refused.extra)
+
+    def _once(self, route: tuple[str, str], action, data: dict):
+        """`action` run once per `form_key`, the one a creation form carries: the same key with the same body answers
+        what the first write answered, so sending again after a lost response creates nothing. Kept in memory and
+        called under the lock. A refusal that wrote nothing is not kept."""
+        key = data.get("form_key")
+        if not isinstance(key, str) or not 0 < len(key) <= 100:
+            return action.run(self.context(), data)
+        if (held := self._answered.get((route, key))) is not None:
+            sent, answer = held
+            if sent != data:
+                made = answer.extra["created"] if isinstance(answer, Refused) else [answer.get("spec")]
+                raise Refused(409, "sp-portal-key-reused",
+                              f"este formulário já criou a #{', #'.join(map(str, made))} com outro texto, e nada "
+                              "mais foi gravado: abra-a para editar, ou feche o formulário e abra de novo para "
+                              "criar outra", {"created": made})
+            if isinstance(answer, Refused):
+                raise answer
+            return answer
+        try:
+            answer = action.run(self.context(), data)
+        except Refused as refused:
+            if refused.extra.get("created"):
+                self._answered[(route, key)] = (data, refused)
+            raise
+        self._answered[(route, key)] = (data, answer)
+        if len(self._answered) > MAX_KEYS:
+            del self._answered[next(iter(self._answered))]
+        return answer
 
     def _write(self, panel_id: str, name: str, data: dict):
         panel = self.panel(panel_id)
@@ -381,7 +485,7 @@ class Portal:
                 return _json(403, {"ok": False, **{k: v for k, v in refusal.items() if k != "exit"}})
         try:
             with self.lock:
-                result = action.run(self.context(), data)
+                result = self._once((panel_id, name), action, data)
         except Refused as refused:
             return _error(refused.status, refused.code, refused.message, refused.extra)
         finally:
@@ -452,6 +556,7 @@ def make_server(root: str, host: str = "127.0.0.1", port: int = 0, read_only: bo
     class Handler(BaseHTTPRequestHandler):
         server_version = "quenching-portal"
         protocol_version = "HTTP/1.1"
+        disable_nagle_algorithm = True      # headers and body leave in two writes
 
         def _run(self, method: str) -> None:
             respond(self, method, portal.handle)
@@ -510,6 +615,7 @@ def cmd_serve(args) -> int:
          f"quenching portal — {root} ({getattr(store, 'name', '')}) — "
          f"{'read-write' if not why else 'read-only: ' + why}\n{url}\nCtrl-C to stop")
     sys.stdout.flush()
+    lender.warm(root, store)
     if args.open:
         import webbrowser
         webbrowser.open(url)

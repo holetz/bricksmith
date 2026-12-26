@@ -29,8 +29,8 @@ from quenching.components.commands.lint import lint_dangling
 from quenching.components.harness import harness_findings
 from quenching.components.hooks import hook_ladder_findings
 from quenching.components.surface import (COMMANDS_DIR, SKILL_FILE, SURFACE_MISSING,
-                                          agent_definitions, claude_side, load_surface,
-                                          plugin_prefix, plural)
+                                          agent_definitions, claude_side, load_surface, not_utf8,
+                                          plugin_prefix, plural, unreadable_finding)
 
 KEBAB_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
@@ -47,7 +47,9 @@ def _doctor_findings(surface: dict) -> list[dict]:
 
         # a stray file under commands/ IS a registered entry point with no way to be
         # selected — the phantom-command failure mode, caught by a check that existed
-        if not str(c["frontmatter"].get("description", "")).strip():
+        if not_utf8(c["path"]):
+            findings.append(unreadable_finding(c["relpath"], c["command"]))
+        elif not str(c["frontmatter"].get("description", "")).strip():
             findings.append(finding("sk-no-description", "error",
                                     f"{c['command']} has no `description` — it registers as a "
                                     "command that can never be selected; if it is not an entry "
@@ -98,7 +100,9 @@ def _wider_findings(root: str) -> list[dict]:
     findings: list[dict] = []
 
     for fn, fm in agent_definitions(root):
-        if not str(fm.get("description", "")).strip():
+        if not_utf8(os.path.join(claude_side(root), "agents", fn)):
+            findings.append(unreadable_finding(f"agents/{fn}", f"agents/{fn}"))
+        elif not str(fm.get("description", "")).strip():
             findings.append(finding(
                 "sk-agent-no-description", "error",
                 f"agents/{fn} has no `description` — the agent can never be delegated to",
@@ -107,7 +111,10 @@ def _wider_findings(root: str) -> list[dict]:
                        "(/quenching-components agent-new)"))
 
     for settings_name in ("settings.json", "settings.local.json"):
-        text = read_text(os.path.join(claude_side(root), settings_name))
+        path = os.path.join(claude_side(root), settings_name)
+        if not_utf8(path):
+            findings.append(unreadable_finding(settings_name, settings_name))
+        text = read_text(path)
         if text is None:
             continue
         try:

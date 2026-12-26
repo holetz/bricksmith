@@ -34,7 +34,8 @@ import re
 
 from quenching.common.deploy import generated_for_skills_dir
 from quenching.common.frontmatter import frontmatter_anomalies, parse_frontmatter
-from quenching.common.io import read_text
+from quenching.common.io import NotUtf8, read_text, read_utf8
+from quenching.common.output import finding
 from quenching.components.hooks import parse_frontmatter_hooks
 
 COMMANDS_DIR = "commands"
@@ -73,6 +74,24 @@ def rel(path: str, base: str) -> str:
         return os.path.relpath(path, base).replace(os.sep, "/")
     except ValueError:      # different drives on Windows
         return path.replace(os.sep, "/")
+
+
+def not_utf8(path: str) -> bool:
+    """A file that exists and is not UTF-8. `read_text` reads it as "", so a check that judges
+    that text would approve what it never read; absent or unopenable is not this case."""
+    try:
+        read_utf8(path)
+    except NotUtf8:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def unreadable_finding(shown: str, command: str = SURFACE_MISSING) -> dict:
+    """`sk-unreadable`: the one finding a file `not_utf8` names gets, instead of any about its text."""
+    return finding("sk-unreadable", "error", f"{shown} is not UTF-8, so none of its text was checked",
+                   command=command, path=shown, remedy="save the file as UTF-8")
 
 
 def body_after_frontmatter(text: str) -> str:

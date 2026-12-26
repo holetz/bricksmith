@@ -103,16 +103,46 @@ def _render(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def fragments(repo: str, start: str | None, end: str) -> list[str]:
-    """The text of each changelog fragment `end` added since `start`, in id order. Read from git's
-    trees and never deleted: a released fragment is in the previous tag, so it is not new again."""
+def _version_tags(repo: str, end: str) -> dict[str, str]:
+    """`{tag: commit}` of the version tags (`VERSION_RE`) that `end` reaches."""
+    code, out, _ = _git_run(repo, "for-each-ref", f"--merged={end}",
+                            "--format=%(refname:strip=2) %(objectname) %(*objectname)", "refs/tags")
+    rows = [line.split() for line in out.splitlines()] if code == 0 else []
+    return {row[0]: row[-1] for row in rows if VERSION_RE.match(row[0])}
+
+
+def previous_tag(repo: str, end: str) -> str | None:
+    """The version tag nearest to `end`, None when it reaches none: any other tag (`deploy-prod`)
+    says nothing about where the previous release was."""
+    from quenching.git.release_status import _last_tag   # it imports this module
+    tags = _version_tags(repo, end)
+    return _last_tag(repo, end, tags)[0] if tags else None
+
+
+def fragments(repo: str, start: str | None, end: str, skip_released: bool) -> list[tuple[str, str, str]]:
+    """`(path, id, text)` of each changelog fragment `end` added since `start`, in id order. Read from
+    git's trees and never deleted. `skip_released`, for a `start` found here and never one a person
+    named: one in the tree of any version tag `end` reaches was released, even where `start` is an
+    older maintenance tag."""
     args = (("diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", start, end) if start
             else ("ls-tree", "-r", "--name-only", "-z", end))
     code, out, _ = _git_run(repo, *args, "--", FRAGMENTS, raw=True)
-    found = [(int(m.group(1)), m.group(0)) for path in (out.split("\0") if code == 0 else [])
+    found = [(int(m.group(1)), m.group(0), m.group(1)) for path in (out.split("\0") if code == 0 else [])
              for m in [_FRAGMENT_RE.match(path)] if m]
-    texts = (_git(repo, "show", f"{end}:{path}").strip() for _, path in sorted(found))
-    return [t for t in texts if t]
+    released = {path for commit in set(_version_tags(repo, end).values()) if skip_released
+                for path in _git(repo, "ls-tree", "-r", "--name-only", commit, "--", FRAGMENTS).splitlines()}
+    found = [row for row in found if row[1] not in released]
+    texts = ((path, key, _git(repo, "show", f"{end}:{path}").strip()) for _, path, key in sorted(found))
+    return [row for row in texts if row[2]]
+
+
+def uncited_fragments(repo: str, body: str) -> list[str]:
+    """The fragments new since the previous version tag that `body` does not carry. A person may
+    reword one, so its whole text (whitespace aside) or its spec id as a number counts."""
+    said = " ".join(body.split())
+    return [path for path, key, text in fragments(repo, previous_tag(repo, "HEAD"), "HEAD", True)
+            if " ".join(text.split()) not in said
+            and not re.search(rf"(?<![\w.])(?<!\d-){key}(?![\w]|[.-]\d)", said)]
 
 
 def draft_body(unreleased: str, rows: list[dict]) -> str:
@@ -132,13 +162,12 @@ def cmd_draft(args) -> int:
     end = args.to or "HEAD"
     start = args.since
     if start is None:
-        code, out, _ = _git_run(repo, "describe", "--tags", "--abbrev=0", end)
-        start = out.strip() if code == 0 else None
+        start = previous_tag(repo, end)
     path = os.path.join(repo, CHANGELOG)
     text = read_text(path) or ""
     exists = has_entry(text, version)
     rows = merges(repo, start, end)
-    pending = [unreleased_body(text), *fragments(repo, start, end)]
+    pending = [unreleased_body(text), *(t for _, _, t in fragments(repo, start, end, args.since is None))]
     body = entry_body(text, version) if exists else draft_body("\n".join(filter(None, pending)), rows)
     written = False
     if args.write and not exists:
@@ -218,6 +247,14 @@ def cmd_tag(args) -> int:
                        f"CHANGELOG.md ## {version} has no body: write what the release carries")
     if _git_run(repo, "rev-parse", "-q", "--verify", f"refs/tags/{version}")[0] == 0:
         return _refuse(args.json, "git-release-tag-exists", f"the tag {version} already exists")
+    body = entry_body(text, version)
+    missing = [] if args.allow_missing_fragments else uncited_fragments(repo, body)
+    if missing:
+        return _refuse(args.json, "git-release-fragment-missing",
+                       f"CHANGELOG.md ## {version} does not carry {', '.join(missing)}: add their lines "
+                       "to the entry and run this again, or pass --allow-missing-fragments where the "
+                       "entry already says it in other words",
+                       paths=missing, remedy=shell_line(["cq", "git", "release", "tag", version]))
     env = {**os.environ, "QUENCHING_RELEASE": "1"}
     subject = f"release: {version}"
     committed = CHANGELOG in changed
@@ -229,7 +266,6 @@ def cmd_tag(args) -> int:
             return _refuse(args.json, "git-release-git-failed", f"the release commit failed: {err.strip()}",
                            step="commit")
     commit = _git(repo, "rev-parse", "HEAD").strip()
-    body = entry_body(text, version)
     code, _, err = _git_run(repo, "tag", "-a", version, "--cleanup=verbatim", "-F", "-",
                             stdin=tag_message(subject, body), env=env)
     if code != 0:
@@ -468,13 +504,15 @@ def add_parser(sub) -> None:
     pp = rel.add_parser("draft", help="the ## <version> entry from ## Unreleased, the changelog.d fragments and the "
                                       "merges since the previous tag; --write puts it in CHANGELOG.md")
     pp.add_argument("release_version", metavar="X.Y.Z", help="the version the entry is for")
-    pp.add_argument("--since", metavar="REF", help="the previous release (default: the last tag before --to)")
+    pp.add_argument("--since", metavar="REF", help="the previous release (default: the last version tag before --to)")
     pp.add_argument("--to", metavar="REF", help="the tip to tag (default: HEAD)")
     pp.add_argument("--write", action="store_true", help="write the entry into CHANGELOG.md")
     pp.add_argument("--json", action="store_true", help="machine-readable output")
     pp = rel.add_parser("tag", help="on the primary branch: commit CHANGELOG.md alone and create the "
                                     "annotated tag whose message is the entry; never pushes")
     pp.add_argument("release_version", metavar="X.Y.Z", help="the tag to create")
+    pp.add_argument("--allow-missing-fragments", action="store_true",
+                    help="tag although the entry carries neither a new changelog.d fragment nor its id")
     pp.add_argument("--json", action="store_true", help="machine-readable output")
     pp = rel.add_parser("push", help="from the clean primary branch: push it and the version's annotated "
                                      "tag in one atomic push; a second run has nothing to push")

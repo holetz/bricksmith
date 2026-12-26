@@ -48,14 +48,14 @@ Quote what the tool prints:
 
 | Column | Source | `—` when |
 | --- | --- | --- |
-| `Spec` | `next --front .candidates[].slug`, `list[].slug` | never |
+| `Spec` | `next --front .candidates[].id`, `list[].id` | never |
 | `Summary` | `title:` | never |
 | `Stage` | `.stage`, the derived stage | never |
 | `Tasks` | `tasks.checked`/`tasks.total`, then `· N blocked` | `total` is 0 |
 | `Priority` | `records.priority.level` and `.criticality` | the record is unset |
 | `Complexity` | `records.priority.complexity` — how much a human must be in the loop ([spec-driven.md](.agents/quenching/references/specs-develop/spec-driven.md) §The scale) | the spec was never ranked |
 | `Records` | which of the spec's records are set | none is |
-| `Age` | `next --front[].ageDays`, or days since `list[].date`; say which | never |
+| `Age` | `next --front .candidates[].ageDays` | never |
 | `State` | `sp-task-malformed` with the line it names, `sp-spec-blocked`, `sp-spec-complete`, the branch fact, `sp-spec-stale` with the age | nothing to say |
 
 ```
@@ -86,7 +86,7 @@ with what closes it. A front-wide finding leaves `Spec` as `—`.
 | --- | --- | --- | --- |
 | 58 | `sp-empty-section` | `## Risks` present and empty | nobody — a human writes it |
 | 41 | `sp-spec-complete` | every box ticked | `/quenching-specs conclude 41` |
-| — | `sp-stray-file` | `plans/notes.txt` | nobody — a human removes it |
+| — | `sp-stray-dir` | `plans/notes/` | nobody — a human removes it |
 ```
 
 ### The observations table

@@ -339,9 +339,12 @@ def load_denylist(root: str, path: str | None) -> tuple[list[str], str | None, s
     if os.path.commonpath([real, root]) == root:
         return [], REFUSED, "pr-denylist-inside-target"
     try:
-        lines = Path(real).read_text(encoding="utf-8").splitlines()
+        text = Path(real).read_text(encoding="utf-8-sig")     # a BOM would hide the first term
     except (OSError, ValueError):
         return [], NOT_MEASURED, "pr-denylist-unreadable"
+    if "\0" in text:  # UTF-16 with no mark reads as terms that never match
+        return [], NOT_MEASURED, "pr-denylist-unreadable"
+    lines = text.splitlines()
     terms = list(dict.fromkeys(t.strip() for t in lines if t.strip() and not t.strip().startswith("#")))
     return (terms, None, None) if terms else ([], NOT_MEASURED, "pr-denylist-empty")
 

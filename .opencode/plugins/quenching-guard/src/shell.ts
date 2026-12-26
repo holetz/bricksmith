@@ -6,11 +6,13 @@
 import { basename, isAbsolute, join } from "node:path"
 import { homedir } from "node:os"
 
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+export const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 const HEREDOC = /<<-?[ \t]*(\\?)(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/y // o fallback de `heredocAt`
 const METACHARACTERS = " \t\n;&|<>()" // o que termina a palavra do delimitador no bash
 const PREFIXES = ["then", "do", "else", "elif", "if", "!", "{", "time", "sudo", "env", "nohup",
   "command", "exec", "while", "until"]
+// Os programas entre eles, com o `timeout`: lidos também quando chamados por caminho ou como `.exe`.
+const WRAPPERS = ["time", "sudo", "env", "nohup", "command", "timeout"]
 /** Representa o CR que o `\` escapa na leitura separada: não é espaço. */
 export const CR_MARK = "\x01"
 export const SEPARATORS = ";&|()\n"
@@ -560,11 +562,18 @@ export function segments(tokens: string[]): string[][] {
   return found.filter((words) => words.length > 0)
 }
 
-/** O segmento a partir do programa: atribuições, palavras-chave e invólucros pulados. */
-export function commandWords(input: string[]): string[] {
+export const program = (word: string): string => basename(word).toLowerCase().replace(/\.exe$/, "")
+
+/**
+ * O segmento a partir do programa: atribuições, palavras-chave e invólucros pulados. `byPath` lê também o
+ * invólucro pelo nome do programa (`/usr/bin/env`, `env.exe`); quem liberaria mais por causa disso (um `cd`,
+ * um `timeout`) lê só a forma nua.
+ */
+export function commandWords(input: string[], byPath = true): string[] {
   let words = input
   while (words.length) {
-    const head = words[0]
+    let head = words[0]
+    if (byPath && !ASSIGNMENT.test(head) && WRAPPERS.includes(program(head))) head = program(head)
     if (ASSIGNMENT.test(head) || PREFIXES.includes(head)) {
       words = words.slice(1)
     } else if (head === "timeout") {

@@ -4,7 +4,7 @@
 // tela não escreve previsão. "Executar o que está pronto" mostra o comando para copiar: o portal não inicia processo.
 import {
   html, useState, useResource, ResourceView, Page, Card, Segmented, Select, Pill, TypeTag, Dialog, MilestoneChip,
-  STEP_WORD, plural, dayMonth, EffortTotals, NotesCard,
+  STEP_WORD, plural, dayMonth, EffortTotals, NotesCard, may, RoleNote,
 } from "/static/js/kit.js";
 import { BASE, write, specHref, milestoneHref, FormDialog } from "/static/screens/portfolio/common.js";
 
@@ -64,7 +64,7 @@ function History({ rows }) {
       ${r.why ? html`<span>${r.why}</span>` : null}</li>`)}</ul>` : html`<p class="muted">Nenhuma mudança registrada.</p>`}</div>`;
 }
 
-function Selected({ m, writable, onDate, onLink, onRun }) {
+function Selected({ m, dates, links, onDate, onLink, onRun }) {
   const forecast = m.forecast;
   const chance = forecast && forecast.chance !== null && m.due ? ` Chance de cumprir ${dayMonth(m.due)}: ${forecast.chance}%.` : "";
   return html`<${Card} class="card marco-sel" aria-label="Marco selecionado"><div class="marco-head">
@@ -74,8 +74,8 @@ function Selected({ m, writable, onDate, onLink, onRun }) {
         ${m.motive ? html`<p data-test="motive"><strong>Motivo:</strong> ${m.motive}</p>` : null}
         ${m.text ? html`<p class="muted">${m.text}</p>` : null}</div>
       <div class="page-actions">
-        ${writable ? html`<button type="button" class="btn" onClick=${onDate}>Mudar data</button>
-          <button type="button" class="btn" onClick=${onLink}>Ligar spec</button>` : null}
+        ${dates ? html`<button type="button" class="btn" onClick=${onDate}>Mudar data</button>` : null}
+        ${links ? html`<button type="button" class="btn" onClick=${onLink}>Ligar spec</button>` : null}
         ${m.command ? html`<button type="button" class="btn run" onClick=${onRun}>Executar o que está pronto</button>` : null}</div></div>
     <div class="marco-blocks">
       ${m.done_when.length ? html`<div class="marco-when"><h3>Pronto quando</h3><ul>${m.done_when.map((r) => html`<li>
@@ -139,19 +139,21 @@ export function MarcosView({ tick, item: id }) {
     res.reload();
   };
   const actions = html`<a class="btn" href="#/portfolio/gantt">Ver no Gantt</a>
-    ${data && data.writable ? html`<button type="button" class="btn primary" onClick=${() => setAsking("new")}>Novo marco</button>` : null}`;
+    ${data && data.writable && may(data, "portfolio/milestone-new") ? html`<button type="button" class="btn primary" onClick=${() => setAsking("new")}>Novo marco</button>` : null}`;
   return html`<${Page} crumbs=${[{ text: "Specs" }, { text: "Marcos" }]} title="Marcos" actions=${actions}
       lead="Datas de entrega combinadas e o que falta para cada uma. Uma story pode servir a vários marcos, de épicos diferentes. As dependências entram sozinhas.">
-    <${ResourceView} resource=${{ ...res, data }}>${(d) => (d.milestones.length ? html`
+    <${ResourceView} resource=${{ ...res, data }}>${(d) => html`${d.writable ? html`<${RoleNote} data=${d} writes=${[["portfolio/milestone-new", "criar marco"],
+        ["portfolio/milestone-order", "mudar a ordem"], ["portfolio/milestone-date", "mudar a data"], ["portfolio/milestone-link", "ligar spec"]]} />` : null}${d.milestones.length ? html`
       ${error ? html`<p class="notice notice-error" role="alert">${error}</p>` : null}
-      <${Cards} list=${d.milestones} current=${m && m.id} onPick=${pick} onOrder=${d.writable ? reorder : null} />
-      ${m ? html`<${Selected} m=${m} writable=${d.writable} onDate=${() => { setWas(m.due || ""); setAsking("date"); }} onLink=${() => setAsking("link")} onRun=${() => setAsking("run")} />
+      <${Cards} list=${d.milestones} current=${m && m.id} onPick=${pick} onOrder=${d.writable && may(d, "portfolio/milestone-order") ? reorder : null} />
+      ${m ? html`<${Selected} m=${m} dates=${d.writable && may(d, "portfolio/milestone-date")}
+        links=${d.writable && may(d, "portfolio/milestone-link")} onDate=${() => { setWas(m.due || ""); setAsking("date"); }} onLink=${() => setAsking("link")} onRun=${() => setAsking("run")} />
         <${EffortTotals} path=${`${BASE}/effort-milestone?id=${encodeURIComponent(m.id)}`} tick=${tick} key=${"effort-" + m.id} />
         <${Stories} m=${m} key=${m.id} />
         <${NotesCard} kind="milestone" id=${m.id} tick=${tick} key=${"notes-" + m.id} />` : null}`
       : html`<${Card} data-test="no-milestone"><h2>Nenhum marco declarado</h2>
           <p>Um marco é uma data de entrega combinada, com o que precisa estar pronto até ela. Ligue specs, features ou épicos a ele: as dependências entram sozinhas.</p>
-          ${d.writable ? html`<p class="sub-head"><button type="button" class="btn primary" onClick=${() => setAsking("new")}>Criar o primeiro marco</button></p>` : null}<//>`)}<//>
+          ${d.writable && may(d, "portfolio/milestone-new") ? html`<p class="sub-head"><button type="button" class="btn primary" onClick=${() => setAsking("new")}>Criar o primeiro marco</button></p>` : null}<//>`}`}<//>
     ${asking === "new" ? html`<${FormDialog} title="Novo marco" action="Criar" onClose=${() => setAsking("")} onSubmit=${save("milestone-new")}
       fields=${[{ name: "name", label: "Nome" }, { name: "due", label: "Data", type: "date" }]} />` : null}
     ${asking === "date" && m ? html`<${FormDialog} title=${`Mudar a data de ${m.name}`} action="Mudar data" onClose=${() => setAsking("")}

@@ -180,7 +180,8 @@ def render_markdown(markdown: str, medium: str) -> str:
         raise ValueError(f"unsupported Markdown medium: {medium}")
     target = "typst" if medium == "pdf" else medium
     rendered = [_render_block(block, target) for block in parse_markdown(markdown)]
-    return "\n".join(item for item in rendered if item).strip()
+    separator = "\n\n" if target == "typst" else "\n"
+    return separator.join(item for item in rendered if item).strip()
 
 
 def _starts_block(lines: list[str], index: int) -> bool:

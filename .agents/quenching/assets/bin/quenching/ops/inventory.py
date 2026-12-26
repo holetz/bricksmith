@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import os
 import re
+import tokenize
 from pathlib import Path
 
 from quenching.ops.config import load_ops_config
@@ -36,6 +37,18 @@ _ROUTER_KINDS = {
     "taskfile.yml": "Taskfile.yml",
     "taskfile.yaml": "Taskfile.yml",
 }
+
+
+# What reading or parsing a script can raise: an unknown coding cookie is a SyntaxError or a
+# LookupError, and a NUL byte is a ValueError before Python 3.12.
+SCRIPT_ERRORS = (OSError, SyntaxError, ValueError, LookupError)
+
+
+def read_script(path: Path) -> tuple[str, ast.Module]:
+    """Read and parse a script as Python would, honoring a BOM and a coding cookie."""
+    with tokenize.open(path) as handle:
+        source = handle.read()
+    return source, ast.parse(source, filename=str(path))
 
 
 def _path(root: str, absolute: str) -> str:
@@ -266,9 +279,8 @@ def build_inventory(root: str) -> tuple[Inventory | None, dict]:
         language = "python" if relative.endswith(".py") else "non-python"
         if language == "python":
             try:
-                source = Path(absolute).read_text(encoding="utf-8")
-                tree = ast.parse(source, filename=absolute)
-            except (OSError, UnicodeDecodeError, SyntaxError):
+                _, tree = read_script(Path(absolute))
+            except SCRIPT_ERRORS:  # reported by check_unreadable_script
                 tree = ast.Module(body=[], type_ignores=[])
             entry = EntryPoint(
                 path=relative,

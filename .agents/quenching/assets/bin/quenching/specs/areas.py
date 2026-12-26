@@ -14,6 +14,7 @@ owning team of its effective area. Inference is a read-time derivation: nothing 
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 from quenching.common.paths import repo_path
 from quenching.specs.directory import match_actor
@@ -90,6 +91,7 @@ def read_areas(values: dict, teams: list[dict]) -> tuple[list[dict], list[dict]]
     return areas, issues
 
 
+@lru_cache(maxsize=4096)
 def _glob_regex(glob: str) -> re.Pattern:
     """`**` is zero or more whole segments, `*` anything inside one, `?` one character; a glob
     ending in `/` owns everything below it. `fnmatch` does not serve: its `*` crosses `/`."""
@@ -126,19 +128,38 @@ def _specificity(glob: str) -> int:
     return len(re.sub(r"[*?]", "", glob))
 
 
-def area_of_path(areas: list[dict], path: str) -> list[str]:
-    """The ids of the areas owning `path`: the area of its most specific matching glob — several
-    only when two areas tie on that glob's specificity; none when no glob matches."""
+@lru_cache(maxsize=64)
+def _rules(areas: tuple) -> tuple:
+    """`(area id, ((regex, specificity), …))` of each `(id, globs)`, ready to match."""
+    return tuple((ident, tuple((_glob_regex(g), _specificity(g)) for g in globs))
+                 for ident, globs in areas)
+
+
+@lru_cache(maxsize=65536)
+def _owners(areas: tuple, path: str) -> tuple[str, ...]:
+    """What `area_of_path` answers, kept per path: the specs of a store repeat the same few
+    thousand paths, and a screen asks for the scope of every spec many times."""
+    path = repo_path(path)
     best, owners = -1, []
-    for area in areas:
-        score = max((_specificity(g) for g in area["globs"] if glob_match(g, path)), default=-1)
+    for ident, globs in _rules(areas):
+        score = max((n for regex, n in globs if regex.match(path)), default=-1)
         if score < 0:
             continue
         if score > best:
-            best, owners = score, [area["id"]]
+            best, owners = score, [ident]
         elif score == best:
-            owners.append(area["id"])
-    return owners
+            owners.append(ident)
+    return tuple(owners)
+
+
+def _globs_of(areas: list[dict]) -> tuple:
+    return tuple((area["id"], tuple(area["globs"])) for area in areas)
+
+
+def area_of_path(areas: list[dict], path: str) -> list[str]:
+    """The ids of the areas owning `path`: the area of its most specific matching glob — several
+    only when two areas tie on that glob's specificity; none when no glob matches."""
+    return list(_owners(_globs_of(areas), path))
 
 
 def spec_paths(info: dict) -> list[str]:
@@ -155,8 +176,9 @@ def infer_area(areas: list[dict], paths: list[str]) -> dict:
     wins; a tie leaves `area` null and names the `candidates`. `matched` counts the voting paths."""
     votes: dict[str, int] = {}
     matched = 0
+    globs = _globs_of(areas)
     for path in paths:
-        owners = area_of_path(areas, path)
+        owners = _owners(globs, path)
         matched += bool(owners)
         for area_id in owners:
             votes[area_id] = votes.get(area_id, 0) + 1

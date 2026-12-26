@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from quenching.common.frontmatter import parse_frontmatter
+from quenching.common.frontmatter import key_name, parse_frontmatter
 
 
 # HYBRID SERIALISATION — the WHOLE canonical document is one issue body, and a document too
@@ -315,7 +315,7 @@ def hybrid_title_split(text: str) -> tuple[str, str] | None:
     # second. Recognising only the new shape would silently stop projecting every legacy
     # spec the moment it was next written — the title would fall back into the body and the
     # native mapping would be lost on a spec nobody asked to migrate.
-    keys = [ln.split(":", 1)[0].strip() for ln in lines[1:close]]
+    keys = [key_name(ln) for ln in lines[1:close]]
     at = 2 if keys[:2] == ["slug", "title"] else 1 if keys[:1] == ["title"] else None
     if at is None:
         return None
@@ -362,6 +362,6 @@ def hybrid_title_join(stored: str, title: str) -> str:
     # for a legacy document that still leads on it, first otherwise. Inserting at a fixed
     # offset would reorder the frontmatter of every legacy spec on its next write, which is
     # the round trip this function exists to close.
-    at = 2 if lines[1].split(":", 1)[0].strip() == "slug" else 1
+    at = 2 if key_name(lines[1]) == "slug" else 1
     return "".join(lines[:at] + [f"title: {title}\n"] + lines[at:close + 2]
                    + [f"# {title}\n", "\n"] + lines[close + 2:])

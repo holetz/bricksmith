@@ -111,8 +111,8 @@ First **orient, bounded** — only the required `Read`s and `Glob`s, no shell, s
 every platform. Never enumerate the whole tree (`catalog/` and `external/repositories/` will
 overflow the session):
 
-- `Read` — `/docs/standards/index.md` and `/docs/concepts/index.md` (a missing file means that
-  home is empty). For what the `plans` phase already holds, run `specs_read(verb="list")`.
+- `Read` — `/docs/standards/index.md` and `/docs/concepts/index.md` (missing means
+  home is empty). For what `plans` holds, run `specs_read(verb="list", limit=200)`, all pages.
 - `Glob` — `/docs/standards/*/index.md` and `/docs/concepts/*/index.md` for the existing subject
   folders, so a new concept path does not collide. One level only, and never a recursive file dump.
 

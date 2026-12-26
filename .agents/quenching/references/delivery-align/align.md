@@ -7,7 +7,7 @@ allowed-tools: Bash(cq:*), Bash(cq.cmd:*), Read, Grep, Glob, Bash(python3:*), As
 **Input**: `$ARGUMENTS` (an optional target repository root; omit to use the current repository).
 
 The delivery front's bounded convergence pass: it probes the workflow tree, classifies static
-pipeline findings and applies authorized mechanical or structural shape repairs; provider,
+pipeline findings and applies authorized structural shape repairs; provider,
 environment, promotion, publication and permission choices stay with the target owner. The finding
 bands live in
 [delivery-align/bands.md](.agents/quenching/references/delivery-align/bands.md); the common
@@ -43,7 +43,6 @@ Group every finding using `delivery-align/bands.md`:
 
 | Band | Finding codes | Disposition |
 | --- | --- | --- |
-| Mechanical | `delivery-generated-stale` | regenerate the owned deterministic artifact and rerun the doctor |
 | Structural | `delivery-trigger-unreachable`, `delivery-stage-unreachable`, `delivery-checkout-missing`, `delivery-setup-missing`, `delivery-runtime-drift`, `delivery-release-unreachable` | apply one bounded pipeline-shape repair and rerun the doctor |
 | Judgement | `delivery-provider-policy`, `delivery-environment-policy`, `delivery-publish-scope`, `delivery-permission-policy` | report evidence and the target-owner decision; never choose policy automatically |
 
@@ -52,10 +51,10 @@ Missing delivery is not drift; an applicable but unmeasured provider is not a gr
 
 **Done when:** every finding has one band, evidence, affected workflow and permitted disposition.
 
-### 3. Ask once and apply only the first two bands
+### 3. Ask once and apply only the Structural band
 
 Present the full plan, target files and closing verifier, then ask once for authorization of the
-routine batch. Under that authorization, apply only deterministic or bounded structural edits
+routine batch. Under that authorization, apply only bounded structural edits
 whose answer is already declared by the target. Provider, environment, promotion
 branch, publish scope, permission set and deployment command stay with the owner, and no release or deployment runs.
 

@@ -2,7 +2,7 @@
 // é não lido e o que está aberto vêm dos verbos. Abrir não marca; "Marcar as mostradas" manda os ids que estão na tela.
 import {
   html, useState, useEffect, useRef, useResource, ResourceView, Page, Card, Segmented, Select, SearchField, Empty, NoteItem, writeNote,
-  useSelection, AGENT_WARNING, plural,
+  useSelection, AGENT_WARNING, plural, may, RoleNote,
 } from "/static/js/kit.js";
 
 const BASE = "/api/panels/revisao";
@@ -68,6 +68,7 @@ function Notes({ tick }) {
     const filtered = Object.values(filters).some(Boolean) || wanted;
     return html`
       <p class="note" data-test="reader">${reading(d.reader)}</p>
+      ${d.writable ? html`<${RoleNote} data=${d} writes=${[["revisao/message", "responder notas"]]} />` : null}
       ${d.agent ? html`<p class="notice notice-error" role="status" data-test="agent">${AGENT_WARNING}</p>` : null}
       ${d.skipped ? html`<p class="notice" role="status">${plural(d.skipped, "linha do store não pôde ser lida e ficou de fora.", "linhas do store não puderam ser lidas e ficaram de fora.")}</p>` : null}
       <div class="note-filters">
@@ -89,7 +90,7 @@ function Notes({ tick }) {
         note=${d.writable && d.reader.known ? html`<button type="button" class="btn btn-small" data-test="mark-shown" disabled=${busy || !marks}
           onClick=${markShown}>Marcar as mostradas como lidas</button>` : null}>
         ${chosen.length ? html`<ul class="note-list">${shown.map((n) => html`<${NoteItem} key=${n.id} note=${n} tick=${tick}
-            writable=${d.writable} readable=${d.reader.known} agent=${d.agent}
+            replies=${may(d, "revisao/message")} writable=${d.writable} readable=${d.reader.known} agent=${d.agent}
             onDone=${(message) => { setSent(message || ""); res.reload(); }} />`)}</ul>`
           : html`<${Empty} text=${!d.notes.length && !filtered ? "Ainda não há notas." : "Nenhuma nota com esse filtro."} />`}
         ${shown.length < chosen.length ? html`<button type="button" class="more" onClick=${() => setLimit(limit + PAGE)}>Mostrar mais (${chosen.length - shown.length})</button>` : null}
@@ -123,13 +124,15 @@ function Unplaced({ tick }) {
       await res.reload();
       setBusy(false);
     };
+    const placing = d.writable && may(d, "revisao/place");
     const use = (places) => {
       for (const p of places) (p.kind === "milestone" ? setMilestone : setProject)(p.id);
     };
     return html`
       ${outcome ? html`<p class=${"notice " + (outcome.ok ? "notice-ok" : "notice-error")} role=${outcome.ok ? "status" : "alert"}
         data-test="place-outcome">${outcome.text}</p>` : null}
-      ${d.writable && rows.length ? html`<form class="card place-bar" onSubmit=${place} data-test="place-form">
+      ${d.writable ? html`<${RoleNote} data=${d} writes=${[["revisao/place", "ligar specs a marco ou projeto"]]} />` : null}
+      ${placing && rows.length ? html`<form class="card place-bar" onSubmit=${place} data-test="place-form">
         <span class="note" aria-live="polite">${plural(selection.count, "selecionada", "selecionadas")} (máximo ${d.limit})</span>
         <${Select} label="Marco" value=${milestone} all="—" options=${d.milestones} onPick=${setMilestone} test="place-milestone" />
         <${Select} label="Projeto" value=${project} all="—" options=${d.projects} onPick=${setProject} test="place-project" />
@@ -138,13 +141,13 @@ function Unplaced({ tick }) {
         <button type="button" class="btn btn-small" onClick=${selection.clear} disabled=${!selection.count}>Limpar</button></form>` : null}
       <${Card} flush title=${plural(d.specs.length, "spec sem lugar", "specs sem lugar")} data-test="unplaced">
         ${rows.length ? html`<ul class="note-list">${rows.map((s) => html`<li class=${"place-row" + (conflicts.has(s.id) ? " place-conflict" : "")} key=${s.id} data-spec=${s.id}>
-          ${d.writable ? html`<input type="checkbox" id=${"pick-" + s.id} checked=${selection.has(s.id)}
+          ${placing ? html`<input type="checkbox" id=${"pick-" + s.id} checked=${selection.has(s.id)}
             disabled=${!selection.has(s.id) && selection.full} onChange=${() => selection.toggle(s.id, s.title)} />` : null}
           <div class="place-text"><label for=${"pick-" + s.id}>#${s.id} · ${s.title}</label>
             <a class="note" href=${"#/tarefas/" + encodeURIComponent("spec:" + s.id)}>Abrir a spec</a>
             ${s.gone ? html`<span class="action-error">Não está mais sem lugar.</span>` : null}
             ${s.suggestion ? html`<span class="note">Sugestão da nota: ${s.suggestion.text}</span>` : null}</div>
-          ${d.writable && s.suggestion && s.suggestion.places.length ? html`<button type="button" class="btn btn-small" onClick=${() => use(s.suggestion.places)}>
+          ${placing && s.suggestion && s.suggestion.places.length ? html`<button type="button" class="btn btn-small" onClick=${() => use(s.suggestion.places)}>
             Usar ${s.suggestion.places.map((p) => p.label).join(" e ")}</button>` : null}</li>`)}</ul>`
           : html`<${Empty} text="Toda spec aberta tem marco, projeto ou prazo." />`}
       <//>`;

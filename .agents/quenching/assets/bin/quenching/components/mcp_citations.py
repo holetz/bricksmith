@@ -187,11 +187,12 @@ def exempt_lines(lines: list[str]) -> set[int]:
 
 
 def findings(body: str, where: dict, source: bool = False,
-             mount: frozenset[str] | None = None) -> list[dict]:
-    """The citation-form findings of one body; `where["path"]` decides whether it is enforced, and
+             mount: frozenset[str] | None = None, logical: str | None = None) -> list[dict]:
+    """The citation-form findings of one body; `logical` — the body's place in the surface, where
+    the reported `where["path"]` is not it — else `where["path"]` decides whether it is enforced, and
     `source` whether it is quenching's own source, held to the stricter checks. `mount` is the
     named mount of the repository being linted (None: the whole server)."""
-    path = str(where.get("path", ""))
+    path = logical or str(where.get("path", ""))
     home = cli_home(path)
     if not enforced(path) or home and not source:
         return []

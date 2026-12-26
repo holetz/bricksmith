@@ -2,7 +2,7 @@
 // todos os painéis numa lista só, com a ação primária de cada item) e o que o store registrou hoje. A ação é a escrita
 // do painel dono, que continua passando pela política de papéis. O dado é o que o shell já serve em "/api/shell".
 import {
-  html, useResource, ResourceView, useState, Empty, api, Page, Card, Kpi, Tag, Select, ago, daysSince, clock, longDate, plural,
+  html, useResource, ResourceView, useState, Empty, api, Page, Card, Kpi, Tag, Select, ago, daysSince, clock, longDate, plural, RoleNote,
 } from "/static/js/kit.js";
 
 const WEEKDAY = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
@@ -81,6 +81,7 @@ export default function Inicio({ tick }) {
     <${ResourceView} resource=${shell}>${(data) => html`
       <div class="kpis kpis-large" data-test="cards">${[...data.panels].sort((a, b) => b.order - a.order)
         .flatMap((p) => (p.summary.metrics || []).map((m) => html`<${Kpi} key=${p.id + m.label} ...${m} />`))}</div>
+      ${!data.read_only && data.inbox.some((i) => i.kind === "approval") ? html`<${RoleNote} data=${data} writes=${[["tarefas/approve", "aprovar"]]} />` : null}
       <div class="columns-2">
         <div class="wide"><${Queue} panels=${data.panels} items=${data.inbox} readOnly=${data.read_only} done=${shell.reload} /></div>
         <div class="narrow"><${Today} events=${data.today || []} /></div>
