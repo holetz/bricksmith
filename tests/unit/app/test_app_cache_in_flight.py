@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import random
 import threading
+import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -14,7 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 ANA, BO = Key("ana", "stability", "alerts"), Key("bo", "stability", "alerts")
-#: Long enough that a test only reaches it on a defect; every wait below is released by an event.
+#: Long enough that a test only reaches it on a defect; a held read is released by an event.
 HANG = 10.0
 
 
@@ -270,8 +271,9 @@ class Crowd:
         self._keys = [Key(who, "stability", read) for who in self._pressed for read in ("alerts", "status")]
 
     def _spawn(self, job: Callable[[], None]) -> None:
-        self.refreshes.append(threading.Thread(target=job, daemon=True))
-        self.refreshes[-1].start()
+        thread = threading.Thread(target=job, daemon=True)  # a local name: 16 threads append to the same list
+        thread.start()
+        self.refreshes.append(thread)
 
     def _press(self, who: str) -> None:
         with self._guard:
@@ -284,7 +286,7 @@ class Crowd:
     def _read(self, key: Key, seconds: float, *, fails: bool) -> None:
         def compute() -> int:
             taken = self._now
-            threading.Event().wait(seconds)  # let the others in between the taking and the answer
+            time.sleep(seconds)  # under a millisecond, to mix the order; no assertion depends on how long
             if fails:
                 msg = "down"
                 raise RuntimeError(msg)
