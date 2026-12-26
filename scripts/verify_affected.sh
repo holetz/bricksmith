@@ -13,11 +13,11 @@ BASE="${BRICKSMITH_VERIFY_BASE:-origin/main}"
 # and a file that starts the project's real launcher (scripts/launcher_tests.py) as LAUNCHER_FILE_WEIGHT of them.
 # An agent's command is stopped at 600 s, so the tests have to end in under 8 minutes (480 s). Measured on this
 # machine: the 12 slowest browser files of 36 took 438 s, and 177 files (one a browser one) took 528 s under load.
-# The 4 slowest launcher files took 478 s, each at its slowest serial run at a load of 8 to 29.
-# So 150 admits at most 12 browser files, 4 launcher files, or 150 others. See "Measured" in docs/project/worker-gate.md before raising.
+# The 3 slowest launcher files took 237 s in one run (load 37 to 17), and lint, types and the selector took 268 s
+# before them (load 22 to 37). So 150 admits at most 12 browser files, 3 launcher files, or 150 others. See "Measured" in docs/project/worker-gate.md before raising.
 MAX_TEST_FILES=150
 BROWSER_FILE_WEIGHT=12
-LAUNCHER_FILE_WEIGHT=37
+LAUNCHER_FILE_WEIGHT=50
 # The exit status of "only CI can run this": lint, types and the changed files' tests passed, the rest did not run.
 # pytest ends with 0 to 5 and the shell with 126 and above, so 20 is none of theirs.
 CI_ONLY_EXIT=20
