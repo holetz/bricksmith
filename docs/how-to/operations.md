@@ -34,13 +34,27 @@ encryption or signing key, in snake, kebab or camel case, or with a space betwee
 `conn_str`) or an API, private, access, account, encryption or signing key, dotted storage keys such as
 `fs.azure.account.key.<account>.<host>` included. The plurals (`access_keys`) and the two-word spellings (`access
 key`, `connection string`) count too, so prose such as `access key: missing` loses the word after the colon. A
-connection string is masked up to the end of its quotes or of its line. Its short name `str` counts with capitals
+connection string is masked up to the end of its quotes or of its line, and on the next line when its name ends the
+line and that line starts with a setting closed by `;`. Its short name `str` counts with capitals
 glued after it (`CONNSTRPROD`), by name too, except where they spell a form of strategy, stream, structure,
 strength, stress or strict (`CONNECTION_STRATEGY`) and the name holds no other secret word: `CONN_STRICT_TOKEN`
 stays masked up to the end of the line. Also masked: bearer and basic tokens, Databricks tokens, JSON web tokens, the password in a URL, the token of a URL that has no colon before the `@` (`https://<token>@host`; a
 name of up to four lowercase letters, such as `git`, and the container of an `abfss://` or `wasbs://` path stay),
-the `sig=` of a shared access URL and `Row(...)` contents. Cookie, DSN and bare `auth` assignments inside a text are
-**not** masked, and a secret under a harmless name in no known shape is not recognised.
+the `sig=` of a shared access URL and `Row(...)` contents. Two spaces between the words of a name (`access  key`) and an index (`access_keys[0]=`) count too, as does a key given
+to a flag with a space (`--access-keys <value>`), unless what follows is one plain word, a `<placeholder>` or a
+`$VARIABLE`. After `;` or `#` in an address, the value of a secret name (`auth`, `cookie` and `dsn` included) and of
+`sig` is masked.
+
+A secret value goes on past `;`, `,` and `&` while no other setting starts there, so `MY_TOKEN=ab;cd` is hidden whole
+and `a=1;token=x;b=2` and the query of an address keep what follows. On an environment line (`NAME=value`, capitals, at
+the start of the line) it also goes on past spaces.
+
+**Not masked:**
+
+- cookie, DSN and bare `auth` assignments inside a text, outside the address case above;
+- a secret under a harmless name in no known shape, such as a bare word in the path of an address;
+- what follows a space in a value that is not on an environment line (`password: two words`); quote the value;
+- a token in an address that holds `;`, `,`, `?` or `#` before the `@`: nothing tells it from an ordinary address.
 
 ## Reports and diagnosis
 
