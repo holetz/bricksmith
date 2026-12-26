@@ -9,7 +9,9 @@ PEP 420 namespace one — an `__init__.py` that carries the factory, never an em
 for its own sake."""
 from __future__ import annotations
 
-from quenching.common.config import alias_remedy, load_config
+from quenching.common.config import (CONFIG_FILE, alias_remedy, enclosing_repository, load_config,
+                                     posix_path)
+from quenching.common.output import shell_line
 from quenching.specs.backends.azure import open_azure_backend
 from quenching.specs.backends.base import SpecBackend
 from quenching.specs.backends.git import open_git_backend
@@ -49,6 +51,18 @@ def open_backend(root: str) -> tuple[SpecBackend | None, dict]:
     listing: `reset_listing_cache` drops it between the commands of a long-lived process."""
     if root in _BACKEND_CACHE:
         return _BACKEND_CACHE[root], {}
+    nested = enclosing_repository(root)
+    if nested:
+        repository, enclosing = map(posix_path, nested)
+        return None, {
+            "code": "sp-store-nested-repository", "exit": 2,
+            "repository": repository, "enclosing": enclosing,
+            "message": f"{repository} declares no {posix_path(CONFIG_FILE)} and sits inside another "
+                       f"repository, {enclosing}, whose store is not its own — no spec was read or "
+                       "written",
+            "remedy": f"declare {posix_path(CONFIG_FILE)} in {repository}, or pass "
+                      f"{shell_line(['--root', enclosing])} to act on the enclosing repository",
+        }
     cfg = load_config(root)
     if cfg.get("providerRefusal"):
         # An unknown configuration provider leaves the envelope empty: the declared backend is

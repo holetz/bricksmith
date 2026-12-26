@@ -15,17 +15,17 @@ import re
 
 from quenching.common.output import finding, report_findings
 from quenching.common.io import read_text
-from quenching.common.frontmatter import parse_frontmatter
+from quenching.common.frontmatter import key_name, parse_frontmatter, split_key
 from quenching.components.cq_calls import check_cq_calls, extract_calls
 from quenching.components.hooks import hook_ladder_findings
 from quenching.components import mcp_citations
 from quenching.components.surface import (AGENTS_DIR, COMMANDS_DIR, REFERENCES_DIR, SKILL_FILE, SKILLS_DIR,
                                           SURFACE_MISSING,
                                           _quoted_phrases, agent_definitions,
-                                          body_after_frontmatter, discover_commands,
+                                          body_after_frontmatter, claude_side, discover_commands,
                                           discover_entry_points, discover_references,
-                                          discover_skills, entry_points_dir, plugin_prefix,
-                                          plural, rel, surface_references)
+                                          discover_skills, entry_points_dir, not_utf8, plugin_prefix,
+                                          plural, rel, surface_references, unreadable_finding)
 
 # conformance thresholds — the normative statement of the front's mechanical rules.
 # `doctrine.md` and `taxonomy.md` cite the sk-* codes rather than restating these numbers,
@@ -100,7 +100,6 @@ WORKFLOW_HEADING_RE = re.compile(r"^(#{1,6})\s+(?:Steps|Workflow)\b", re.IGNOREC
 UNNUMBERED_ITEM_RE = re.compile(r"^[-*]\s+\S")
 DONE_WHEN_RE = re.compile(re.escape(DONE_WHEN_MARKER))
 
-FRONTMATTER_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(.*)$")
 KNOWN_FRONTMATTER_KEYS = {
     "name", "description", "argument-hint", "allowed-tools", "disallowed-tools",
     "user-invocable", "disable-model-invocation", "effort", "context", "agent",
@@ -125,22 +124,33 @@ def _split_sentences(text: str) -> list[str]:
     return [s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s]
 
 
-def _split_tools(spec: str) -> list[str]:
-    """Split `Read, Bash(git add:*, git commit:*), Edit` on top-level commas only — a
-    scoped grant may carry commas inside its parentheses."""
-    out, depth, cur = [], 0, ""
-    for ch in spec:
+def _split_tools(spec: object) -> list[str]:
+    """Split `Read, Bash(git add:*, git commit:*) Edit` on the commas outside parentheses and on the
+    spaces outside parentheses and quotes. A space before `(` splits nothing: `Bash (git log:*)`
+    must never read as an unscoped `Bash`.
+
+    A `[a, b]` or `- item` list is rejoined first: the frontmatter reader cuts an inline list at
+    those inner commas too. A record or a null grants nothing."""
+    if isinstance(spec, list):
+        spec = ", ".join(item for item in spec if isinstance(item, str))
+    if not isinstance(spec, str):
+        return []
+    out, depth, cur, quote = [], 0, "", ""
+    for i, ch in enumerate(spec):
         if ch == "(":
             depth += 1
         elif ch == ")":
             depth = max(0, depth - 1)
-        if ch == "," and depth == 0:
+        elif depth == 0 and ch in "\"'" and (ch == quote or not cur.strip()):
+            quote = "" if quote else ch
+        if depth == 0 and (ch == "," or (ch.isspace() and not quote
+                                         and not spec[i:].lstrip().startswith("("))):
             out.append(cur.strip())
-            cur = ""
+            cur = quote = ""
         else:
             cur += ch
     out.append(cur.strip())
-    return [t for t in out if t]
+    return [t for t in out if t and t not in ("null", "~")]
 
 
 def _numbered_steps(body: str) -> list[str]:
@@ -275,7 +285,7 @@ def _shell_command_lines(body: str) -> list[tuple[int, str]]:
 def _bash_grants(fm: dict) -> tuple[bool, list[str]]:
     """Return whether all shell commands are granted, plus each scoped Bash prefix."""
     prefixes: list[str] = []
-    for tool in _split_tools(str(fm.get("allowed-tools", ""))):
+    for tool in _split_tools(fm.get("allowed-tools", "")):
         if tool == "Bash":
             return True, []
         if not tool.startswith("Bash(") or not tool.endswith(")"):
@@ -344,7 +354,7 @@ def _granted_words(binary: str, args: list[str]) -> list[str]:
 INSTALLED_CQ_RE = re.compile(r"\.agents/quenching/bin/cq(?:\.cmd)?(?= |$)")
 
 
-def _agent_grant_findings(body: str, tools: str, where: dict) -> list[dict]:
+def _agent_grant_findings(body: str, tools: object, where: dict) -> list[dict]:
     """Every `cq`, `git` or `gh` an agent body tells it to run must sit under a `Bash(<prefix>:*)`
     of its own `tools:` — the agent has no other grant to fall back on. A grant on the installed
     launcher for a command the body types as bare `cq …` is a warning: the grant exists, and the
@@ -394,7 +404,7 @@ def _agent_grant_findings(body: str, tools: str, where: dict) -> list[dict]:
     return out
 
 
-def _agent_disallowed_bash_findings(disallowed: str, where: dict, tools: str = "",
+def _agent_disallowed_bash_findings(disallowed: object, where: dict, tools: object = "",
                                     body: str = "") -> list[dict]:
     """A `Bash(...)` pattern in an agent's `disallowedTools` removes the whole Bash tool
     (measured, Claude Code 2.1.294), so the agent's scoped `tools:` grants silently vanish. A
@@ -421,7 +431,7 @@ def _agent_disallowed_bash_findings(disallowed: str, where: dict, tools: str = "
     return out
 
 
-def _agent_skill_findings(tools: str, where: dict) -> list[dict]:
+def _agent_skill_findings(tools: object, where: dict) -> list[dict]:
     """`Skill` reaches every model-invocable skill, whose `allowed-tools` widen the agent that runs
     it, and `Skill(<name>)` in `tools:` restricts nothing (measured, Claude Code 2.1.294): an agent
     without unrestricted `Bash` holds a fence that `Skill` breaks (spec 1365)."""
@@ -457,21 +467,22 @@ def lint_agents(root: str, base: str, source: bool = False,
                 mount: frozenset[str] | None = None) -> list[dict]:
     out: list[dict] = []
     for filename, fm in agent_definitions(root):
-        path = os.path.join(root, "agents", filename)
-        body = body_after_frontmatter(read_text(path) or "")
+        # the definition `agent_definitions` read, beside a generic `.agents/` surface
+        path = os.path.join(claude_side(root), "agents", filename)
         where = {"command": f"agent:{filename[:-3]}", "path": rel(path, base)}
+        if not_utf8(path):
+            out.append(unreadable_finding(where["path"], where["command"]))
+            continue
+        body = body_after_frontmatter(read_text(path) or "")
         out.extend(_cq_call_findings(body, where))
-        out.extend(mcp_citations.findings(body, where, source=source, mount=mount))
+        out.extend(mcp_citations.findings(body, where, source=source, mount=mount,
+                                          logical=f"agents/{filename}"))
         disallowed = fm.get("disallowedTools", "")
-        if isinstance(disallowed, list):
-            disallowed = ", ".join(str(item) for item in disallowed)
         tools = fm.get("tools", "")
-        if isinstance(tools, list):
-            tools = ", ".join(str(item) for item in tools)
-        out.extend(_agent_disallowed_bash_findings(str(disallowed), where, str(tools), body))
+        out.extend(_agent_disallowed_bash_findings(disallowed, where, tools, body))
         if "tools" in fm:
-            out.extend(_agent_skill_findings(str(tools), where))
-            out.extend(_agent_grant_findings(body, str(tools), where))
+            out.extend(_agent_skill_findings(tools, where))
+            out.extend(_agent_grant_findings(body, tools, where))
     return out
 
 
@@ -501,22 +512,22 @@ def _frontmatter_strict_issues(text: str) -> list[dict]:
         if not raw.strip() or raw.lstrip().startswith("#") or raw[:1] in (" ", "\t"):
             i += 1
             continue
-        match = FRONTMATTER_KEY_RE.match(raw)
-        if not match:
+        found = split_key(raw)
+        if not found:
             i += 1
             continue
-        key, value = match.group(1), match.group(2).strip()
+        key, value = found[0], found[1].strip()
         if value in {">", ">-", ">+", "|", "|-", "|+"}:
             j = i + 1
             while j < end and (not lines[j].strip() or lines[j][:1] in (" ", "\t")):
-                swallowed = FRONTMATTER_KEY_RE.match(lines[j].strip())
-                if swallowed and swallowed.group(1) in KNOWN_FRONTMATTER_KEYS:
+                swallowed = key_name(lines[j].strip())
+                if swallowed in KNOWN_FRONTMATTER_KEYS:
                     issues.append({
                         "kind": "swallowed-key",
-                        "key": swallowed.group(1),
+                        "key": swallowed,
                         "parent": key,
                         "line": j + 1,
-                        "remedy": (f"align `{swallowed.group(1)}:` with the top-level keys; "
+                        "remedy": (f"align `{swallowed}:` with the top-level keys; "
                                    "do not indent it under the folded scalar"),
                     })
                 j += 1
@@ -677,6 +688,8 @@ def lint_command(cmd: dict, base: str, named_by: set[str] | None = None,
     fm, body = cmd["frontmatter"], cmd["body"]
     where = {"command": cmd["command"], "path": rel(cmd["path"], base)}
     if not fm:
+        if not_utf8(cmd["path"]):
+            return [unreadable_finding(where["path"], where["command"])]
         return [finding("sk-no-frontmatter", "error",
                         "the command file has no YAML frontmatter — Claude Code cannot load it",
                         **where)]
@@ -692,7 +705,7 @@ def lint_command(cmd: dict, base: str, named_by: set[str] | None = None,
                            key=issue["key"], line=issue["line"], kind=issue["kind"],
                            remedy=issue["remedy"], **where))
 
-    tools = _split_tools(str(fm.get("allowed-tools", "")))
+    tools = _split_tools(fm.get("allowed-tools", ""))
     if _body_has_confirmation_gate(body) and "AskUserQuestion" not in tools:
         out.append(finding("sk-prose-gate", "error",
                            "the body pauses for a user confirmation but `AskUserQuestion` is "
@@ -801,7 +814,7 @@ def lint_command(cmd: dict, base: str, named_by: set[str] | None = None,
     # BOTH cases are reported, and that is the point: the grant is still the whole shell for
     # the turn either way. What the marker changes is the REMEDY — the unpriced message asks
     # for something the reader can do, instead of pointing at a body this check never read.
-    for bare in (t for t in _split_tools(str(fm.get("allowed-tools", ""))) if t in UNSCOPED_TOOLS):
+    for bare in (t for t in _split_tools(fm.get("allowed-tools", "")) if t in UNSCOPED_TOOLS):
         priced = marker_present(body, bare)
         message = (f"`{bare}` is granted unscoped and the body prices it — the grant is still "
                    "the whole shell for the turn" if priced else
@@ -837,7 +850,7 @@ def _lint_profile(fm: dict, where: dict) -> list[dict]:
                            f"{'/'.join(EFFORT_VALUES)} — Claude Code reads it as unset",
                            **where))
     if context == "fork":
-        tools = _split_tools(str(fm.get("allowed-tools", "")))
+        tools = _split_tools(fm.get("allowed-tools", ""))
         if any(t == "AskUserQuestion" or t.startswith("AskUserQuestion(") for t in tools):
             out.append(finding("sk-fork-gate", "error",
                                "`context: fork` beside an `AskUserQuestion` grant — a forked "
@@ -969,14 +982,14 @@ def router_grant_findings(cmd: dict, flows: dict[str, str], where: dict) -> list
     """`sk-router-grant` (error): the router grants the UNION of its flows' `allowed-tools`, each
     declared in the flow's own reference. A tool a flow needs and the router lacks fails the flow
     the moment the router loads it; a bare `Bash` covers every scoped `Bash(...)`."""
-    granted = set(_split_tools(str(cmd["frontmatter"].get("allowed-tools", ""))))
+    granted = set(_split_tools(cmd["frontmatter"].get("allowed-tools", "")))
     bash_open, prefixes = _bash_grants(cmd["frontmatter"])
     missing: dict[str, list[str]] = {}
     for flow, path in flows.items():
         text = read_text(path)
         if text is None:
             continue
-        for tool in _split_tools(str(parse_frontmatter(text).get("allowed-tools", ""))):
+        for tool in _split_tools(parse_frontmatter(text).get("allowed-tools", "")):
             if tool in granted or (bash_open and tool.startswith("Bash(")):
                 continue
             if tool.startswith("Bash(") and tool.endswith(")"):
@@ -1372,6 +1385,16 @@ def cmd_lint(args, root: str) -> int:
             findings.extend(lint_citations(prefix, ref["body"], spellings, where))
         findings.extend(lint_dangling(ref["body"], invocations, where, prefix, fronts, routers,
                                       vendor, project, siblings))
+
+    # The commands and agents report themselves above; this covers the other files read here.
+    others = {ref["path"]: rel(ref["path"], base) for ref in references}
+    for cmd in commands:
+        for path in surface_flows.get(cmd["command"].lstrip("/"), {}).values():
+            others.setdefault(path, rel(path, base))
+    if not prefix and vendor:
+        for doc_path in project_prose_files(project):
+            others.setdefault(doc_path, rel(doc_path, project))
+    findings.extend(unreadable_finding(shown) for path, shown in others.items() if not_utf8(path))
 
     if not prefix and vendor:
         for doc_path in project_prose_files(project):

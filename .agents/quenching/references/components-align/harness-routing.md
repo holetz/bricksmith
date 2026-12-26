@@ -79,8 +79,8 @@ Preserve it verbatim; never classify it MOVE or DEDUPE.
 ## 5. Pointer-honesty checklist (the step-8 verify gate)
 
 The bundle validator exempts harness files; `components_read(verb="doctor")` proves the three mechanical
-items below (`sk-harness-broken-link`, `sk-harness-missing-path`, `sk-harness-over-budget`) and this
-skill does the rest by judgment:
+items below (`sk-harness-broken-link`, `sk-harness-missing-path`, `sk-harness-over-budget`), reports a
+harness that is not UTF-8 as `sk-unreadable`, and this skill does the rest by judgment:
 
 - **Every link resolves** — each `[..](..)` target exists on disk (the file, the anchor); the doctor proves the file, the anchor is yours.
 - **Each pointer's one-liner matches its target** — the bullet describes what the doc really

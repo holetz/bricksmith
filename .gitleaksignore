@@ -6,6 +6,9 @@
 a527c25cebdc43ac6895bca6c4d46c2250cec0d5:.agents/.quenching-deploy.json:generic-api-key:59
 # The same content hash after the 12.0.0 deploy; not a credential.
 8a431373e7ac3f04057a2ed19915ebe620880597:.agents/.quenching-deploy.json:generic-api-key:59
+# Content hashes of common/access.py and of the brand pack's tokens.json after the 12.2.0 deploy; not credentials.
+4bfb3edcdd8a57cb2fabb6136dd57175699647d9:.agents/.quenching-deploy.json:generic-api-key:59
+4bfb3edcdd8a57cb2fabb6136dd57175699647d9:.agents/.quenching-deploy.json:generic-api-key:707
 # Synthetic token in the Spark JDBC secret-handling tests; not a credential.
 592b6a3b7ec7395d2c1a9e3e5110658fb726eacd:tests/unit/io/test_jdbc.py:generic-api-key:19
 # Synthetic dedupe key of the alert-card golden files (spec 325); not a credential.

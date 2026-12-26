@@ -17,6 +17,7 @@ checker cannot drift apart.
 
 | Doctrine rule | Checked by | Code |
 | --- | --- | --- |
+| Every file read is UTF-8 — one that is not gets this finding and no other about its text | `lint`, `doctor` | `sk-unreadable` (error) |
 | Triggers in the second sentence — *routed commands only* | `lint` | `sk-trigger-position` |
 | The `Not for:` boundary is present — *routed commands only* | `lint` | `sk-no-boundary` |
 | The metadata fits the host's cap | `lint` | `sk-metadata-cap` (error) |

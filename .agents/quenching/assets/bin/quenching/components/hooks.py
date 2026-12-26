@@ -11,7 +11,8 @@ importing each other.
 """
 from __future__ import annotations
 
-from quenching.common.frontmatter import _frontmatter_body, _indented_run, _unquote
+from quenching.common.frontmatter import (_frontmatter_body, _indented_run, _unquote,
+                                          split_key)
 from quenching.common.output import finding
 
 TOOL_EVENTS = ("PreToolUse", "PostToolUse")   # the per-tool-call hook events
@@ -46,7 +47,8 @@ def parse_frontmatter_hooks(text: str) -> tuple[dict, bool]:
         return {}, True
     start = None
     for i, ln in enumerate(body):
-        if ln[:1] not in (" ", "\t") and ln.strip() == "hooks:":
+        found = split_key(ln)
+        if found and found[0] == "hooks" and not found[1].strip():
             start = i + 1
             break
     if start is None:

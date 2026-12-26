@@ -14,6 +14,7 @@ import json
 import os
 import pathlib
 import re
+import stat
 import tempfile
 
 from quenching.common.output import printable
@@ -24,6 +25,21 @@ def read_text(path: str) -> str | None:
         return pathlib.Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
+
+
+class NotUtf8(ValueError):
+    """A file that must be read as text and is not UTF-8; the message names it."""
+
+    def __init__(self, path):
+        super().__init__(f"{printable(str(path))} is not UTF-8")
+        self.path = str(path)
+
+
+def read_utf8(path) -> str:
+    try:
+        return pathlib.Path(path).read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise NotUtf8(path) from exc
 
 
 def keep_eol(path: str | pathlib.Path, text: str) -> str:
@@ -61,8 +77,16 @@ def write_text(path: str, text: str) -> None:
 
     The temp file is created in the SAME directory, so the rename never crosses a filesystem.
     `mkstemp` gives each writer its own name even where no lock covers them (a workspace still in
-    the code tree has no worktree and takes no lock)."""
+    the code tree has no worktree and takes no lock).
+
+    A file that exists keeps its mode bits. A new one keeps `mkstemp`'s 0600, which the caches,
+    handoffs and dumps of private content rely on."""
     p = pathlib.Path(path)
+    try:
+        # Windows has only a read-only bit, and a read-only temp file could not be cleaned up
+        mode = None if os.name == "nt" else stat.S_IMODE(os.stat(p).st_mode)
+    except OSError:
+        mode = None
     fd, tmp_name = tempfile.mkstemp(prefix=f".{p.name}.tmp-", dir=str(p.parent))
     owned_fd: int | None = fd
     try:
@@ -73,6 +97,11 @@ def write_text(path: str, text: str) -> None:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
+        if mode is not None:
+            try:
+                os.chmod(tmp_name, mode)
+            except OSError:
+                pass      # a filesystem without modes: the content still lands
         os.replace(tmp_name, p)
     finally:
         if owned_fd is not None:

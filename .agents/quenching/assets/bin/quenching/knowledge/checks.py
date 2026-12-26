@@ -24,7 +24,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from quenching.common.frontmatter import frontmatter_anomalies, frontmatter_block, parse_frontmatter
+from quenching.common.frontmatter import (frontmatter_anomalies, frontmatter_block,
+                                          is_list_item, parse_frontmatter, split_key)
 from quenching.knowledge.schema import (
     ACTOR_RE,
     ISO_DATETIME,
@@ -54,15 +55,15 @@ def _strict_yaml_findings(text: str) -> list[tuple[str, str, str]]:
     out: list[tuple[str, str, str]] = []
     block = text.split("\n---", 1)[0].splitlines()[1:]
     for line in block:
-        if not line or line[0] in " \t#" or ":" not in line:
+        found = split_key(line)
+        if not found:
             continue
-        key, _, val = line.partition(":")
-        val = val.strip()
+        key, val = found[0], found[1].strip()
         if not val or val[0] in _YAML_PLAIN_OPENERS:
             continue
         if val.startswith(_YAML_INDICATOR_STARTS) or ": " in val or val.endswith(":"):
             out.append(("ERROR", "frontmatter-not-yaml",
-                        f"`{key.strip()}` is an unquoted value strict YAML rejects (`: ` inside it, or it "
+                        f"`{key}` is an unquoted value strict YAML rejects (`: ` inside it, or it "
                         "opens with a reserved character) — wrap the value in double quotes"))
     return out
 
@@ -142,12 +143,10 @@ def _read_mapping_list(text: str, key: str) -> list[dict] | None:
         return None
     start = None
     for i, raw in enumerate(body):
-        if raw[:1] in (" ", "\t") or ":" not in raw:
-            continue
-        name, _, value = raw.partition(":")
-        if name.strip() == key:
+        found = split_key(raw)
+        if found and found[0] == key:
             start = i
-            inline = value.strip()
+            inline = found[1].strip()
             break
     if start is None:
         return None
@@ -173,14 +172,14 @@ def _read_mapping_list(text: str, key: str) -> list[dict] | None:
         if not raw.strip() or raw.lstrip().startswith("#"):
             j += 1
             continue
-        if raw[:1] not in (" ", "\t"):
+        if raw[:1] not in (" ", "\t") and not is_list_item(raw):
             break
         indent = len(raw) - len(raw.lstrip())
         stripped = raw.strip()
-        if stripped.startswith("- "):
+        if is_list_item(stripped) and stripped != "-":
             if current is not None:
                 items.append(current)
-            content = stripped[2:].strip()
+            content = stripped[1:].strip()
             mapped = _flow_map(content)
             if mapped is not None:
                 current = mapped

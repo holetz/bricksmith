@@ -55,6 +55,18 @@ _DEPLOY_MIRRORS = (
 )
 
 
+# One remedy per anomaly kind of `frontmatter_anomalies`.
+ANOMALY_REMEDIES = {
+    "comment-stripped": "quote the value, or write the comment on its own line",
+    "unterminated-quote": "close the quote",
+    "unterminated-list": "close the `[` with a `]`",
+    "unread-text": "move the text into the value, or remove it",
+    "duplicate-key": "keep one line for the key",
+    "swallowed-key": "align the key with the other top-level keys",
+    "indented-continuation": "write the value on the key's line, or as a list or a record",
+}
+
+
 def verify_parse_error(verify: str) -> str | None:
     """The bash syntax error of a `verify:` command, or None when it parses (or no bash exists).
 
@@ -357,8 +369,8 @@ def validate_spec(backend: SpecBackend, s: dict,
         out.append(_finding("sp-frontmatter-unparsed", "warn",
                             f"{where}: `{a['key']}`: {a['detail']}", spec=spec_id, path=where,
                             kind=a["kind"], key=a["key"],
-                            remedy="quote the value, or write the comment on its own line — "
-                                   "see /docs/standards/code/frontmatter-parser.md"))
+                            remedy=ANOMALY_REMEDIES[a["kind"]]
+                                   + " — see /docs/standards/code/frontmatter-parser.md"))
 
     schema = load_schema()
     for name, rspec in schema.get("frontmatter", {}).get("records", {}).items():
@@ -880,7 +892,7 @@ def cmd_validate(args, root: str, out: Emitter) -> int:
                 findings.append(_finding("sp-stray-dir", "warn",
                                          f"{ph}/{name}/ is a directory — v2 specs are files",
                                          path=f"{ph}/{name}",
-                                         remedy="a v1 plan folder? run `cq specs migrate`"))
+                                         remedy="v1 folder? use `/quenching-specs create`"))
 
     target = [s for s in specs if str(s["id"]) == str(args.spec)] if args.spec else specs
     if args.spec and not target:

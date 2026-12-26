@@ -91,6 +91,12 @@ Run:
 design_write(verb="build")
 ```
 
+`build` refuses, writing nothing, over a file without the generated notice. Where the arbitration
+of step 2 gave one up, run `design_write(verb="align", write=true, …)` instead, with
+`design_winner="<import|build>"` for `DESIGN.md` and `.impeccable/design.json`, and
+`product_reviewed=true` once the `PRODUCT.md` facts are in OKF. Any other file it names is the
+person's to move or remove.
+
 This emits root `PRODUCT.md`, `DESIGN.md`, `MEDIUM.md`, `.impeccable/design.json` schema 2 and
 `/.design/build/{tokens.css,tokens.typ,tokens.py,brand-api.md}`. The root artifacts stay at the
 root, where Impeccable's context and detector discovery agree, and each is a complete projection.

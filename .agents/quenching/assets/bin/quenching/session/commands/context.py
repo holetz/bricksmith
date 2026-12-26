@@ -14,7 +14,7 @@ from quenching.session.commands.cache import opencode_db, opencode_requests
 from quenching.session.commands.cost import _meta
 from quenching.session.cqcalls import MCP_NAME, logical
 from quenching.session.model import bare_agent
-from quenching.session.transcript import resolve_transcript
+from quenching.session.transcript import agent_files, resolve_transcript
 
 TOKEN_KEYS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 BUDGETS = {"main": 200000, "worker": 200000, "conductor": 150000}
@@ -192,7 +192,7 @@ def find_self(main: Path, marker: str, verb: str = "context",
     The in-flight tool call is already recorded when its command runs, so the caller finds itself."""
     pattern = re.compile(r"session " + re.escape(verb) + r"\b.*--self[ =]['\"]?" + re.escape(marker) + r"['\"]?(\s|$)")
     candidates = [*([] if subagents_only else [main]),
-                  *sorted((main.with_suffix("") / "subagents").glob("agent-*.jsonl"))]
+                  *agent_files(main.with_suffix("") / "subagents")]
     found = [(stamp, path) for path in candidates
              if (stamp := _latest_self_call(path, pattern, marker, verb)) is not None]
     if not found:
@@ -282,7 +282,8 @@ def cmd_context(args) -> int:
     elif args.agent:
         if not re.fullmatch(r"[A-Za-z0-9_-]+", args.agent):
             return refuse({"code": "se-invalid-agent-id", "message": "agent id must be a bare identifier"}, args.json)
-        path = path.with_suffix("") / "subagents" / f"agent-{args.agent}.jsonl"
+        name, folder = f"agent-{args.agent}.jsonl", path.with_suffix("") / "subagents"
+        path = next((found for found in agent_files(folder) if found.name == name), folder / name)
         how += "; agent id"
     try:
         out = measure_context(path, effective_budgets(getattr(args, "root", None) or Path.cwd()))

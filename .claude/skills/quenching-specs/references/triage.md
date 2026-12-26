@@ -73,12 +73,12 @@ close to no supervision) to `xhigh` (a judgment stage joins the plan). A spec to
 ### 1. Read the front directly
 Resolve the open front through `.agents/quenching/bin/cq specs`. A store refusal → report it and stop. Then:
 ```text
-specs_read(verb="list", phase="plans")   # every spec in plans/: folder, derived stage, and its records
+specs_read(verb="list", phase="plans", limit=200)   # 200 = max; to a null nextOffset
+specs_read(verb="status", specs=[<id>, …], fields=["stage","tasks"])   # 20 ids a call
 specs_read(verb="section", spec=<id>, headings="Problem")   # per spec being ranked, for the reason column
 specs_read(verb="rank")   # the class, effective due, WSJF and missing components of every open spec
 ```
-The `list` call carries each spec's folder, stage and which records exist, not their values; the `rank` call carries each spec's current `priority`, so no spec is opened to read it. Read `/docs/vision/` when present, to ground the ordering in where the repo is going rather
-than in what is loudest.
+`list` names each spec's records, `status` gives stage and tasks, and the `rank` call carries each spec's current `priority`. Read `/docs/vision/`, if any, to ground the order in the repo's direction, not the loudest ask.
 
 Note what the table will have to explain: specs already ranked, specs whose ranking predates their
 current stage, near-duplicates, and any `priority` whose shape does not match §The record this

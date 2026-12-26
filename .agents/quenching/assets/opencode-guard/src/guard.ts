@@ -82,9 +82,13 @@ const WORKTREE_REFUSAL =
 const SURFACE = ["quenching/skills/", "quenching/references/", "quenching/assets/"]
 const DEPLOYED = /\bcq\b[^\n;&|]*\bdeploy\b[^\n;&|]*--write\b/
 const TESTED = /scripts\.toolchain\.test|verify_repo\.sh/
+/** Os caminhos que, existindo no checkout, são um gate de testes conhecido. */
+const GATE_PATHS = [join("scripts", "verify_repo.sh"), join("scripts", "toolchain")]
+/** O que pode vir antes e depois de um comando declarado numa linha de shell. */
+const BOUNDARY = "[\\s;&|()'\"]"
 const PENDING_REASONS = {
   deploy: "a source of the deployed surface changed: run `python3 quenching/assets/bin/cq deploy --target . --write`",
-  gate: "files changed since the last test run: run `python3 -m scripts.toolchain.test --affected`",
+  gate: "files changed since the last test run: run your repository's tests",
 }
 
 export interface GuardContext {
@@ -183,6 +187,37 @@ export function guard(
       return false
     })
 
+  /** Os comandos de teste que `root` declara em `proof.cost.scopes`, com os espaços normalizados. */
+  const testScopes = (root: string): string[] => {
+    for (const name of CONFIGS) {
+      const text = env.probe.read(join(root, name))
+      if (text === null) continue
+      try {
+        const scopes = JSON.parse(text.replace(/^\uFEFF/, ""))?.proof?.cost?.scopes
+        return Object.values(scopes ?? {})
+          .filter((value): value is string => typeof value === "string" && !!value.trim())
+          .map((value) => value.trim().replace(/\s+/g, " "))
+      } catch {
+        return []
+      }
+    }
+    return []
+  }
+
+  /** Se o guard sabe o que limpa o aviso de testes no checkout `root`. */
+  const knowsGate = (root: string): boolean =>
+    testScopes(root).length > 0 || GATE_PATHS.some((path) => env.probe.exists(join(root, path)))
+
+  /** Se `command` roda os testes: um dos caminhos fixos ou um escopo declarado inteiro. */
+  const runsTests = (command: string): boolean => {
+    if (TESTED.test(command)) return true
+    const line = command.replace(/\s+/g, " ")
+    return testScopes(sessionRoot()).some((scope) => {
+      const literal = scope.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      return new RegExp(`(?:^|${BOUNDARY})${literal}(?:$|${BOUNDARY})`).test(line)
+    })
+  }
+
   /**
    * A área de trabalho que `cq git workarea` resolve para o checkout primário `main`, relativa a ele:
    * o `shared.workArea` declarado (relativo, sem `.` nem `..`), senão o `.quenching/` legado.
@@ -278,12 +313,12 @@ export function guard(
     const before = `${state.deploy}${state.gate}`
     if (command) {
       if (DEPLOYED.test(command)) state.deploy = false
-      if (TESTED.test(command)) state.gate = false
+      if (state.gate && runsTests(command)) state.gate = false
     }
     for (const path of paths) {
       const rel = inside(base, isAbsolute(path) ? path : resolve(base, path))
       if (rel === null) continue
-      state.gate = true
+      state.gate ||= knowsGate(sessionRoot())
       if (SURFACE.some((prefix) => rel.startsWith(prefix))) state.deploy = true
     }
     owed.set(sessionID, state)

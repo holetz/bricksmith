@@ -28,7 +28,7 @@ import os
 import re
 
 from quenching.common.frontmatter import parse_frontmatter
-from quenching.common.io import keep_eol
+from quenching.common.io import keep_eol, read_utf8
 from quenching.knowledge.corpus import _is_ignored_path, _is_skipped_dir, is_private_name
 from quenching.knowledge.resource import _is_uri
 from quenching.knowledge.schema import EXEMPT, GLOSSARY_REL, LINK_RE, RESERVED
@@ -306,9 +306,8 @@ def _listed_docs(subject_root: str, root: str,
                     or is_private_name(fn)):
                 continue
             ap = os.path.join(dirpath, fn)
-            with open(ap, encoding="utf-8") as fh:
-                docs[os.path.normpath(ap)] = _squash_ws(
-                    str(parse_frontmatter(fh.read()).get("description") or ""))
+            docs[os.path.normpath(ap)] = _squash_ws(
+                str(parse_frontmatter(read_utf8(ap)).get("description") or ""))
     return docs
 
 
@@ -326,8 +325,7 @@ def regenerate_listing(bundle_root: str, write: bool = False,
     listing = os.path.join(root, *GENERATED_LISTING_REL.split("/"))
     if not os.path.isfile(listing):
         raise ValueError(f"{GENERATED_LISTING_REL} is absent")
-    with open(listing, encoding="utf-8") as fh:
-        text = fh.read()
+    text = read_utf8(listing)
     zone = GENERATED_ZONE_RE.search(text)
     if zone is None:
         raise ValueError(f"{GENERATED_LISTING_REL} carries no BEGIN/END GENERATED zone")

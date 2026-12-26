@@ -143,7 +143,8 @@ one file; write the rule if planned. Then generate the Claude copy from the sour
 ```text
 components_write(verb="bridge", write=true)
 ```
-Exit 2 `ct-bridge-unowned` names a `.claude/skills/<name>/` the bridge did not generate: report it
+Exit 2 `ct-bridge-unowned` names a `.claude/skills/<name>/` the bridge did not generate,
+`ct-bridge-unrecorded` a file it did not write where the source has one, and `ct-bridge-escape` a path or a link that leaves `.claude/skills/`: report it
 and stop the bridge there, never overwrite it. **Done when:** every planned file exists with its
 planned content and `bridge --write` exited 0.
 

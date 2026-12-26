@@ -33,8 +33,8 @@ The run has four outputs, in order: a **map** (candidate files the human can rea
 ### 1. Frame
 Resolve `cq` per [align/tool-resolution.md](.agents/quenching/references/align/tool-resolution.md)
 §Resolving the tool. Read the root harness (`AGENTS.md`; legacy `CLAUDE.md`), the `/docs/` index if
-present, `specs_read(verb="config")` and `specs_read(verb="list")` (open specs, to avoid duplicates), and
-`git log --since=90.days --format=%s | wc -l`. Probe each installed front with its read-only verb
+present, `specs_read(verb="config")` and `specs_read(verb="list", limit=200)` (all pages, for duplicates), and
+`git log --since=90.days --format=%s | wc -l`. Probe each installed front read-only
 (`cq <front> doctor --json` or `status --json`); a finding there is evidence, an exit 2 is
 "inconclusive", not a finding. State the focus (from `$ARGUMENTS`, else the whole repository) in
 one line. Ask when the focus is ambiguous.

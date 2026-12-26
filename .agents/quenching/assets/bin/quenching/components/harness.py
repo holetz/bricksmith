@@ -11,7 +11,7 @@ import re
 
 from quenching.common.io import read_text
 from quenching.common.output import finding
-from quenching.components.surface import AGENTS_DIR, CLAUDE_DIR
+from quenching.components.surface import AGENTS_DIR, CLAUDE_DIR, not_utf8, unreadable_finding
 
 HARNESS_FILES = ("AGENTS.md", "CLAUDE.md")
 ROOT_BUDGET = 60
@@ -81,6 +81,8 @@ def workarea_findings(repo: str) -> list[dict]:
     if not roots:
         return []
     rel = roots[0]
+    if not_utf8(os.path.join(repo, rel)):
+        return []   # `harness_findings` reports the file; its missing line proves nothing
     named = None
     for _number, line in _prose_lines(read_text(os.path.join(repo, rel)) or ""):
         match = EPHEMERAL_RE.match(line.strip())
@@ -107,6 +109,9 @@ def harness_findings(root: str) -> list[dict]:
     findings: list[dict] = []
     for path, is_root in _harness_files(repo):
         rel = os.path.relpath(path, repo).replace(os.sep, "/")
+        if not_utf8(path):
+            findings.append(unreadable_finding(rel, rel))
+            continue
         text = read_text(path) or ""
         where = {"command": rel, "path": rel}
         budget = ROOT_BUDGET if is_root else NESTED_BUDGET

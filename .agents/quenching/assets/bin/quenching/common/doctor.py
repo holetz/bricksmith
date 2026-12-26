@@ -642,6 +642,14 @@ def run(as_json: bool, root: str, *, setup: bool = False, write: bool = False,
         for item in inert_slots:
             human += (f"\n  WARNING slot {item['path']} (spec {item['spec']}) is locked with no "
                       "session: the primary-checkout protection is inert for it")
+    moved_slots = importlib.import_module("quenching.common.moved_slots")
+    try:
+        moved = moved_slots.moved_slots(resolved_root)
+    except Exception:  # as above: a doctor never fails on a repository `git` cannot list
+        moved = None
+    if moved:
+        report = {**report, "movedSlots": moved}
+        human += f"\n  WARNING {moved['message']}"
     from quenching.common import surface_version
     surface = surface_version.report(resolved_root)
     if surface is not None:

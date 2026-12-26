@@ -637,6 +637,8 @@ def azure_patch_body(current: dict, desired: dict, *, markdown: bool = False,
 
 
 AZ_PREDECESSOR_REL = "System.LinkTypes.Dependency-Reverse"
+# the same type as `az boards work-item relation add` takes it: it resolves the displayed name
+AZ_PREDECESSOR_NAME = "Predecessor"
 _AZ_URL_ID = re.compile(r"/(\d+)/?$")
 
 

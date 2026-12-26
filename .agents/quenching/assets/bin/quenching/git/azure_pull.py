@@ -13,10 +13,12 @@ import re
 import sys
 import tempfile
 import time
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
-from quenching.common.output import FINDINGS, OK, emit
-from quenching.git.pull import POLL_S, _az
+from quenching.common.config import origin_remote
+from quenching.common.output import FINDINGS, OK, emit, refuse
+from quenching.common.remote import azure_target
+from quenching.git.pull import POLL_S, _az, _foreign, _pr_key, _spec_vs_merge
 from quenching.git.push import _specs_note
 from quenching.specs.commands.push import sync_store
 from quenching.specs.config import find_repo_root
@@ -131,6 +133,32 @@ def checks_azure(args, match: re.Match) -> int:
     return OK
 
 
+def _repository(url: str, number: int, pr: dict) -> tuple[dict | None, str]:
+    """`(refusal, "")` when `url` names a PR of a repository other than `origin`'s, or
+    `(None, message)` when the provider cannot say which repository `origin` is."""
+    target = azure_target(origin_remote(os.getcwd()))
+    if target is None:
+        return {"code": "git-pr-url-invalid",
+                "message": f"not a pull request of this repository: {url} (origin names no "
+                           "Azure DevOps repository)"}, ""
+    org, project, repository = target
+    own = (f"{org}/{quote(project, safe='')}/_git/{quote(repository, safe='')}"
+           f"/pullrequest/{number}")
+    if _pr_key(url) == _pr_key(own):
+        return None, ""
+    # A renamed repository or project keeps its id, which `origin`'s older names still reach.
+    found, message = _read(["devops", "invoke", f"--org={org}", "--area=git",
+                            "--resource=repositories", "--route-parameters",
+                            f"project={project}", f"repositoryId={repository}",
+                            "--api-version=7.1", "--http-method=GET", "--output=json"], dict)
+    if found is None:
+        return None, message
+    named = pr.get("repository")
+    if found.get("id") and isinstance(named, dict) and named.get("id") == found["id"]:
+        return None, ""
+    return _foreign(url, own), ""
+
+
 def merge_azure(args, match: re.Match) -> int:
     number = int(match["number"])
     org = "https://" + (match["modern"] or match["legacy"])
@@ -171,13 +199,31 @@ def merge_azure(args, match: re.Match) -> int:
              + _specs_note(payload["specs"]))
         return FINDINGS if reason else OK
 
+    def other_spec(data: dict) -> dict | None:
+        """The GitHub route's refusal of another spec's PR, on what `data` reports."""
+        spec = getattr(args, "spec", None)
+        if not spec:
+            return None
+        head, base = (str(data.get(key) or "").removeprefix("refs/heads/")
+                      for key in ("sourceRefName", "targetRefName"))
+        return _spec_vs_merge(spec, number, base, head, bool(data.get("forkSource")))
+
+    def already_merged(data: dict) -> int:
+        bad = other_spec(data)
+        return refuse(bad, args.json) if bad else finish(alreadyMerged=True)
+
     pr, message = _read(route + ["--http-method=GET"], dict)
     if pr is None:
         return finish("merge-state", message)
     if pr.get("pullRequestId") != number:
         return finish("merge-state", "the provider returned another pull request")
+    foreign, unread = _repository(args.url, number, pr)
+    if foreign:
+        return refuse(foreign, args.json)
+    if unread:
+        return finish("unreadable", f"origin's repository unreadable: {unread}")
     if pr.get("status") == "completed":
-        return finish(alreadyMerged=True)
+        return already_merged(pr)
     source = pr.get("lastMergeSourceCommit") or {}
     head = source.get("commitId") if isinstance(source, dict) else None
     if not isinstance(head, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", head):
@@ -185,6 +231,8 @@ def merge_azure(args, match: re.Match) -> int:
     if not all(isinstance(pr.get(key), str) and pr[key].startswith("refs/heads/")
                for key in ("sourceRefName", "targetRefName")):
         return finish("merge-state", "source or target branch unreadable")
+    if bad := other_spec(pr):   # before the policies: another spec's PR spends no CI wait
+        return refuse(bad, args.json)
     held = merge_refusal(os.getcwd(), pr["targetRefName"][len("refs/heads/"):],
                          pr["sourceRefName"][len("refs/heads/"):], head,
                          bool(pr.get("forkSource")))
@@ -208,13 +256,15 @@ def merge_azure(args, match: re.Match) -> int:
     if now is None:
         return finish("merge-state", message)
     if now.get("pullRequestId") == number and now.get("status") == "completed":
-        return finish(alreadyMerged=True)
+        return already_merged(now)
     if (now.get("pullRequestId") != number or now.get("status") != "active"
             or now.get("isDraft") is not False or now.get("mergeStatus") != "succeeded"
             or now.get("sourceRefName") != pr.get("sourceRefName")
             or now.get("targetRefName") != pr.get("targetRefName")
             or now.get("lastMergeSourceCommit") != source):
         return finish("merge-state", "head, target, draft or merge status changed or is unclean")
+    if bad := other_spec(now):   # again: the spec's records may have changed during the CI wait
+        return refuse(bad, args.json)
     held = merge_refusal(os.getcwd(), now["targetRefName"][len("refs/heads/"):],
                          now["sourceRefName"][len("refs/heads/"):],
                          now["lastMergeSourceCommit"]["commitId"], bool(now.get("forkSource")),
@@ -239,7 +289,7 @@ def merge_azure(args, match: re.Match) -> int:
         late, _ = _read(route + ["--http-method=GET"], dict)
         if (late is not None and late.get("pullRequestId") == number
                 and late.get("status") == "completed"):
-            return finish(alreadyMerged=True)
+            return already_merged(late)
         return finish("merge-refused", (err or out).strip())
     # Completion is asynchronous. Never retire a branch merely because PATCH was accepted.
     while True:

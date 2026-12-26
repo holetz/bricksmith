@@ -10,7 +10,7 @@ import json
 import os
 from typing import Protocol
 
-from quenching.common.git import _git, remember_remote_url, remembered_remote_url
+from quenching.common.git import _git, read_remote_url, remember_remote_url, remembered_remote_url
 from quenching.common.remote import (alias_provider, azure_undetected, declared_provider, host_provider,
                                      remote_host as _remote_host)
 from quenching.common.output import shell_line
@@ -192,16 +192,61 @@ def repository_document(root: str) -> tuple[dict | None, dict, dict | None]:
     return document, info, None
 
 
-def find_repo_root(specs_root: str) -> str:
-    """Find the repository containing the shared configuration home."""
-    current = os.path.abspath(specs_root)
+# Embedded submodules git already named, `(top, config holder)`: `belongs_to` asks git for those.
+_MEMBERS: set[tuple[str, str]] = set()
+
+
+def _is_repository_top(path: str) -> bool:
+    """Whether a git repository starts at `path`: a checkout, or a git directory itself."""
+    return os.path.lexists(os.path.join(path, ".git")) or (
+        os.path.isfile(os.path.join(path, "HEAD")) and os.path.isdir(os.path.join(path, "objects"))
+        and os.path.isdir(os.path.join(path, "refs")))
+
+
+def _config_home(start: str) -> tuple[str | None, str | None, str | None]:
+    """`(home, top, outer)` walking up from `start`: the directory whose configuration governs it,
+    the top of the first repository on the way, and the directory of a configuration found above
+    that top when it governs another repository (`home` is None then)."""
+    current, top = os.path.abspath(start), None
     while True:
         if any(os.path.isfile(os.path.join(current, name)) for name in CONFIG_FILES):
-            return current
+            if top is None or (top, current) in _MEMBERS:
+                return current, top, None
+            from quenching.common.checkouts import belongs_to   # only a crossed top pays for it
+            if belongs_to(top, current):
+                _MEMBERS.add((top, current))
+                return current, top, None
+            return None, top, current
+        if top is None and _is_repository_top(current):
+            top = current
         parent = os.path.dirname(current)
         if parent == current:
-            break
+            return None, top, None
         current = parent
+
+
+def enclosing_repository(root: str) -> tuple[str, str] | None:
+    """`(repository, enclosing)` when the repository holding `root` declares no configuration and
+    sits inside another one that does; None otherwise."""
+    _, top, outer = _config_home(root)
+    if not top or not outer:
+        return None
+    from quenching.common.checkouts import _checkout_root
+    holder = _checkout_root(outer)
+    return (top, holder) if holder else None
+
+
+def find_repo_root(specs_root: str) -> str:
+    """The directory whose configuration governs `specs_root`, else the top of its repository.
+
+    A linked worktree inside the checkout, or a submodule, without a configuration of its own uses
+    the repository it belongs to; a worktree beside the checkout reads only its own copy of the
+    file. The search never leaves a repository nested inside an unrelated one."""
+    home, nested, outer = _config_home(specs_root)
+    if home:
+        return home
+    if nested and outer:
+        return nested
     start = os.path.abspath(specs_root)
     top = _TOPLEVEL.get(start)
     if top is None and os.path.isdir(specs_root) and not os.environ.get("GIT_DIR") \
@@ -234,7 +279,7 @@ def find_repo_root(specs_root: str) -> str:
 def detect_provider(root: str) -> tuple[str | None, str | None]:
     """Derive the provider from the repository's origin URL."""
     repo = find_repo_root(root)
-    remote = _git(repo, "remote", "get-url", "origin").strip()
+    remote = read_remote_url(repo, "origin")
     if not remote:
         return None, None
     remember_remote_url(repo, "origin", remote)
@@ -544,7 +589,7 @@ def _load_local_layer(repo_root: str) -> dict:
 
 def layer_warnings(repo_root: str) -> list[str]:
     """One warning for each of the user and local layer files that cannot be read or declares a
-    key twice."""
+    key twice, and one for a declared private denylist that store writes would refuse."""
     out = []
     for layer in (_load_user_layer(), _load_local_layer(repo_root)):
         if layer["unparseable"]:
@@ -552,7 +597,42 @@ def layer_warnings(repo_root: str) -> list[str]:
                        f"{layer['unparseable']}")
         elif layer.get("duplicateKeys"):
             out.append(duplicate_keys_message(layer["path"], layer["duplicateKeys"]))
+    if denylist_declaration(repo_root):
+        from quenching.common.leak import DenylistRefused, denylist_patterns   # it imports this module
+        try:
+            denylist_patterns(repo_root)
+        except DenylistRefused as refused:
+            out.append(str(refused))
     return out
+
+
+# The one key of scope `private`: it names a file that must not be named in a commit.
+DENYLIST_KEY = "shared.denylistFile"
+
+
+def denylist_declaration(root: str) -> dict | None:
+    """The layer that names this repository's private denylist, or None: `{layer, path, value}`.
+
+    The versioned file is answered first and with no `value`, because its reader refuses it. Then
+    the local layer, the primary checkout's (a linked worktree has no copy of it) and the user's.
+    `unparseable` is a layer that cannot be read and cites the key."""
+    space, name = DENYLIST_KEY.split(".")
+    repo = find_repo_root(root)
+    document, info, _refusal = repository_document(root)
+    block = (document or {}).get(space)
+    if isinstance(block, dict) and name in block:
+        return {"layer": "repository", "path": info.get("path")}
+    layers = [("local", _load_local_layer(repo))]
+    from quenching.common.checkouts import primary_twin   # deferred: most commands need no list
+    twin = primary_twin(repo)
+    if twin:
+        layers.append(("local", _load_local_layer(twin)))
+    for layer, read in (*layers, ("user", _load_user_layer())):
+        if name in (read["namespaces"].get(space) or {}):
+            return {"layer": layer, "path": read["path"], "value": read["namespaces"][space][name]}
+        if read["unparseable"] and name in (read_text(read["path"]) or name):
+            return {"layer": layer, "path": read["path"], "unparseable": True}
+    return None
 
 
 def _has_path(document: dict, parts: list[str]) -> bool:

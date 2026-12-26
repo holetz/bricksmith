@@ -6,7 +6,7 @@ components_read(verb="read", path=".agents/quenching/references/git/conventions.
 git_read(verb="conventions")   # `config.branchName`, or absent
 git_read(verb="state")   # `branch`, `isolation`, `status` (porcelain), `staged`, `remotes`
 git_read(verb="base")
-specs_read(verb="config")   # `worktreeSetup`, `sharedPaths`, or their empty values — exit 0 either way
+specs_read(verb="config", fields=["worktreeSetup", "sharedPaths"])   # or their empty values — exit 0 either way
 ```
 `status` non-empty with `isolation.why: other-spec` → the dirt is that spec's: name it, and the
 worktree cut proceeds. Otherwise, **an authorized cut is the one exception, and the authorization is the

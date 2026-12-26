@@ -70,7 +70,7 @@
       },
       "merge": {
         "fields": ["strategy", "subject", "pr"],
-        "strategies": ["merge-commit", "squash", "rebase", "fast-forward"],
+        "strategy": {"levels": ["merge-commit", "squash", "rebase", "fast-forward"]},
         "anchorless": ["rebase", "fast-forward"],
         "noPr": ["fast-forward"],
         "writtenBy": "git:merge",

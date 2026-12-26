@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import pathlib
 
+from quenching.common.io import NotUtf8, read_utf8
 from quenching.components.sections import (RULES_MARKER, expand_section_args, markdown_sections,
                                            select_sections, split_rule_and_rationale)
 
@@ -40,7 +41,14 @@ def cmd_read(args, root: str) -> int:
         print(json.dumps(payload, indent=2, ensure_ascii=False) if args.json
               else f"error: {path} is not a file")
         return 2
-    heads = markdown_sections(path.read_text(encoding="utf-8"))
+    try:
+        text = read_utf8(path)
+    except NotUtf8 as exc:
+        payload = {"ok": False, "code": "sk-read-not-utf8", "path": str(path), "message": str(exc)}
+        print(json.dumps(payload, indent=2, ensure_ascii=False) if args.json
+              else f"error: {exc}")
+        return 2
+    heads = markdown_sections(text)
 
     if not args.sections:
         index = [{"heading": h["heading"], "level": h["level"], "chars": len(h["body"])}

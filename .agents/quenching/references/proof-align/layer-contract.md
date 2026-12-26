@@ -37,8 +37,9 @@ root-bootstrap rule below.
 | `workspace` | A shared external workspace, service, catalog or environment boundary. |
 | `custom:<reason>` | An explicit escape reported without default grading. |
 
-`pf-loose-fixture` is raised when the same fixture name is defined in two or more test modules
-instead of being defined once in the shared library. The inventory records the library's declared
+`pf-loose-fixture` is raised when a fixture with the same name and the same body, decorators
+included, is defined in two or more test modules instead of once in the shared library; formatting
+and comments do not tell two copies apart. The inventory records the library's declared
 reach for the later gate, and `custom:<reason>` is reported without grading.
 
 ### 4. Thin bootstrap and declared layers
@@ -82,7 +83,7 @@ The layer contract defines these codes:
 | --- | --- | --- |
 | `pf-unlayered` | A collected test cannot be assigned to one declared layer. | `error` |
 | `pf-unmarked` | The derived layer marker is absent or disagrees with the test path. | `error` |
-| `pf-loose-fixture` | A fixture name is defined in multiple test modules instead of once in the library. | `error` |
+| `pf-loose-fixture` | A fixture with the same name and body, decorators included, is defined in multiple test modules instead of once in the library. | `error` |
 | `pf-fat-conftest` | Root conftest contains layer-specific or duplicative setup; the fixture-library conftest is exempt. | `error` |
 | `pf-empty-layer` | A layer declared as required evidence has no collected tests. | `error` |
 

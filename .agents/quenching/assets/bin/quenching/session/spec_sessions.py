@@ -21,7 +21,7 @@ import sqlite3
 from pathlib import Path
 
 from quenching.common.workref import branch_spec
-from quenching.session.transcript import started_in
+from quenching.session.transcript import agent_files, session_folder, started_in
 
 TITLE_RE = re.compile(r"^\s*Build spec #?(\d+)\b")
 DECLARED_RE = re.compile(r"\bSpec:\s*#?(\d+)\b")
@@ -437,10 +437,11 @@ def claude_spec(path: Path, root: Path | None = None) -> str:
     where = os.fspath(root) if root else None
     named, _, others, _ = _claude_signal(path, where)
     others = set(others)
-    if path.parent.name != "subagents":
-        for child in sorted((path.parent / path.stem / "subagents").glob("*.jsonl")):
+    session = session_folder(path)
+    if session is None:
+        for child in agent_files(path.with_suffix("") / "subagents"):
             _, child_worked, _, asked = _claude_signal(child, where)
             others |= child_worked or ({asked} if asked else set())
-    if named is None and path.parent.name == "subagents":
-        return claude_spec(path.parent.parent.with_suffix(".jsonl"), root)
+    if named is None and session is not None:
+        return claude_spec(session.with_suffix(".jsonl"), root)
     return builder(named, others) or ""

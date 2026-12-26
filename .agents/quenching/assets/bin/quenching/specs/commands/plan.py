@@ -27,7 +27,7 @@ from quenching.specs.iterations import (_day, declared_milestones, done_when, mi
 from quenching.specs.members import fetching_off
 from quenching.specs.okrs import printable
 from quenching.common.frontmatter import parse_frontmatter
-from quenching.specs.milestone_scope import ScopeIndex, load_scope, read_infos
+from quenching.specs.milestone_scope import load_scope, read_infos, store_index
 from quenching.specs.notehint import hint_line, note_hint
 from quenching.specs.parse.tasks import malformed_field, spec_progress
 from quenching.specs.projects import links
@@ -319,7 +319,7 @@ def _rows(root: str, ident: str, cfg: dict, out: Emitter, as_json: bool):
     if err:
         return None, out.emit_err(as_json, err)
     infos = read_infos(backend)
-    index = ScopeIndex(infos, cfg)
+    index = store_index(backend, infos, cfg)
     scope = index.of(ident)
     return {**scope_view(backend, root, cfg, infos, index, scope, ident),
             **scope_steps(backend, scope, [ident])}, None

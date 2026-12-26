@@ -11,6 +11,7 @@ import ast
 import json
 import os
 import sqlite3
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +59,16 @@ def _decode_line_bits(value: bytes) -> set[int]:
     }
 
 
+def _has_branch_data(connection: sqlite3.Connection, tables: set[str]) -> bool:
+    """`--cov-branch` records arcs and leaves the line table empty."""
+    if "arc" in tables and connection.execute("select 1 from arc limit 1").fetchone():
+        return True
+    if "meta" not in tables:
+        return False
+    row = connection.execute("select value from meta where key = 'has_arcs'").fetchone()
+    return row is not None and str(row[0]) not in ("0", "False")
+
+
 def _convert_binary(path: Path, config: dict) -> dict[str, Any]:
     """Convert a `.coverage` SQLite database without launching a target process."""
     uri = f"file:{path.resolve().as_posix()}?mode=ro"
@@ -73,6 +84,9 @@ def _convert_binary(path: Path, config: dict) -> dict[str, Any]:
             for file_id, file_path in connection.execute("select id, path from file")
         }
         executed: dict[int, set[int]] = {file_id: set() for file_id in files}
+        if _has_branch_data(connection, tables):
+            raise ValueError(f"{path} holds branch data, which this reader cannot measure; "
+                             "run `coverage json` and check again")
         if "line" in tables:
             rows = connection.execute("select file_id, line from line")
             for file_id, line in rows:
@@ -121,12 +135,6 @@ def _convert_binary(path: Path, config: dict) -> dict[str, Any]:
                                  if total_statements else 100.0),
         },
     }
-    with tempfile.TemporaryDirectory(prefix="quenching-proof-") as directory:
-        output = Path(directory) / "coverage.json"
-        coverage = Coverage(data_file=str(path))
-        coverage.load()
-        coverage.json_report(outfile=str(output))
-        return _read_json(output)
 
 
 def read_coverage(config: dict, artifact: str | None = None) -> tuple[dict | None, dict]:
@@ -222,10 +230,13 @@ def _read_floor(path: Path) -> tuple[dict[str, float], dict]:
     if not isinstance(floors, dict):
         return {}, {"code": "pf-floor-invalid", "exit": 2, "path": str(path),
                     "message": "ratchet file must contain a `floors` object"}
-    result = {str(key): float(value) for key, value in floors.items()
-              if isinstance(key, str) and isinstance(value, (int, float))
-              and not isinstance(value, bool)}
-    return result, {}
+    for root, value in floors.items():
+        # the bound also excludes NaN, Infinity and an integer no float holds
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not abs(value) <= sys.float_info.max):
+            return {}, {"code": "pf-floor-invalid", "exit": 2, "path": str(path), "root": root,
+                        "message": f"the floor of `{root}` in {path} is not a finite number"}
+    return {root: float(value) for root, value in floors.items()}, {}
 
 
 FLOOR_TOLERANCE = 1e-6  # the recorded floor is rounded to 6 places

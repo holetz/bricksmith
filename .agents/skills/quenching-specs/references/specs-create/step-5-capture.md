@@ -40,13 +40,12 @@ stale read) — re-run `specs_read(verb="config")` and redo step 4 rather than r
 `sp-az-workitemtype-only-answer` means the target still declares the retired
 `azurePlacement.workItemType` with no `workItemTypes` catalog resolving one — name the finding and
 its remedy verbatim, and stop; migrating the target's config is not this command's call to make.
-Any other backend failure (`sp-backend-unavailable`, `sp-worktree-unusable`,
-`sp-worktree-failed`) is reported verbatim, with the finding's own declared remedy and nothing
+Any other backend failure is reported verbatim, with the finding's own declared remedy and nothing
 invented beside it.
 **A failure after the issue was created** (a refusal carrying `issue`/`url`, or any `new` that
-died past its POST) is never retried blind: search the target by exact title first
-(`specs_read(verb="list")`, matched on the title), and finish or reuse the issue that exists instead
-of running `new` again — a blind retry duplicates it.
+died past its POST) is never retried blind: search by exact title first
+(`specs_read(verb="list", limit=200)`, every page, by title), and finish or reuse the issue that exists instead
+of running `new` again: a retry duplicates.
 
 The closing `specs_read(verb="validate", spec=<id>)` is the whole check — its own finding, if any, is named
 verbatim in step 6, never swallowed.

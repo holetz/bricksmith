@@ -63,8 +63,8 @@ published tool, a published tool whose first argument names no verb it serves, o
 ## Where a body still writes the CLI
 
 1. **The verb has no tool**: the exceptions of `mcp/coverage.py` (`cq deploy`, `cq modules`,
-   `cq specs migrate`, `cq specs export`, `cq specs serve` and `cq portal serve`, `cq specs delegate`,
-   `cq specs claim take`, …) and any verb the server's `tools/list` does not name.
+   `cq specs migrate --to`, `cq specs export`, `cq specs serve`, `cq portal serve`, `cq specs delegate`,
+   `cq specs claim take`, …) and any verb the server's `tools/list` omits.
 2. **A line marked `cli: <reason>`** — `<!-- cli: <reason> -->` at the end of the line, or alone on
    the line before a block (it then covers that whole paragraph or fenced block), and
    `# cli: <reason>` at the end of a line inside a fenced block. Under a named mount the deploy

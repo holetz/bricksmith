@@ -29,23 +29,17 @@ _TAIL_RE = re.compile(
     r"(?P<sep>[/:\\])(?P<owner>[^/:\\]+)(?P<mid>[/\\])(?P<repo>[^/\\]+?)(?P<git>\.git)?[/\\]?$")
 
 _FOREIGN: dict[str, GitBackend] = {}
-# True in a long-lived server that renews the foreign stores itself (`renew_in_background`).
+# True in a long-lived server that renews the foreign stores itself (`hold`, `renew`).
 _RENEWED = False
 _SIGNATURES: dict[str, tuple] = {}  # url -> the signature last taken, so a check runs no git
 _OPENED: dict | None = None     # url -> signature of each store read under `recording`
-RENEW_SECONDS = 30.0
-# A store no answer needed for this long is not renewed: three of the page's 30 s polls, so a late
-# poll does not stop the renewal, and a closed or hidden page costs at most three more fetches.
-IDLE_SECONDS = 90.0
-# A renewal still running after this, over a mirror older than STALE_SECONDS, answers `unreadable`:
-# under the 30 s, so the next poll says so. A slow remote in steady renewal stays younger than that.
+# A renewal still running after this, over a mirror older than STALE_SECONDS, answers `unreadable`.
 OVERDUE_SECONDS = 25.0
-STALE_SECONDS = 2 * RENEW_SECONDS
-_USED: dict[str, float] = {}     # url -> when an answer last needed it
+STALE_SECONDS = 60.0
+_USED: set[str] = set()          # the stores an answer needed since the last renewal
 _STARTED: dict[str, float] = {}  # url -> when its last renewal started
 _FETCHED: dict[str, float] = {}  # url -> when its mirror was last brought up to date
 _RUNNING: set[str] = set()
-_WAKE = threading.Event()
 _clock = time.monotonic
 
 
@@ -53,60 +47,38 @@ def fetching_off() -> bool:
     return os.environ.get(NO_FETCH_ENV, "") not in ("", "0")
 
 
-def renew_in_background() -> None:
-    """From now on a foreign store already read is never fetched by a read: a background thread
-    renews it while answers need it, and one that stands refused answers `unreadable`."""
+def hold() -> None:
+    """From now on a foreign store already read is never fetched by a read: `renew` does it when
+    the person asks, and one that stands refused answers `unreadable`."""
     global _RENEWED
-    if _RENEWED:
-        return
     _RENEWED = True
-    threading.Thread(target=_schedule, daemon=True, name="quenching-members-refresh").start()
-
-
-def _schedule() -> None:
-    while True:
-        _WAKE.clear()
-        _WAKE.wait(renew_due())
-
-
-def _due(url: str, store: GitBackend) -> float:
-    last = _STARTED.get(url, _FETCHED.get(url))
-    return float("-inf") if last is None else last + RENEW_SECONDS
 
 
 def used(urls) -> None:
-    """An answer needed these stores: they stay renewed. One that is due is renewed now, and a
-    first use wakes the scheduler, which sleeps with no timer while nothing is in use."""
-    now = _clock()
-    for url in urls:
-        store = _FOREIGN.get(url)
-        if store is not None:
-            idle = now - _USED.get(url, float("-inf")) >= IDLE_SECONDS
-            _USED[url] = now
-            if url not in _RUNNING and (idle or _due(url, store) <= now):
-                _WAKE.set()
+    """An answer needed these stores: the next renewal takes them."""
+    _USED.update(url for url in urls if url in _FOREIGN)
 
 
-def _spawn(work) -> None:
-    threading.Thread(target=work, daemon=True, name="quenching-members-fetch").start()
+def _spawn(work) -> threading.Thread:
+    thread = threading.Thread(target=work, daemon=True, name="quenching-members-fetch")
+    thread.start()
+    return thread
 
 
-def renew_due(spawn=_spawn) -> float | None:
-    """Start the renewal of every store in use and due, each on its own so a remote that hangs
-    holds only itself; the seconds until the next one is due, None when nothing is in use."""
-    now, wait = _clock(), None
+def renew(spawn=_spawn) -> None:
+    """Fetch every store an answer needed since the last renewal, each on its own thread so a remote
+    that hangs holds only itself, and wait at most `OVERDUE_SECONDS` for them all."""
+    started, until = [], _clock() + OVERDUE_SECONDS
     for url, store in list(_FOREIGN.items()):
         # one whose first read is running fetches on its own
-        if store.fetch_on_read or url in _RUNNING or now - _USED.get(url, float("-inf")) >= IDLE_SECONDS:
+        if store.fetch_on_read or url in _RUNNING or url not in _USED:
             continue
-        left = _due(url, store) - now
-        if left <= 0:
-            _STARTED[url] = now
-            _RUNNING.add(url)
-            spawn(lambda url=url, store=store: _renew(url, store))
-            left = RENEW_SECONDS
-        wait = left if wait is None else min(wait, left)
-    return wait
+        _USED.discard(url)
+        _STARTED[url] = _clock()
+        _RUNNING.add(url)
+        started.append(spawn(lambda url=url, store=store: _renew(url, store)))
+    for thread in filter(None, started):
+        thread.join(max(0.0, until - _clock()))
 
 
 def _renew(url: str, store: GitBackend) -> None:
@@ -120,7 +92,6 @@ def _renew(url: str, store: GitBackend) -> None:
         print(f"cq portal serve: refresh failed: {type(exc).__name__}: {exc}", file=sys.__stderr__)
     finally:
         _RUNNING.discard(url)
-        _WAKE.set()
 
 
 def _overdue(url: str) -> bool:

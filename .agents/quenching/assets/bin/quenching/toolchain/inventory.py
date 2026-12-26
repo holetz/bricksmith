@@ -34,15 +34,15 @@ def _relative(root: Path, path: Path) -> str:
     return path.relative_to(root).as_posix()
 
 
-def _read_text(path: Path) -> str | None:
+def _read_text(path: Path, encoding: str = "utf-8") -> str | None:
     try:
-        return path.read_text(encoding="utf-8")
+        return path.read_text(encoding=encoding)
     except (OSError, UnicodeDecodeError):
         return None
 
 
-def _read_json(path: Path) -> tuple[dict[str, Any] | None, str | None]:
-    text = _read_text(path)
+def _read_json(path: Path, encoding: str = "utf-8") -> tuple[dict[str, Any] | None, str | None]:
+    text = _read_text(path, encoding)
     if text is None:
         return None, "unreadable"
     try:
@@ -54,8 +54,8 @@ def _read_json(path: Path) -> tuple[dict[str, Any] | None, str | None]:
     return value, None
 
 
-def _read_toml(path: Path) -> tuple[dict[str, Any] | None, str | None]:
-    text = _read_text(path)
+def _read_toml(path: Path, encoding: str = "utf-8") -> tuple[dict[str, Any] | None, str | None]:
+    text = _read_text(path, encoding)
     if text is None:
         return None, "unreadable"
     try:
@@ -121,7 +121,7 @@ def _split_requirement(item: str) -> tuple[str, str]:
 
 
 def _pyproject(path: Path, root: Path) -> tuple[Artifact, list[Artifact]]:
-    data, error = _read_toml(path)
+    data, error = _read_toml(path, "utf-8-sig")
     text = _read_text(path)
     project = data.get("project", {}) if data else {}
     build = data.get("build-system", {}) if data else {}
@@ -169,6 +169,8 @@ def _pyproject(path: Path, root: Path) -> tuple[Artifact, list[Artifact]]:
         "arbiterDigest": digest_match.group(1) if digest_match else None,
         "arbiterDigestExpected": digest,
     }
+    if text and text.startswith("\ufeff"):
+        details["byteOrderMark"] = True
     tools = []
     if isinstance(tool, dict):
         tools.append(Artifact(_relative(root, path), "pyproject-tool", {
@@ -178,7 +180,7 @@ def _pyproject(path: Path, root: Path) -> tuple[Artifact, list[Artifact]]:
 
 
 def _package_json(path: Path, root: Path) -> tuple[Artifact, list[Artifact]]:
-    data, error = _read_json(path)
+    data, error = _read_json(path, "utf-8-sig")
     data = data or {}
     tools = sorted(key for key in data if key in _PACKAGE_TOOL_KEYS)
     details = {
@@ -205,7 +207,7 @@ def _package_json(path: Path, root: Path) -> tuple[Artifact, list[Artifact]]:
 def _setup_cfg(path: Path, root: Path) -> tuple[Artifact, list[Artifact]]:
     parser = configparser.ConfigParser(interpolation=None)
     error = None
-    text = _read_text(path)
+    text = _read_text(path, "utf-8-sig")
     if text is None:
         error = "unreadable"
     else:
@@ -233,7 +235,7 @@ def _setup_cfg(path: Path, root: Path) -> tuple[Artifact, list[Artifact]]:
 
 
 def _cargo(path: Path, root: Path) -> tuple[Artifact, list[Artifact]]:
-    data, error = _read_toml(path)
+    data, error = _read_toml(path, "utf-8-sig")
     package = data.get("package", {}) if data else {}
     workspace = data.get("workspace", {}) if data else {}
     details = {

@@ -33,8 +33,8 @@ the back-merge as **pending** with its `url` and `reason`, and on `back-merge-co
 `files` and the `recipe`; never resolve the conflict here. The hotfix itself stays closed either way.
 
 **Then bring the local base up to the remote** — the merge moved only `origin/<base>`:
-`git_write(verb="refresh")`. It is fast-forward only: it never discards a commit or an uncommitted
-change and never switches a branch, and a `diverged` or `merge-refused` result is reported and left as it is, never forced.
+`git_write(verb="refresh", base=<branch.base>)`, and after a hotfix also without `base`. Fast-forward only: it never discards a commit or change nor switches branch;
+`diverged` or `merge-refused` is reported, never forced.
 
 **Then give the worktree back.** A spec built in a **slot** (`../<repo>-slot-<n>`) needs nothing
 more: `reconcile` already released it in the row it archived (`slot.released`) — detached at the

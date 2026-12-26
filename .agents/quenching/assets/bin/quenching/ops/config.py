@@ -58,6 +58,18 @@ def load_ops_config(root: str) -> tuple[dict | None, dict]:
                        "operations tree or canonical router",
         }
 
+    invalid = [key for key in (*OPS_CONFIG_KEYS, REGISTRY_CONFIG_KEY)
+               if ops.get(key) is not None and not isinstance(ops[key], str)]
+    if invalid:
+        invalid_text = ", ".join(f"`{key}`" for key in invalid)
+        return None, {
+            "code": "op-config-invalid",
+            "exit": 2,
+            "config": CONFIG_FILE,
+            "invalid": invalid,
+            "message": f"{config_name(cfg['path'])}: {invalid_text} must be a path written as text",
+        }
+
     ops_root = _repo_path(repo_root, ops["opsRoot"])
     router = _repo_path(repo_root, ops["router"])
     declared_registry = _declared_registry(ops)

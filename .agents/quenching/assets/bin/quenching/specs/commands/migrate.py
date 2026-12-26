@@ -28,13 +28,16 @@ from quenching.common.config import (config_path, declared_provider, detect_prov
                                      find_repo_root, origin_remote, personal_layers,
                                      repository_document)
 from quenching.common.frontmatter import parse_frontmatter
+from quenching.common.leak import guard_text
+from quenching.common.output import shell_line
 from quenching.common.remote import without_credentials
 from quenching.specs import activity, claims, elements, notes, okrs
 from quenching.specs.backends import open_backend
 from quenching.specs.backends.azure import (AZ_DESCRIPTION_MAX, azure_predecessor_ids,
                                              open_azure_backend)
 from quenching.specs.backends.base import BackendRefusal
-from quenching.specs.backends.git import conflict_refusal, open_git_backend, store_delta
+from quenching.specs.backends.git import (conflict_refusal, open_git_backend,
+                                           said_element_conflict, store_delta)
 from quenching.specs.backends.github import GH_DEPENDENCY_LIMIT, open_github_backend
 from quenching.specs.backends.hybrid import hybrid_project
 from quenching.specs.commands.output import Emitter
@@ -43,10 +46,10 @@ from quenching.specs.commands.deps import _flow
 from quenching.specs.elements import unite
 from quenching.specs.parse import FIELD_KEYS, derive_info, strip_frontmatter_keys
 from quenching.specs.parse.deps import deps_of
-from quenching.specs.parse.fields import (drop_frontmatter_record, redact_email,
+from quenching.specs.parse.fields import (UnclosedFence, drop_frontmatter_record, redact_email,
                                           set_frontmatter_key)
 from quenching.specs.parse.records import spec_records
-from quenching.specs.parse.tasks import task_progress
+from quenching.specs.parse.tasks import example_lines, task_progress
 
 
 # The config the branch gains from the source repository: the specs-axis keys the loader lets
@@ -233,12 +236,81 @@ def _data_loss(loss: dict, discarded: list[dict], why: str) -> BackendRefusal:
                    "writes without them", loss=loss, discarded=discarded)
 
 
+# The refusal code of each kind of problem that keeps a spec from moving, in the order the
+# refusal takes its own.
+PROBLEM_CODES = {"unreadable": "sp-migrate-unreadable", "frontmatter": "sp-migrate-frontmatter",
+                 "leak": "sp-leak", "title": "sp-migrate-no-title",
+                 "reference": "sp-migrate-unresolved-references",
+                 "oversize": "sp-migrate-description-ceiling",
+                 "dependencies": "sp-migrate-dependency-limit", "taken": "sp-git-id-taken"}
+REWRITES = {"crlf": "CRLF line endings become LF",
+            "local-path": "a path of this machine is written in its short form"}
+
+
+def _problem(spec_id, kind: str, message: str) -> dict:
+    return {"id": spec_id, "kind": kind, "message": message}
+
+
+def landing(infos: list[dict], unreadable: list[dict], target, carry, *,
+            tracker: bool) -> tuple[list[tuple[int, str, str]], list[dict], list[dict]]:
+    """`(items, problems, rewritten)`: each spec as `(id, phase, text)` with the text the
+    destination will hold, what keeps a spec from moving, and `[{id, kinds}]` for the text the
+    destination converts. `carry` makes the document of one `info`."""
+    items, rewritten = [], []
+    problems = [_problem(u["id"], "unreadable", f"the source could not read it ({u['code']})")
+                for u in unreadable]
+    root = getattr(target, "repo_root", None) or getattr(target, "cwd", None)
+    for info in infos:
+        spec_id, kinds = int(info["id"]), []
+        try:
+            text = carry(info)
+        except UnclosedFence:
+            text = info["text"]
+            problems.append(_problem(spec_id, "frontmatter", "its `---` frontmatter never closes"))
+        else:
+            if tracker and not str(parse_frontmatter(text).get("title") or "").strip():
+                fix = shell_line(["cq", "specs", "title", str(spec_id), "<title>"])
+                problems.append(_problem(spec_id, "title", f"it has no `title:` — `{fix}`"))
+        if tracker and "\r\n" in text:
+            text = text.replace("\r\n", "\n")
+            kinds.append("crlf")
+        clean, findings = guard_text(text, root)
+        if clean != text:
+            kinds.append("local-path")
+        if findings:
+            problems.append(_problem(spec_id, "leak", "it matches the leak gate: " + ", ".join(
+                f"[{f.label}] at line {f.line}" for f in findings)))
+        if kinds:
+            rewritten.append({"id": spec_id, "kinds": kinds})
+        items.append((spec_id, info["phase"], clean))
+    return items, problems, rewritten
+
+
+def _spec_refusal(problems: list[dict], **extra) -> BackendRefusal | None:
+    """The refusal that names every spec that cannot move, or None when all of them can."""
+    if not problems:
+        return None
+    found = {p["kind"] for p in problems}
+    code = next(code for kind, code in PROBLEM_CODES.items() if kind in found)
+    return _refuse(code, "specs that cannot move: " + "; ".join(
+        f"spec {p['id']}: {p['message']}" for p in problems) + " — nothing was written",
+        problems=problems, **extra)
+
+
+def _spec_lines(report: dict) -> list[str]:
+    return [f"  spec {p['id']} cannot move: {p['message']}" for p in report["problems"]] + [
+        f"  spec {r['id']}: {'; '.join(REWRITES[k] for k in r['kinds'])}"
+        for r in report["rewritten"]]
+
+
 def migrate(source, target, source_namespace: dict, *, write: bool,
             thin_cards: bool = False, card_client=None, accept_loss: bool = False) -> dict:
     """Run (or preview) the move; returns the report `cmd_migrate` prints."""
     from quenching.specs import cards
     infos, unreadable = read_front(source)
-    items = [(int(i["id"]), i["phase"], reassemble(i)) for i in infos]
+    items, problems, rewritten = landing(infos, unreadable, target, reassemble, tracker=False)
+    problems += [_problem(i, "taken", "the branch already holds another document under its id")
+                 for i in target.import_conflicts(items)]
     provider = {"github": "github", "azure-boards": "azure-boards"}.get(source.name, "none")
     own = target.read_config()
     config = migration_config(source_namespace, own, provider)
@@ -254,6 +326,7 @@ def migrate(source, target, source_namespace: dict, *, write: bool,
     report = {"ok": True, "from": source.name, "to": "git", "dryRun": not write,
               "count": len(items), "open": len(open_ids),
               "closed": len(items) - len(open_ids), "unreadable": unreadable,
+              "problems": problems, "rewritten": rewritten,
               "ids": [i for i, _, _ in items], "branchConfig": config,
               "configChange": {"file": CONFIG_FILE, "set": {"backend": "git"},
                                "card": config["card"], "remove": sorted(carried),
@@ -266,18 +339,26 @@ def migrate(source, target, source_namespace: dict, *, write: bool,
     if loss:
         report.update(loss=loss, discarded=discarded)
     rebuilt = [derive_info(i, text) for i, (_, _, text) in zip(infos, items)]
+    changed = {r["id"] for r in rewritten}
+    infos = [new if int(old["id"]) in changed else old for old, new in zip(infos, rebuilt)]
+    refusal = _spec_refusal(problems)
+    if refusal is None and loss and not accept_loss:
+        refusal = _data_loss(loss, discarded, "the branch already holds a different value for "
+                             "what the configuration file declares")
     if not write:
-        report["diffs"] = diff_fronts(infos, rebuilt)
-        report["ok"] = not report["diffs"] and not unreadable and (accept_loss or not loss)
+        moving = {i for i, _, _ in items}
+        report["diffs"] = diff_fronts(infos, rebuilt) + [
+            {"id": row["id"], "kind": "extra-in-target"} for row in target.list_specs()
+            if int(row["id"]) not in moving]
+        report["ok"] = not report["diffs"] and refusal is None
         return report
-    if loss and not accept_loss:
-        raise _data_loss(loss, discarded, "the branch already holds a different value for what "
-                         "the configuration file declares")
+    if refusal:
+        raise refusal
     report["written"] = target.import_specs(items, config=config)
     after, _ = read_front(target)
     report["diffs"] = diff_fronts(infos, after)
     report["identical"] = all(target.read_spec(i)[0]["text"] == t for i, _, t in items)
-    report["ok"] = not report["diffs"] and not unreadable and report["identical"]
+    report["ok"] = not report["diffs"] and report["identical"]
     report["cardErrors"] = []
     if thin_cards:
         client = card_client or cards.client_for_backend(source, source_namespace)
@@ -313,7 +394,17 @@ GITHUB_PROFILE = TrackerProfile("github", "GitHub Issues", "github", None, GH_DE
 
 AZURE_REF_KEYS = ("epic", "parent")
 _MEMBER_RE = re.compile(r"((?:^|\s)—\s*spec\s*:\s*#?)(\d+)(?=\s|—|$)",
-                        re.IGNORECASE | re.MULTILINE)
+                        re.IGNORECASE)
+
+
+def _on_members(text: str, replace) -> str:
+    """`text` with `replace` applied to each `— spec: #<id>` match outside a code block."""
+    if not _MEMBER_RE.search(text):
+        return text
+    lines = text.split("\n")
+    hidden = example_lines(lines)
+    return "\n".join(line if n in hidden else _MEMBER_RE.sub(replace, line)
+                     for n, line in enumerate(lines))
 
 
 def azure_order(items: list[tuple[int, str, str]]) -> tuple[list[int], list[dict]]:
@@ -338,9 +429,10 @@ def azure_order(items: list[tuple[int, str, str]]) -> tuple[list[int], list[dict
             else:
                 deps.add(int(dep))
         waits[spec_id] = deps
-        if _MEMBER_RE.search(text):
-            unresolved += [{"id": spec_id, "kind": "missing-member", "ref": int(m.group(2))}
-                           for m in _MEMBER_RE.finditer(text) if int(m.group(2)) not in ids]
+        members: list[int] = []
+        _on_members(text, lambda m: members.append(int(m.group(2))) or m.group())
+        unresolved += [{"id": spec_id, "kind": "missing-member", "ref": ref}
+                       for ref in members if ref not in ids]
     order: list[int] = []
     pending = dict(waits)
     while pending:
@@ -367,10 +459,15 @@ def remap_text(text: str, idmap: dict[int, int], *, members: bool = True) -> str
         value = str(fm.get(key) or "").strip().lstrip("#")
         if value.isdigit() and int(value) in idmap:
             text = set_frontmatter_key(text, key, str(idmap[int(value)]))
-    if members and _MEMBER_RE.search(text):
-        text = _MEMBER_RE.sub(lambda m: m.group(1) + str(idmap.get(int(m.group(2)),
-                                                                    m.group(2))), text)
+    if members:
+        text = _on_members(text, lambda m: m.group(1) + str(idmap.get(int(m.group(2)),
+                                                                      m.group(2))))
     return text
+
+
+_UNRESOLVED = {"self": "it waits for itself", "missing": "it waits for spec {ref}, which the "
+               "source does not hold", "cycle": "it waits in a cycle for {ref}",
+               "missing-member": "it lists spec {ref} as a member, which the source does not hold"}
 
 
 def _norm(value):
@@ -385,7 +482,10 @@ def document_matches(expected: str, info: dict) -> bool:
     held, want = info["frontmatter"], parse_frontmatter(expected)
     same_body = (strip_frontmatter_keys(info["text"], FIELD_KEYS).strip()
                  == strip_frontmatter_keys(expected, FIELD_KEYS).strip())
-    return same_body and all(_norm(held.get(k)) == _norm(want.get(k)) for k in FIELD_KEYS)
+    if set(_norm(held.get("tags")) or ()) != set(_norm(want.get("tags")) or ()):
+        return False                    # a tracker keeps labels in an order of its own
+    return same_body and all(_norm(held.get(k)) == _norm(want.get(k))
+                             for k in FIELD_KEYS if k != "tags")
 
 
 def _refuse(code: str, message: str, **extra) -> BackendRefusal:
@@ -591,8 +691,9 @@ def migrate_to_tracker(source, target, profile: TrackerProfile, *, write: bool,
     evidence stays in the store."""
     infos, unreadable = read_front(source)
     loss = left_behind(source, infos)
-    items = [(int(i["id"]), i["phase"], drop_frontmatter_record(reassemble(i), "okr"))
-             for i in infos]
+    items, problems, rewritten = landing(
+        infos, unreadable, target, lambda i: drop_frontmatter_record(reassemble(i), "okr"),
+        tracker=True)
     docs = {spec_id: (phase, text) for spec_id, phase, text in items}
     order, unresolved = azure_order(items)
     oversize = [i for i, _, text in items
@@ -601,11 +702,18 @@ def migrate_to_tracker(source, target, profile: TrackerProfile, *, write: bool,
     # the predecessors created and the dependent spec missing.
     overlinked = [i for i, _, text in items if profile.link_limit is not None
                   and len(azure_predecessor_ids(parse_frontmatter(text), i)) > profile.link_limit]
+    problems += [_problem(u["id"], "reference", _UNRESOLVED[u["kind"]].format(ref=u["ref"]))
+                 for u in unresolved]
+    problems += [_problem(i, "oversize", f"it is over the {profile.ceiling} characters of a "
+                          "description") for i in oversize]
+    problems += [_problem(i, "dependencies", f"it waits on more than {profile.link_limit} specs, "
+                          f"which {profile.label} cannot link") for i in overlinked]
     occupied = len(target.list_specs())
     open_count = sum(1 for _, phase, _ in items if phase == "plans")
     report = {"ok": True, "from": source.name, "to": target.name, "dryRun": not write,
               "count": len(items), "open": open_count, "closed": len(items) - open_count,
-              "unreadable": unreadable, "order": order, "idMap": {},
+              "unreadable": unreadable, "problems": problems, "rewritten": rewritten,
+              "order": order, "idMap": {},
               "unresolved": unresolved, "oversize": oversize, "occupied": occupied,
               "configChange": {"file": CONFIG_FILE, "set": {"backend": profile.backend},
                                "note": "apply once the equality holds; the git store is "
@@ -675,38 +783,25 @@ def migrate_to_tracker(source, target, profile: TrackerProfile, *, write: bool,
         report["discarded"] = discarded
     if loss:
         report["loss"] = loss
-    blocked = bool(unreadable or unresolved or oversize or overlinked or occupied
-                   or (loss and not accept_loss))
+    if occupied:
+        refusal = _refuse("sp-migrate-target-not-empty", f"the {profile.label} destination already "
+                          f"lists {occupied} spec(s); a tracker create is not idempotent, so a "
+                          "re-run would duplicate them — nothing was written")
+    else:
+        refusal = _spec_refusal(problems, **({"unresolved": unresolved} if unresolved else {}))
+    if refusal is None and loss and not accept_loss:
+        refusal = _data_loss(loss, discarded, f"{profile.label} cannot hold {_said_loss(loss)} "
+                             "(the git store is left untouched)")
     if not write:
         # The ids stay the store's own here; only the links to no spec of it are left out.
         _link_projects(report, {i: i for i, _, _ in items},
                        "the spec ids in `specs.projects` are the git store's: --write "
                        "renumbers them by the id map")
         report["diffs"] = []
-        report["ok"] = not blocked
+        report["ok"] = refusal is None
         return report
-    if occupied:
-        raise _refuse("sp-migrate-target-not-empty", f"the {profile.label} destination already "
-                      f"lists {occupied} spec(s); a tracker create is not idempotent, so a "
-                      "re-run would duplicate them — nothing was written")
-    if unreadable:
-        raise _refuse("sp-migrate-unreadable", "specs the source could not read: "
-                      + ", ".join(str(u["id"]) for u in unreadable) + " — nothing was written")
-    if unresolved:
-        raise _refuse("sp-migrate-unresolved-references", "references to ids the front does "
-                      "not hold, or a dependency cycle — nothing was written",
-                      unresolved=unresolved)
-    if oversize:
-        raise _refuse("sp-migrate-description-ceiling", "documents over the description "
-                      f"ceiling of {profile.ceiling} characters: "
-                      + ", ".join(map(str, oversize)) + " — nothing was written")
-    if overlinked:
-        raise _refuse("sp-migrate-dependency-limit", f"specs waiting on more than "
-                      f"{profile.link_limit} issues, which {profile.label} cannot link: "
-                      + ", ".join(map(str, overlinked)) + " — nothing was written")
-    if loss and not accept_loss:
-        raise _data_loss(loss, discarded, f"{profile.label} cannot hold {_said_loss(loss)} (the "
-                         "git store is left untouched)")
+    if refusal:
+        raise refusal
     idmap: dict[int, int] = {}
     created: dict[int, str] = {}
     report["idMap"] = idmap
@@ -804,7 +899,7 @@ def takes_effect(root: str, backend: str) -> str | None:
 def _read_store(source, profile: TrackerProfile) -> dict | None:
     """The preconditions of a tracker move, for the dry run and the write alike: the printed
     configuration would take effect, the remote was read now and no conflict is open. Returns
-    what the run started from, `{"view", "unsent"}`; None for a source with no remote."""
+    what the run started from, `{"view", "unsent", "elements"}`; None for a source with no remote."""
     fetched_view = getattr(source, "fetched_view", None)
     if fetched_view is None:
         return None
@@ -824,7 +919,7 @@ def _read_store(source, profile: TrackerProfile) -> dict | None:
     unsent = source.pending_state()
     if unsent:
         unsent = {k: unsent[k] for k in ("specs", "artifacts", "since")}
-    return {"view": held["view"], "unsent": unsent}
+    return {"view": held["view"], "unsent": unsent, "elements": _masked(held["elements"])}
 
 
 def _reread_store(source, started: dict, report: dict) -> None:
@@ -850,6 +945,8 @@ def _store_lines(report: dict) -> list[str]:
         what += [f"artifact(s) {', '.join(unsent['artifacts'])}"] if unsent["artifacts"] else []
         lines.append("  unsent: this clone holds writes never sent to the remote, read as they "
                      f"stand here: {'; '.join(what) or 'the configuration'}")
+    lines += [f"  warning: {said_element_conflict(c)}"
+              for c in report.get("elementConflicts", [])]
     changed = report.get("changedDuringRun")
     if changed:
         said = [f"spec {c['id']} {c['change']}" for c in changed["specs"]] + changed["files"]
@@ -954,6 +1051,8 @@ def _move(args, root: str, out: Emitter, profile: TrackerProfile, source, open_t
         if started:
             if started["unsent"]:
                 report["unsent"] = started["unsent"]
+            if started["elements"]:
+                report["elementConflicts"] = started["elements"]
             if args.write and not report.get("interrupted"):
                 _reread_store(source, started, report)
     except BackendRefusal as exc:
@@ -988,10 +1087,7 @@ def _move(args, root: str, out: Emitter, profile: TrackerProfile, source, open_t
     lines += _store_lines(report)
     lines += _loss_lines(report, args)
     lines += _personal_lines(report)
-    lines += [f"  unreadable: {u['id']} ({u['code']})" for u in report["unreadable"]]
-    lines += [f"  unresolved: {u['id']} {u['kind']} {u['ref']}" for u in report["unresolved"]]
-    lines += [f"  oversize: {i}" for i in report["oversize"]]
-    lines += [f"  over the dependency cap: {i}" for i in report.get("overlinked", [])]
+    lines += _spec_lines(report)
     if report["occupied"]:
         lines.append(f"  destination already lists {report['occupied']} spec(s)")
     if report.get("failed"):
@@ -1053,7 +1149,7 @@ def cmd_migrate(args, root: str, out: Emitter) -> int:
         return out.emit_err(args.json, {
             "code": "sp-local-backend-removed", "exit": 2,
             "backend": cfg.get("provider") or cfg.get("backend"),
-            "message": "`cq specs migrate` needs a destination: `--to git` moves the specs of "
+            "message": "no destination given: `--to git` moves the specs of "
                        "a tracker backend onto the `quenching` branch (the removed local "
                        "files backend has no migration)"})
     if args.to == "azure":
@@ -1092,7 +1188,7 @@ def cmd_migrate(args, root: str, out: Emitter) -> int:
     verb = "migrated" if args.write else "dry run — would migrate"
     lines = [f"{verb} {report['count']} specs ({report['open']} open, {report['closed']} "
              f"archived) from {report['from']} to the `quenching` branch"]
-    lines += [f"  unreadable: {u['id']} ({u['code']})" for u in report["unreadable"]]
+    lines += _spec_lines(report)
     lines += [f"  diff: {d['id']} {d['kind']} {d.get('fields', '')}" for d in report["diffs"]]
     lines += [f"  card error: {e['id']}: {e['message']}" for e in report.get("cardErrors", [])]
     lines.append("equality: " + ("list --json matches the source modulo locator"

@@ -141,6 +141,13 @@ def timeout_message(argv: list[str] | tuple[str, ...], seconds: float) -> str:
             f"set {TIMEOUT_ENV}=<seconds> to raise the limit")
 
 
+# The variables by which git takes a repository, index or work tree over the directory it runs in.
+# A hook or a parent process leaks them: in the MCP server they would beat a call's `root`.
+GIT_LOCATION_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                    "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+                    "GIT_PREFIX", "GIT_IMPLICIT_WORK_TREE")
+
+
 def _git(cwd: str, *argv: str) -> str:
     """Stdout of one git command, or "" for every way it can fail — no git on PATH, not a
     repo, a nonzero exit. Every caller treats absence as "this repo has no git facts",
@@ -168,6 +175,33 @@ def remember_remote_url(repo: str, name: str, url: str) -> None:
 def remembered_remote_url(repo: str, name: str) -> str | None:
     """The URL `remember_remote_url` kept for this repository and remote, or None."""
     return _REMOTE_URLS.get((os.path.abspath(repo), name))
+
+
+# `(repo, remote) -> URL` while one page is being read (`remotes_read_once`), else None.
+_PAGE_REMOTES: dict[tuple[str, str], str] | None = None
+
+
+@contextlib.contextmanager
+def remotes_read_once():
+    """Inside, a remote's URL is asked of git once: one page of the portal runs dozens of verbs,
+    and each resolves the provider. The next page asks again, so a changed remote is seen."""
+    global _PAGE_REMOTES
+    outer, _PAGE_REMOTES = _PAGE_REMOTES, {} if _PAGE_REMOTES is None else _PAGE_REMOTES
+    try:
+        yield
+    finally:
+        _PAGE_REMOTES = outer
+
+
+def read_remote_url(repo: str, name: str) -> str:
+    """The remote's URL as git answers it, or an empty string."""
+    held, key = _PAGE_REMOTES, (os.path.abspath(repo), name)
+    if held is not None and key in held:
+        return held[key]
+    url = _git(repo, "remote", "get-url", name).strip()
+    if held is not None and url:
+        held[key] = url
+    return url
 
 
 _NO_REMOTE: dict[tuple[str, str], tuple[int, int]] = {}

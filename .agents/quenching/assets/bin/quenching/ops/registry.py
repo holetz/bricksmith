@@ -83,6 +83,9 @@ def render_registry_document(document: str, inventory: Inventory) -> str:
     matches = list(_REGISTRY_ZONE.finditer(document))
     if len(matches) > 1:
         raise RegistryError("registry document has more than one generated zone")
+    markers = (document.count(REGISTRY_START), document.count(REGISTRY_END))
+    if markers != (len(matches), len(matches)):
+        raise RegistryError("registry document has unpaired generated-zone markers")
     if matches:
         match = matches[0]
         return document[:match.start()] + block + document[match.end():]

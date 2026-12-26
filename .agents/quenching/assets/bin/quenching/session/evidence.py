@@ -4,13 +4,38 @@ are about, and one command's bounded digest.
 Moved verbatim out of the pre-refactor session script."""
 from __future__ import annotations
 
+import json
+
 from quenching.session.cqcalls import summarize
 from quenching.session.model import Command
 
 
 def clip(text: str, limit: int) -> str:
     text = " ".join(text.split())
-    return text if len(text) <= limit else text[:limit - 1] + "…"
+    return text if len(text) <= limit else text[:max(limit - 1, 0)] + "…"
+
+
+def quoted(value, limit: int):
+    """A value copied from a transcript, bounded: a string is clipped, a number or None stays, and
+    anything else (a transcript is free JSON) is clipped as its own JSON text."""
+    if value is None or isinstance(value, (int, float)):
+        return value
+    return clip(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False), limit)
+
+
+def quoted_keys(counts: dict, limit: int) -> dict:
+    """A tally with its keys clipped; keys that become one after the clip have their counts added."""
+    out: dict = {}
+    for key, count in counts.items():
+        key = quoted(key, limit)
+        out[key] = out.get(key, 0) + count
+    return out
+
+
+def quoted_cq(report: dict, limit: int) -> dict:
+    """`summarize`'s report with the verbs, read off the transcript, clipped."""
+    return report | {key: quoted_keys(report[key], limit)
+                     for key in ("shell", "mcp", "fellToShell", "cliByDesign")}
 
 
 def assign_corrections(corrections: list, ordered: list) -> tuple[dict, list]:
@@ -48,7 +73,8 @@ def assign_corrections(corrections: list, ordered: list) -> tuple[dict, list]:
 
 def digest_command(cmd: Command, corrections: list, limit: int, cap: int,
                    connected: bool | None = None) -> dict:
-    """One command's evidence, bounded. Counts are exact; quotes are clipped.
+    """One command's evidence, bounded. Counts are exact; every string copied from the transcript is
+    clipped to `limit` here, and the parser keeps the whole value.
 
     `connected` is the session's reading of the MCP server (`cqcalls.summarize`); left out, the
     command's own MCP calls decide."""
@@ -60,9 +86,10 @@ def digest_command(cmd: Command, corrections: list, limit: int, cap: int,
         for w in windows:
             tally[w] = tally.get(w, 0) + 1
         repeated_reads.append({
-            "target": target,
+            "target": quoted(target, limit),
             "count": len(windows),
-            "windows": dict(sorted(tally.items(), key=lambda kv: (-kv[1], kv[0]))),
+            "windows": quoted_keys(dict(sorted(tally.items(), key=lambda kv: (-kv[1], kv[0]))),
+                                   limit),
             # The same window fetched twice is a redundant read. Different windows are
             # paging through one file, which is the tool working as intended.
             "redundant": max(tally.values()) > 1,
@@ -76,9 +103,18 @@ def digest_command(cmd: Command, corrections: list, limit: int, cap: int,
     mine = corrections           # already attached to this command by assign_corrections
 
     out = cmd.as_dict()
+    out["command"] = quoted(out["command"], limit)
+    out["plugin"] = quoted(out["plugin"], limit)
+    out["invocations"] = [inv | {key: quoted(inv[key], limit)
+                                 for key in ("timestamp", "args", "invokedBy")}
+                          for inv in cmd.invocations[:cap]]
+    out["tools"] = quoted_keys(out["tools"], limit)
+    out["attributedRun"] = out["attributedRun"] | {
+        key: quoted(out["attributedRun"][key], limit)
+        for key in ("firstTimestamp", "lastTimestamp", "mayIncludeTurnsFrom")}
     out["repeatedReads"] = repeated_reads[:cap]
     out["repeatedShell"] = repeated_shell[:cap]
-    out["corrections"] = [{"line": c["line"], "timestamp": c["timestamp"],
+    out["corrections"] = [{"line": c["line"], "timestamp": quoted(c["timestamp"], limit),
                            "kind": c["kind"], "when": c["when"],
                            "quote": clip(c["text"], limit)}
                           for c in mine[:cap]]
@@ -94,10 +130,11 @@ def digest_command(cmd: Command, corrections: list, limit: int, cap: int,
         "cqShell": sum(cmd.cq_shell.values()),
         "cqMcp": sum(cmd.cq_mcp.values()),
     }
-    out["cq"] = summarize(cmd.cq_shell, cmd.cq_mcp, connected)
-    for key in ("repeatedReads", "repeatedShell", "corrections"):
-        dropped = {"repeatedReads": len(repeated_reads), "repeatedShell": len(repeated_shell),
-                   "corrections": len(mine)}[key] - len(out[key])
+    out["cq"] = quoted_cq(summarize(cmd.cq_shell, cmd.cq_mcp, connected), limit)
+    totals = {"invocations": len(cmd.invocations), "repeatedReads": len(repeated_reads),
+              "repeatedShell": len(repeated_shell), "corrections": len(mine)}
+    for key, total in totals.items():
+        dropped = total - len(out[key])
         if dropped > 0:
             out.setdefault("truncated", {})[key] = dropped
     return out

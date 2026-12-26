@@ -1,7 +1,7 @@
 // A tela "Configuração": cada chave do `cq config`, o valor em vigor e a edição nas camadas projeto e local. Lê
 // `schema` e só escreve por `set`: primeiro a prévia (sem `confirm`, nada é gravado), depois a gravação com
 // `confirm: true`, que o servidor passa pelo próprio `cq config set|unset`.
-import { html, api, useState, useResource, ResourceView, Page, SearchField, Tag, plural } from "/static/js/kit.js";
+import { html, api, useState, useRef, useResource, ResourceView, Page, SearchField, Tag, plural } from "/static/js/kit.js";
 
 const SOURCES = { default: "padrão", user: "usuário", repository: "projeto", local: "local", branch: "branch" };
 const LAYERS = { project: "projeto (.agents/quenching.json)", local: "local (este checkout)" };
@@ -27,26 +27,31 @@ function LogoPreview({ stamp }) {
 }
 
 function Editor({ panel, row, got, onWritten, onStale }) {
-  const layers = row.scope === "project" ? ["project"] : ["project", "local"];
+  const layers = row.scope === "project" ? ["project"] : row.scope === "private" ? ["local"] : ["project", "local"];
   const [layer, setLayer] = useState(layers[0]);
   const [text, setText] = useState(got && got.value !== undefined && got.value !== null ? fmt(got.value) : "");
   const [flag, setFlag] = useState(Boolean(got && got.value));
   const [pending, setPending] = useState(null);
   const [message, setMessage] = useState("");
+  const asked = useRef(0);      // a prévia que ainda vale: editar o campo, ou pedir outra, a deixa para trás
   const path = `/api/panels/${encodeURIComponent(panel.id)}/set`;
 
   const body = (action) => {
     const base = { key: row.key, layer, action };
     return action === "unset" ? base : { ...base, value: typed(row, text, flag) };
   };
+  const drop = () => { asked.current += 1; setPending(null); setMessage(""); };
+  const edit = (set, value) => { drop(); set(value); };
   const preview = async (action) => {
     setPending(null);
+    const mine = ++asked.current;
     try {
       const r = await api(path, { method: "POST", body: body(action) });
+      if (mine !== asked.current) return;
       if (!r.changed) { setMessage("Nada a mudar nesta camada."); return; }
       setPending({ ...body(action), expected: r.previous });
       setMessage(`${r.action === "unset" ? "Remover" : "Gravar"} ${r.key} em ${r.path}: ${fmt(r.previous)} → ${r.action === "unset" ? "valor da camada abaixo" : fmt(r.value)}. Nada foi escrito ainda.`);
-    } catch (e) { setMessage(refusal(e)); }
+    } catch (e) { if (mine === asked.current) setMessage(refusal(e)); }
   };
   const confirm = async () => {
     const sent = pending;
@@ -60,15 +65,15 @@ function Editor({ panel, row, got, onWritten, onStale }) {
 
   let input;
   if (row.type === "enum") {
-    input = html`<select aria-label="Valor" value=${text} onChange=${(e) => setText(e.target.value)}>
+    input = html`<select aria-label="Valor" value=${text} onChange=${(e) => edit(setText, e.target.value)}>
       ${(row.choices || []).map((c) => html`<option value=${c}>${c}</option>`)}</select>`;
   } else if (row.type === "boolean") {
-    input = html`<input type="checkbox" aria-label="Valor" checked=${flag} onChange=${(e) => setFlag(e.target.checked)} />`;
+    input = html`<input type="checkbox" aria-label="Valor" checked=${flag} onChange=${(e) => edit(setFlag, e.target.checked)} />`;
   } else {
-    input = html`<input type="text" aria-label="Valor" value=${text} onInput=${(e) => setText(e.target.value)} />`;
+    input = html`<input type="text" aria-label="Valor" value=${text} onInput=${(e) => edit(setText, e.target.value)} />`;
   }
   return html`<div class="cfg-edit">
-    <select aria-label="Camada" value=${layer} onChange=${(e) => { setLayer(e.target.value); setPending(null); }}>
+    <select aria-label="Camada" value=${layer} onChange=${(e) => edit(setLayer, e.target.value)}>
       ${layers.map((l) => html`<option value=${l}>${LAYERS[l]}</option>`)}</select>
     ${input}
     <button type="button" class="btn" onClick=${() => preview("set")}>Ver prévia</button>

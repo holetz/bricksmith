@@ -16,6 +16,7 @@ import tomllib
 from quenching.common import access
 from quenching.common.jsonc import jsonc_loads
 from quenching.common.output import shell_line
+from quenching.deploy.opencode_rules import _ACTIONS, _rules, _refusals
 
 NAME = "quenching"
 CLAUDE = ".mcp.json"
@@ -163,16 +164,63 @@ def _depth_wanted(current, depth: int) -> bool:
     return not (isinstance(current, int) and not isinstance(current, bool) and current >= depth)
 
 
-def _writable(mapping: dict, key: str) -> bool:
-    """The merge may set `allow` here: absent or an `ask`. A `deny` is the user's refusal and an
-    `allow` is already theirs, so neither is written nor recorded."""
-    return mapping.get(key) not in ("allow", "deny")
+_GRANTS = (("external_directory", "externalDirectory"), ("bash", "bash"))
 
 
-def written_extras(text: str | None, extras: dict) -> dict:
-    """What merging `extras` into `text` changes — the only part the manifest may record, so that
-    removal never deletes a depth or an allow the user already had. A key already holding the
-    wanted value is the user's and is left out."""
+def _held(document: dict, key: str) -> dict:
+    permission = document.get("permission")
+    held = permission.get(key) if isinstance(permission, dict) else None
+    return held if isinstance(held, dict) else {}
+
+
+def _additions(document: dict, key: str, patterns: list[str]) -> list[str]:
+    """The allows the merge may write under `permission.<key>`: an absent one that no `deny` or
+    `ask` read before that place also matches. A value already there is the user's."""
+    earlier = _rules(document, before=key)
+    held = _held(document, key)
+    return [p for p in patterns if p not in held and not _refusals(earlier, key, p)]
+
+
+def overridden_warnings(text: str, extras: dict) -> list[str]:
+    """One line per `permission` key naming the allows of the deploy that a rule of the user's
+    overrides, wholly or for some commands, and those rules."""
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return []
+    rules = _rules(document)
+    warnings = []
+    for key, name in _GRANTS:
+        allows: list[str] = []
+        winners: dict[str, None] = {}
+        for pattern in extras.get(name) or []:
+            own = (key, _ACTIONS.get(key, key), pattern, "allow")
+            found = _refusals(rules[rules.index(own) + 1:] if own in rules else rules, key, pattern)
+            if found:
+                allows.append(f"`{pattern}`")
+                winners.update(dict.fromkeys(f"`{rule[0] or rule[1]}` `{rule[2]}`: {rule[3]}"
+                                             for rule in found))
+        if allows:
+            warnings.append(f"{OPENCODE}: your rule(s) {', '.join(winners)} prevail over the deploy's "
+                            f"`{key}` allow(s) {', '.join(allows)} for the commands they match, so "
+                            "those are not pre-approved")
+    return warnings
+
+
+def retired(recorded: dict, extras: dict) -> dict:
+    """What a past deploy recorded and this one no longer wants."""
+    depth = recorded.get("subagentDepth")
+    out = {name: [p for p in recorded.get(name) or [] if p not in (extras.get(name) or [])]
+           for _key, name in _GRANTS}
+    return {"subagentDepth": depth if depth != extras.get("subagentDepth") else None,
+            "denyTools": list(recorded.get("denyTools") or []), **out}
+
+
+def written_extras(text: str | None, extras: dict, recorded: dict | None = None) -> dict:
+    """What merging `extras` into `text` writes, plus what `recorded` already wrote that still
+    holds — the only part the manifest may record, so that removal never deletes a depth or an
+    allow the user already had."""
+    recorded = recorded or {}
     try:
         document = json.loads(text) if text and text.strip() else {}
     except ValueError:
@@ -182,16 +230,18 @@ def written_extras(text: str | None, extras: dict) -> dict:
     experimental = document.get("experimental")
     current = experimental.get("subagent_depth") if isinstance(experimental, dict) else None
     permission = document.get("permission")
-    directories = permission.get("external_directory") if isinstance(permission, dict) else None
-    directories = directories if isinstance(directories, dict) else {}
-    bash = permission.get("bash") if isinstance(permission, dict) else None
-    bash = bash if isinstance(bash, dict) else {}
     perm = permission if isinstance(permission, dict) else {}
-    return {"subagentDepth": depth if depth is not None and _depth_wanted(current, depth) else None,
-            "denyTools": [t for t in extras.get("denyTools") or [] if _writable(perm, t)],
-            "externalDirectory": [p for p in extras.get("externalDirectory") or []
-                                  if _writable(directories, p)],
-            "bash": [p for p in extras.get("bash") or [] if _writable(bash, p)]}
+    ours = depth is not None and (_depth_wanted(current, depth)
+                                  or current == depth == recorded.get("subagentDepth"))
+    out = {"subagentDepth": depth if ours else None,
+           "denyTools": [t for t in extras.get("denyTools") or [] if t not in perm]}
+    for key, name in _GRANTS:
+        patterns = extras.get(name) or []
+        added = set(_additions(document, key, patterns))
+        held = _held(document, key)
+        out[name] = [p for p in patterns
+                     if p in added or (p in (recorded.get(name) or []) and held.get(p) == "allow")]
+    return out
 
 
 def carries(text: str | None, recorded: dict | None) -> bool:
@@ -237,30 +287,35 @@ def _opencode_extras(document: dict, extras: dict) -> bool:
         current = experimental.get("subagent_depth")
         if _depth_wanted(current, depth):
             experimental["subagent_depth"] = depth
-    patterns = extras.get("externalDirectory") or []
-    shell_rules = extras.get("bash") or []
     denied = extras.get("denyTools") or []
-    if patterns or shell_rules or denied:
+    if denied or any(extras.get(name) for _key, name in _GRANTS):
         permission = _object(document, "permission")
         if permission is None:
             return False
         for tool in denied:
-            if _writable(permission, tool):
+            if tool not in permission:
                 permission[tool] = "deny"
-        if patterns:
-            directories = _object(permission, "external_directory")
-            if directories is None:
+        for key, name in _GRANTS:
+            patterns = extras.get(name) or []
+            if not patterns:
+                continue
+            added = dict.fromkeys(_additions(document, key, patterns), "allow")
+            if key not in permission:
+                if added:
+                    # A new key goes first, so every rule the user wrote is read after it.
+                    rest = dict(permission)
+                    permission.clear()
+                    permission.update({key: added, **rest})
+                continue
+            held = permission[key]
+            if not isinstance(held, dict):
                 return False
-            for pattern in patterns:
-                if _writable(directories, pattern):
-                    directories[pattern] = "allow"
-        if shell_rules:
-            bash = _object(permission, "bash")
-            if bash is None:
-                return False
-            for pattern in shell_rules:
-                if _writable(bash, pattern):
-                    bash[pattern] = "allow"
+            if added:
+                # Each rule stays where it is; a new one goes before all of them.
+                rules = {**added, **held}
+                held.clear()
+                held.update(rules)
+        _prune(document, "permission")
     return True
 
 

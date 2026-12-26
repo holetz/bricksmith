@@ -64,6 +64,11 @@ def caller_root() -> dict:
     return {"root": root} if root else {}
 
 
+def comma_list(text: str) -> list[str]:
+    """`a,b` as its names: the `type=` of an option read as a list, by the CLI and the MCP."""
+    return [name.strip() for name in text.split(",")]
+
+
 def root_arg() -> str:
     """`, root="…"` for a suggested call written by hand, or ""; never shortened."""
     return "".join(f", {k}={json.dumps(v, ensure_ascii=False)}" for k, v in caller_root().items())
