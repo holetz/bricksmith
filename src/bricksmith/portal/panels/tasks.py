@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.guards import Refused
-from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Partial, Summary
+from bricksmith.portal.panel import NOT_READ, Action, InboxItem, Link, Panel, Partial, Summary
 from bricksmith.portal.work import days
 from bricksmith.portal.work.health import blocked, epic_health, kind_of, specs_word
 from bricksmith.portal.work.models import Schedule
@@ -227,11 +227,17 @@ class Tasks(Panel):
         specs = ctx.answers.run(self.id, ctx.identity, lambda: self.work(ctx).specs())  # kept for the search
         return [s for s in specs if s.phase == "plans"]
 
+    def _open_tasks(self, ctx: PortalContext) -> list[SpecSummary]:
+        """Return the open specs that are not epics, the ones the board shows."""
+        return [s for s in self._open(ctx) if not s.is_epic]
+
     def _waiting(self, ctx: PortalContext) -> list[dict[str, Any]]:
         titles = {s.id: s.title for s in self._open(ctx)}
+        epics = {s.id for s in self._open(ctx) if s.is_epic}
         return [
             {"spec": w.spec, "title": titles.get(w.spec, ""), "kind": w.kind, "reason": w.reason}
             for w in self.work(ctx).waiting()
+            if w.spec not in epics
         ]
 
     def _waits(self, ctx: PortalContext) -> dict[str, dict[str, str]]:
@@ -243,16 +249,15 @@ class Tasks(Panel):
     def summary(self, ctx: PortalContext) -> Summary:
         """Count the open specs and what waits for a person."""
         waiting = self._waiting(ctx)
-        specs = [s for s in self._open(ctx) if not s.is_epic]
-        missed = _uncounted(self._open(ctx)).get("tasks_unread")
+        specs = self._open_tasks(ctx)
+        missed = _uncounted(specs).get("tasks_unread")
         count = len(waiting)
         if not missed:
             text = f"{len(specs)} open · {count} waiting for a decision"
             return Summary("attention" if count else "ok", count, text, self.source)
         said = f"at least {count} waiting for a decision" if count else "decisions not all known"
         text = f"{len(specs)} open · {said} · tasks of {specs_word(missed['count'])} not read"
-        # the inbox's item for what was not read stays in the count, and makes it a floor
-        return Summary("attention" if count else "unknown", count + 1, text, self.source, partial=True)
+        return Summary("attention" if count else "unknown", count, text, self.source, partial=True)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         """List the approvals and decisions waiting, each opening its spec, and one item when tasks were not read."""
@@ -270,9 +275,9 @@ class Tasks(Panel):
             )
             for w in self._waiting(ctx)
         ]
-        if missed := _uncounted(self._open(ctx)).get("tasks_unread"):
+        if missed := _uncounted(self._open_tasks(ctx)).get("tasks_unread"):
             said = f"Tasks: blocked tasks of {specs_word(missed['count'])} not read"
-            items.append(InboxItem(self.id, "unread-tasks", said, "unknown", "#/tasks", "", "unread"))
+            items.append(InboxItem(self.id, "unread-tasks", said, "unknown", "#/tasks", "", NOT_READ))
         return items
 
     # -- reads --------------------------------------------------------------------------
@@ -478,7 +483,7 @@ class Tasks(Panel):
         items = [
             {**w, "actions": ["approve", "note"] if w["kind"] == "approval" else ["note"]} for w in self._waiting(ctx)
         ]
-        missed = _uncounted(self._open(ctx))
+        missed = _uncounted(self._open_tasks(ctx))
         answer = {"items": items, **missed, "cli": f"{CQ} rank --json", **self._rights(ctx)}
         return Partial(answer) if missed else answer
 

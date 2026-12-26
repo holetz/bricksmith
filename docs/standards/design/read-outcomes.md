@@ -31,6 +31,8 @@ empty message says what the read behind it proved, and no more.
 - **What was read stays on screen.** One source that fails removes only its own part, and the screen names it.
 - **A partial count is a floor.** Write *at least 3*, and `3+` on a badge, also while a panel still loads. A floor of zero proves nothing, so leave the figure out: a dash and
   why.
+- **A notice is not a thing that waits.** An item that says something was not read is listed, marked *not read*, and is in
+  no count. With only such notices a count is `?`, said in words to a screen reader, never a number.
 - **A partial read keeps a bad state it proved.** A failure that was read is `attention` or `critical` whatever else is
   missing. With nothing bad in what was read, the state is `unknown`, or `running` when something runs.
 - **"Not set up" is not a failure.** A panel with no profile or no warehouse was never asked: it is `unknown` with what to

@@ -203,7 +203,7 @@ def test_counts_that_were_not_read_are_never_none_waiting(
     assert isinstance(decide, Partial)
     assert board["tasks_unread"]["count"] == 3
     assert decide["tasks_unread"]["count"] == 3
-    assert (summary.state, summary.waiting, summary.partial, summary.unread) == ("unknown", 1, True, False)
+    assert (summary.state, summary.waiting, summary.partial, summary.unread) == ("unknown", 0, True, False)
     assert "decisions not all known" in summary.text
     assert [i.kind for i in panel.inbox(ctx)] == ["unread"]
     card = _cards(board)["2"]
@@ -420,8 +420,8 @@ def test_blocked_tasks_not_read_leave_the_summaries_saying_that_not_all_is_known
     work = _source(repo)
     _older(work)
     ctx = PortalContext(repo, None)  # type: ignore[arg-type]
-    # Tasks counts its item for what was not read; Portfolio lists none, so its floor counts nothing
-    for panel, counted in ((Tasks(cast("Any", work)), 1), (Portfolio(cast("Any", work)), 0)):
+    # Tasks lists a notice for what was not read and Portfolio lists none; neither counts it
+    for panel, listed in ((Tasks(cast("Any", work)), 1), (Portfolio(cast("Any", work)), 0)):
         summary = panel.summary(ctx)
-        assert (summary.state, summary.waiting, summary.partial) == ("unknown", counted, True), panel.id
-        assert len(panel.inbox(ctx)) == counted, panel.id
+        assert (summary.state, summary.waiting, summary.partial) == ("unknown", 0, True), panel.id
+        assert len(panel.inbox(ctx)) == listed, panel.id

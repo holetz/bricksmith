@@ -48,7 +48,7 @@ QUALITY = {
 EXPECTED = {
     "quality": ("ok", 0, "1 deliveries not measured: no milestones file declared"),
     "costs": ("unknown", 0, "money limit not measured: no list price"),
-    "bi": ("unknown", 1, "1 could not be read: Costs"),
+    "bi": ("unknown", 0, "1 could not be read: Costs"),
     "stability": ("unknown", 0, "1 datasets: 0 red, 0 yellow, 1 not judged by a rule"),
     "model-monitoring": ("unknown", 0, "1 model versions: 0 red, 0 yellow, 1 not judged by a rule"),
 }
@@ -136,12 +136,15 @@ def _nav_states(page: Page) -> None:
 def test_home_the_navigation_and_the_inbox_follow_the_summaries(page: Page) -> None:
     page.sign_in()
     _nav_states(page)
-    for panel, (state, waiting, text) in EXPECTED.items():
+    for panel, (state, _, text) in EXPECTED.items():
         card = page.page.locator(f"[data-card='{panel}']")
         expect(card).to_contain_text(text, use_inner_text=True)
         expect(card.locator("[data-state]")).to_have_attribute("data-state", state)
         badge = page.page.locator(f".nav-group a[data-panel='{panel}'] .count")
-        expect(badge).to_have_count(1 if waiting else 0)
+        # BI alone was read in part: its count is not known
+        expect(badge).to_have_count(1 if panel == "bi" else 0)
+        if panel == "bi":
+            expect(badge).to_have_text("?")
     items = page.page.locator("[data-test=queue] li")
     expect(items).to_have_count(1)
     expect(items).to_contain_text("Costs: refresh history could not be read")

@@ -4,7 +4,7 @@
 // Data is text, never markup.
 import {
   html, useResource, usePendingReload, useEffect, useState, ResourceView, Breadcrumb, Card, Split, KpiRow, Kpi, StateBadge, Tag,
-  Segmented, Select, Table, Empty, Loading, Behind, Unread, api, readAgain, readInPart, ago, atLeast, plural, route, stylesheet,
+  Segmented, Select, Table, Empty, Loading, Behind, Unread, api, readAgain, readInPart, isNotice, ago, atLeast, plural, route, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/home.css");
@@ -98,7 +98,7 @@ function Item({ item, titles, readOnly, done }) {
   };
   const context = [titles[item.panel] || item.panel, item.state, item.role && item.role !== "viewer" ? "needs " + item.role : ""];
   return html`<li data-item=${item.id} data-panel-of=${item.panel}>
-    <${Tag} kind tone=${TONES[item.state] || "neutral"}>${capital((item.kind || item.state).replaceAll("-", " "))}<//>
+    <${Tag} kind tone=${TONES[item.state] || "neutral"}>${isNotice(item) ? "Not read" : capital((item.kind || item.state).replaceAll("-", " "))}<//>
     <div class="row-text"><a class="title" href=${href}>${item.title}</a>
       <span class="context">${context.filter(Boolean).join(" · ")}</span></div>
     <span class="age" title=${when(item.since)}>${ago(item.since)}</span>
@@ -115,8 +115,10 @@ function Queue({ titles, inbox, waits, readOnly, role }) {
   const items = inbox.data ? inbox.data.items : [];
   const shown = items.filter((i) => (!panel || i.panel === panel) && (!role || (i.role || "viewer") === role));
   const named = [...new Set(items.map((i) => i.panel))];
+  // the notices are listed with the rest and are out of both counts
+  const [counted, seen] = [items, shown].map((list) => list.filter((i) => !isNotice(i)).length);
   return html`<${Card} flush title="My queue" data-test="queue"
-    note=${inbox.data ? html`<span data-test="queue-count">${shown.length} of ${items.length} ${partial ? "read" : "waiting"}</span> · most severe first` : null}
+    note=${inbox.data ? html`${counted || !partial ? html`<span data-test="queue-count">${seen} of ${counted} ${partial ? "read" : "waiting"}</span> · ` : null}most severe first` : null}
     actions=${html`<${Select} label="Panel" data-test="filter-panel" value=${panel} onPick=${setPanel} all="All panels"
       options=${named.map((id) => [id, titles[id] || id])} />`}>
     <${Behind} resources=${[inbox]} />

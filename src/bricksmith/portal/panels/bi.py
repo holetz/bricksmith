@@ -33,7 +33,7 @@ from bricksmith.app.guards import Refused
 from bricksmith.errors import ConfigError
 from bricksmith.portal.bi.dashboards import DEFAULT_STALE_HOURS, catalog
 from bricksmith.portal.bi.semantic import AlreadyRunning, SemanticError
-from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Summary, WrongSetting, heaviest
+from bricksmith.portal.panel import NOT_READ, Action, InboxItem, Link, Panel, Summary, WrongSetting, heaviest
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -278,8 +278,8 @@ class BI(Panel):
         """Attention when a source table is stale or the latest refresh failed; running while a refresh runs.
 
         ``unknown`` when neither holds but a declared dashboard was not found or not asked for, or a source or a refresh
-        history could not be read. A dashboard that was not found and a model whose history could not be read are named
-        and wait for a person: the first may be stale and the second may have failed.
+        history could not be read. A dashboard that was not found is named and waits for a person: it may be stale. A
+        model whose history could not be read is named in a notice, out of the count.
         """
         dashboards, models = self._read(ctx)
         stale = [d for d in dashboards["dashboards"] if d["state"] == "stale"]
@@ -302,7 +302,7 @@ class BI(Panel):
             f"{f', {len(unread)} could not be read: ' + ', '.join(unread) if unread else ''}"
             f"{f', {len(silent)} with no known latest refresh' if silent else ''})"
         )
-        waiting = len(stale) + len(missing) + len(failed) + len(unread)
+        waiting = len(stale) + len(missing) + len(failed)
         return Summary(heaviest(states), waiting=waiting, text=text, source=self.source, partial=bool(unread or unsure))
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
@@ -327,7 +327,7 @@ class BI(Panel):
         items += [
             InboxItem(
                 self.id, f"unread:{m['id']}", f"{m['name']}: refresh history could not be read", "unknown",
-                "#/bi/models", "", "unread",
+                "#/bi/models", "", NOT_READ,
             )
             for m in models["models"]
             if m["error"]

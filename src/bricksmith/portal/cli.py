@@ -20,7 +20,7 @@ import socket
 import sys
 import webbrowser
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from bricksmith.cli.common import emit, global_parent
 from bricksmith.errors import (
@@ -35,6 +35,7 @@ from bricksmith.errors import (
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Mapping
 
     from fastapi import FastAPI
 
@@ -178,13 +179,21 @@ def _serve(args: argparse.Namespace, *, browse: bool = False) -> int:
     return EXIT_OK
 
 
+def _waiting(aggregate: Mapping[str, Any]) -> str:
+    """Say how many items wait: a floor when something was not read, and no number when that floor is zero."""
+    count = aggregate["waiting"]
+    if not any(row["unread"] or row["partial"] for row in aggregate["panels"]):
+        return f"{count} waiting"
+    return f"at least {count} waiting" if count else "how many wait is not known"
+
+
 def _panels(args: argparse.Namespace) -> int:
     from bricksmith.portal.panel import PortalContext  # noqa: PLC0415 - kept off the CLI's start-up path
 
     project, config, registry = settings(args)
     aggregate = registry.aggregate(PortalContext(project, config))
     whole = aggregate["state"] if aggregate["set_up"] else "nothing is set up"
-    lines = [f"{whole} · {aggregate['waiting']} waiting · {project.name}"]
+    lines = [f"{whole} · {_waiting(aggregate)} · {project.name}"]
     for row in aggregate["panels"]:
         why = f" ({row['reason']})" if row["reason"] else ""
         state = "not set up" if row["unset"] else row["state"]
