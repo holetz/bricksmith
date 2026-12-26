@@ -272,7 +272,7 @@ export default function Genie({ panel, view, tick }) {
   const spaces = useResource(`${BASE}/spaces`, tick);
   const log = useResource(`${BASE}/triage`, tick);
   const [chosen, setChosen] = useState("");
-  const known = useResource(`${BASE}/classes`, 0);
+  const known = useResource(triage ? `${BASE}/classes` : null, 0); // the spaces view has no form to fill
   const off = known.data && known.data.writes_off; // no "fix" then, so the lead does not promise a spec
   const list = spaces.data ? spaces.data.spaces : [];
   const space = list.find((s) => s.id === chosen) || list[0];
