@@ -27,7 +27,7 @@ from bricksmith.app.guards import Refused
 from bricksmith.errors import ValidationError
 from bricksmith.ops.runlog import ABANDONED, DEFAULT_PATH, FAILED, RUNNING, RunLog, RunRecord, TaskRecord, read_runs
 from bricksmith.ops.trace import SKIPPED, Trace, critical_path, load_trace, progress, remaining_path
-from bricksmith.portal.panel import InboxItem, Panel, Partial, Summary
+from bricksmith.portal.panel import NOT_READ, InboxItem, Panel, Partial, Summary
 from bricksmith.portal.runplan import MATCHED, UNLOOKED, UNREAD, Plans, RunPlan
 
 if TYPE_CHECKING:
@@ -383,7 +383,7 @@ class Runs(Panel):
         """
         entries, problems, skipped = self._read(ctx)
         unread = _unread(problems, skipped)
-        waiting = len(self._items(entries, unread))
+        waiting = sum(item.kind != NOT_READ for item in self._items(entries, unread))
         if not entries and not unread:
             return Summary("unknown", text="no run yet", source=self.source, unset=True)
         if not entries:
@@ -391,7 +391,7 @@ class Runs(Panel):
         latest = entries[0]
         line = f"latest {latest.trace.run_id}: {latest.state()} · {_ran(latest)}"
         line += f" · {unread}" if unread else ""
-        if waiting > bool(unread):
+        if waiting:
             return Summary("attention", waiting, line, self.source, partial=bool(unread))
         if latest.state() == "running":
             return Summary("running", waiting, line, self.source, partial=bool(unread))
@@ -429,7 +429,7 @@ class Runs(Panel):
                 for s in self.stuck(entry)
             )
         if unread:
-            items.append(InboxItem("runs", "unread-runs", f"Runs: {unread}", "unknown", "#/runs", "", "unread"))
+            items.append(InboxItem("runs", "unread-runs", f"Runs: {unread}", "unknown", "#/runs", "", NOT_READ))
         return items
 
     def reads(self) -> Mapping[str, Read]:

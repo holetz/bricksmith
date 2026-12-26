@@ -28,7 +28,7 @@ from bricksmith.errors import ValidationError
 from bricksmith.ops.runs import diagnose_run
 from bricksmith.portal.config import shown_profile
 from bricksmith.portal.jobsource import JobsSource, bundle_name
-from bricksmith.portal.panel import Action, InboxItem, Panel, Summary
+from bricksmith.portal.panel import NOT_READ, Action, InboxItem, Panel, Summary
 from bricksmith.portal.reasons import short_reason
 
 if TYPE_CHECKING:
@@ -107,18 +107,17 @@ class Jobs(Panel):
         jobs = f"the first {count} jobs" if found["capped"] else f"{count} jobs"
         scope = f"bundle {found['bundle']}" if found["bundle"] else "all visible jobs"
         partial = found["partial"]
-        waiting = failures + partial
         if failures:
             count = f"{'at least ' if partial else ''}{failures} failed run{'s' if failures != 1 else ''}"
             return Summary(
-                "attention", waiting, f"{count} in the last 24 h · {jobs} ({scope})", self.source, partial=partial
+                "attention", failures, f"{count} in the last 24 h · {jobs} ({scope})", self.source, partial=partial
             )
         if running:
             count = f"{'at least ' if found['capped'] else ''}{running} running"
             text = f"{count} · {jobs} ({scope}){f' · {PARTIAL}' if partial else ''}"
-            return Summary("running", waiting, text, self.source, partial=partial)
+            return Summary("running", 0, text, self.source, partial=partial)
         if partial:
-            return Summary("unknown", waiting, f"{jobs}, {PARTIAL} ({scope})", self.source, partial=True)
+            return Summary("unknown", 0, f"{jobs}, {PARTIAL} ({scope})", self.source, partial=True)
         return Summary("ok", 0, f"{jobs}, no failure in the last 24 h ({scope})", self.source)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
@@ -139,7 +138,7 @@ class Jobs(Panel):
             for f in found["failures"]
         ]
         if found["partial"]:
-            items.append(InboxItem("jobs", "unread-runs", f"Jobs: {PARTIAL}", "unknown", "#/jobs", "", "unread"))
+            items.append(InboxItem("jobs", "unread-runs", f"Jobs: {PARTIAL}", "unknown", "#/jobs", "", NOT_READ))
         return items
 
     def reads(self) -> Mapping[str, Read]:

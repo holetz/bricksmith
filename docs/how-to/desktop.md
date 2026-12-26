@@ -93,7 +93,8 @@ Every 60 seconds, and on **Refresh now**, the tray reads the portal's overall st
 | no answer, starting, failed | offline | crossed ring |
 
 Each state has its own shape and words, so color never carries it alone. What was not read is named in every state, and the
-critical count is then a floor: *at least 3 items* in the tooltip, `3+` beside the icon. The panel's row in the summary
+critical count is then a floor: *at least 3 items* in the tooltip, `3+` beside the icon. The count holds only what a
+person can act on; with nothing of that kind the tooltip says *critical* and no number. The panel's row in the summary
 window, and its own screen, say why. A panel that is not set up in this project does not change the state: the summary
 window lists it as *not set up*, with what to set. Runs and Agent sessions need no configuration: they are listed the same
 way, with *no run yet* and *no session yet*, until the project has a run or a session.
