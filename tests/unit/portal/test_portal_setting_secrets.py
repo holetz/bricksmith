@@ -70,8 +70,18 @@ PANELS = [
     "costs", "settings", "help",
 ]  # fmt: skip
 
+#: The reads of the monitoring API that the portal mounts.
+MONITORING = (
+    "overview", "cache", "lakebase", "policy", "settings?monitor=stability&name=x",
+    "stability/status", "stability/alerts", "stability/behind", "stability/actions", "stability/runs",
+    "model/status", "model/alerts", "model/behind", "model/actions", "model/runs",
+    "stability/series?name=x", "stability/marks",
+)  # fmt: skip
+
+#: The monitoring settings are all there, so a wrong ``[portal]`` value reaches the monitors' own factories.
+MONITORED_PORTAL = '[portal.monitoring]\nscope = "cat.sch"\n[portal]\nwarehouse = "w"\n'
 SETTINGS: list[tuple[str, tuple[str, ...]]] = [
-    ("[portal]\n", ("profile", "warehouse", "panels", "refresh_seconds", "notifications")),
+    (MONITORED_PORTAL, ("profile", "warehouse", "panels", "refresh_seconds", "notifications")),
     ("[portal.brand]\n", ("name", "logo", "accent")),
     ("[portal.monitoring]\n", ("scope", "stability_prefix", "model_prefix", "settings_table", "job", "serving")),
     ("[portal.models]\n", ("scopes",)),
@@ -148,7 +158,7 @@ def test_a_secret_in_a_setting_leaves_the_server_nowhere(
     secrets_machine: Path, caplog: pytest.LogCaptureFixture, name: str, text: str
 ) -> None:
     caplog.set_level(logging.INFO)
-    if not text.startswith("[portal]"):
+    if "[portal]\n" not in text:
         text = f'[portal]\nprofile = "free"\nwarehouse = "w"\n{text}'
     app = _portal(secrets_machine, text)
     portal, chat = app.state.portal, app.state.assistant
@@ -162,6 +172,8 @@ def test_a_secret_in_a_setting_leaves_the_server_nowhere(
             seen[path or "index"] = answer.text
         for panel, read in reads:
             seen[f"{panel}/{read}"] = client.get(f"/api/panels/{panel}/{read}").text
+        for path in MONITORING:
+            seen[f"monitoring/{path}"] = client.get(f"/api/monitoring/{path}").text
     approver = portal.context(Identity("bo@example.com", "approver"))
     for panel, read in reads:
         seen[f"tool {panel}/{read}"] = chat.run_tool({"panel": panel, "read": read}, approver)
@@ -171,3 +183,43 @@ def test_a_secret_in_a_setting_leaves_the_server_nowhere(
         shown = {"settings/current", *SHOWN.get(name.removesuffix("-word"), ())}
     assert {where for where, said in seen.items() if SECRET in said} <= shown
     assert SECRET not in caplog.text
+
+
+def _monitoring(project: Path, profile: str, *paths: str) -> list[tuple[int, str]]:
+    """Return the status and the words of each path of the monitoring API, as a viewer, with every setting there."""
+    text = f'[portal]\nprofile = "{profile}"\nwarehouse = "w"\n[portal.monitoring]\nscope = "cat.sch"\n'
+    app = _portal(project, text + 'settings_table = "cat.sch.settings"\n')
+    app.state.portal.local = Identity("ana@example.com", "viewer")
+    with TestClient(app, base_url="http://testserver", cookies={COOKIE: TOKEN}) as client:
+        answers = [client.get(f"/api/monitoring/{path}") for path in paths]
+    return [(answer.status_code, answer.json()["error"]) for answer in answers]
+
+
+MONITORED = ("overview", "stability/status", "model/status", "settings?monitor=stability&name=x")
+
+
+@pytest.mark.parametrize("profile", [SECRET, ADDRESS])
+def test_the_monitoring_api_tells_a_wrong_profile_by_its_key(secrets_machine: Path, profile: str) -> None:
+    said = "[portal] profile must name a profile of this machine's Databricks configuration file"
+    assert _monitoring(secrets_machine, profile, *MONITORED) == [(400, said)] * len(MONITORED)
+
+
+def test_the_monitoring_api_names_no_path_of_a_configuration_file_it_cannot_read(secrets_machine: Path) -> None:
+    (secrets_machine.parent / "cfg").write_text("no section\n", encoding="utf-8")
+    said = "[portal] profile could not be checked: the Databricks configuration file could not be read"
+    assert _monitoring(secrets_machine, "free", *MONITORED) == [(400, said)] * len(MONITORED)
+
+
+@pytest.mark.parametrize(
+    ("variable", "said"),
+    [
+        ("DATABRICKS_CONFIG_PROFILE", "an exported DATABRICKS_ variable conflicts with [portal] profile: unset it"),
+        ("BRICKSMITH_TEST_ENV", "a BRICKSMITH_ variable of this machine has a wrong value"),
+        ("BRICKSMITH_TEST_MAX_CONCURRENT_TASKS", "a BRICKSMITH_ variable of this machine has a wrong value"),
+    ],
+)
+def test_the_monitoring_api_repeats_no_value_of_the_environment(
+    secrets_machine: Path, monkeypatch: pytest.MonkeyPatch, variable: str, said: str
+) -> None:
+    monkeypatch.setenv(variable, SECRET)
+    assert _monitoring(secrets_machine, "free", *MONITORED) == [(400, said)] * len(MONITORED)
