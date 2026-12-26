@@ -185,6 +185,7 @@ _KEY_END = re.compile(rf"-{{4,5}} ?END{_KEY_KIND}")
 _LINE = re.compile(r"[^\r\n]+")
 # A value in brackets, or one that goes on after a backslash at the end of the line.
 _OPENS = re.compile(r"[=:>][ \t]*[({]|[^\s\\]\\\r?\n")
+_GOES_ON = re.compile(r"<redacted>[\")][^\W_]")  # a masked value with more of it past a mark
 _CLOSERS = {"(": ")", "{": "}", "[": "]"}
 _BRACKET_MARK = re.compile(r"[\"'`(){}\[\]\\]")
 _QUOTED_REST = {
@@ -209,6 +210,7 @@ _PLAIN = (
 )
 _NO_FLAG_VALUE = re.compile(rf"{_PLAIN}|[-=:]|<(?!redacted>(?:[;,&]*[^\s,;'\"&)]|[\"')][^\W_]))")
 _COOKIE = re.compile(rf"(?<![\w.-])[\w.-]{{0,64}}?cookie[\"'`]?{_SEP}", re.IGNORECASE)
+_COOKIE_SIGN = re.compile(r"cookie", re.IGNORECASE)
 _NO_COOKIE = re.compile(rf"{_PLAIN}|<[\w .-]{{1,64}}>(?![^\s,;'\"&)])")
 _COOKIE_VALUE = re.compile(r"[^\s,;'\"&)]+(?:[\"')](?=[^\W_])[^\s,;'\"&)]+)*")
 _COOKIE_PAIRS = re.compile(r"(?:;[ \t]*[\w.!#$%*+^|~-]{1,64}=[^\s;,\"']*)*")
@@ -713,7 +715,10 @@ def _rest_end(text: str, head: _Head, closed: int) -> int:
 
 def _rest_spans(seen: str, text: str) -> list[tuple[int, int, str]]:
     """Find what still belongs to a masked unquoted value: the rest of its brackets, of its lines, or past a mark."""
-    openings = _openings(seen) if _OPENS.search(seen) else {}
+    opens = _OPENS.search(seen)
+    if not opens and not _GOES_ON.search(text):
+        return []
+    openings = _openings(seen) if opens else {}
     heads: list[_Head] = []
     for kind, (header, _) in enumerate(_NAMES):
         matches = list(header.finditer(text))
@@ -808,7 +813,7 @@ def _last_stage(seen: str, text: str, cut: int) -> tuple[str, int]:
     text, cut = _hide(text, _key_spans(seen, text), cut)
     text, cut = _hide(text, _rest_spans(seen, text), cut)
     text, cut = _hide(text, _flag_spans(text), cut)
-    return _hide(text, _cookie_spans(text), cut)
+    return _hide(text, _cookie_spans(text), cut) if _COOKIE_SIGN.search(text) else (text, cut)
 
 
 def redact_text(text: str, secrets: Iterable[str] = (), limit: int = MAX_TEXT) -> str:
