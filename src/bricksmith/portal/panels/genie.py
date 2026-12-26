@@ -5,6 +5,7 @@ failure). A person triages a message into one class of a closed set with a decis
 the work source, ``backlog`` keeps it waiting, ``discard`` closes it. A triage may carry the corrected SQL and one
 proposed instruction line, which ``bundle genie-propose`` turns into proposed changes to the agent declaration. Every
 triage is appended to a local JSON Lines file in the user's state directory (never rewritten, never in the repository).
+In a Databricks App each caller reads Genie with their own token, and a row's texts show only to who recorded it.
 The optional ``suggest`` write asks a ``bricksmith.ai`` provider to propose a class; nothing is sent to a provider until
 a person asks, and the person still confirms.
 
@@ -14,6 +15,7 @@ Optional ``[portal.genie]``: ``triage_path`` (the log file), ``provider`` (an ``
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -21,7 +23,15 @@ from bricksmith.app.guards import Refused
 from bricksmith.errors import BricksmithError, ConfigError
 from bricksmith.portal.config import wrong_profile
 from bricksmith.portal.genie.api import DEFAULT_LIMIT, MAX_LIMIT, GenieApi, SdkGenie
-from bricksmith.portal.genie.triage import CLASSES, DECISIONS, FILE_NAME, TriageStore, make_row, parse_class
+from bricksmith.portal.genie.triage import (
+    CLASSES,
+    DECISIONS,
+    FILE_NAME,
+    TriageStore,
+    make_row,
+    parse_class,
+    without_text,
+)
 from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Summary, WrongSetting
 from bricksmith.portal.reasons import provider_reason
 
@@ -90,6 +100,24 @@ def triage_store(ctx: PortalContext) -> TriageStore:
     return TriageStore(state_dir(ctx.project, "") / FILE_NAME)
 
 
+def _shown(ctx: PortalContext, row: dict[str, Any]) -> dict[str, Any]:
+    """Return ``row`` as the caller may see it: in a Databricks App the texts are only for who recorded them.
+
+    Everyone in the App reads one log, and a text may quote a space that the caller cannot open. Only an App request has
+    a token. A row with no author, or one this code cannot match, is another person's.
+    """
+    if ctx.token is None or (ctx.identity and row.get("by") == ctx.identity):
+        return row
+    return without_text(row)
+
+
+def _title(row: Mapping[str, Any]) -> str:
+    """Return the inbox title of a row as :func:`_shown` gives it."""
+    if row.get("hidden"):
+        return f"Genie {row.get('class')}: message {row['message']} (text hidden: another person recorded it)"
+    return f"Genie {row.get('class')}: {row.get('question') or row['message']}"
+
+
 def _text(body: Mapping[str, Any], name: str, *, required: bool = True, limit: int = MAX_TEXT) -> str:
     value = body.get(name)
     text = value.strip() if isinstance(value, str) else ""
@@ -133,6 +161,9 @@ class Genie(Panel):
     ) -> None:
         """Use the given seams (tests); each default is built on first use."""
         self._api, self._work, self._suggest = api, work, suggest
+        #: The profile's client alone: one built from a caller's token is never kept.
+        self._of_profile: GenieApi | None = None
+        self._lock = threading.Lock()
 
     # -- plumbing -----------------------------------------------------------------------
 
@@ -152,10 +183,15 @@ class Genie(Panel):
         return "Genie needs an explicit Databricks profile: set [portal] profile or pass --profile"
 
     def api(self, ctx: PortalContext) -> GenieApi:
-        """Return the Genie API (the SDK adapter on first use, with the caller's token under a Databricks App)."""
-        if self._api is None:
-            self._api = SdkGenie.connect(ctx.config.profile, ctx.token)
-        return self._api
+        """Return the Genie API: over the caller's own token for this request alone, else the profile's, built once."""
+        if self._api is not None:
+            return self._api
+        if ctx.token:  # kept, it would answer the next person with this one's access
+            return SdkGenie.connect(None, ctx.token)
+        with self._lock:
+            if self._of_profile is None:
+                self._of_profile = SdkGenie.connect(ctx.config.profile)
+            return self._of_profile
 
     def work(self, ctx: PortalContext) -> Capture:
         """Return the work source of the project (opened once)."""
@@ -184,7 +220,7 @@ class Genie(Panel):
             InboxItem(
                 self.id,
                 f"{r['space']}-{r['message']}",
-                f"Genie {r.get('class')}: {r.get('question') or r['message']}",
+                _title(_shown(ctx, r)),
                 href="#/genie/conversations",
                 since=str(r.get("at", "")),
                 kind="backlog",
@@ -231,12 +267,13 @@ class Genie(Panel):
         for message in found:
             triage = latest.get((space, message.id))
             needs = (message.failed or message.rating == "negative") and triage is None
-            rows.append({**message.payload(), "triage": triage, "needs_triage": needs})
+            shown = None if triage is None else _shown(ctx, triage)
+            rows.append({**message.payload(), "triage": shown, "needs_triage": needs})
         return {"messages": rows, "more": _more(found)}
 
     def triage(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:  # noqa: ARG002
-        """Return every triage row, newest first."""
-        return {"rows": list(reversed(triage_store(ctx).rows()))}
+        """Return every triage row, newest first, each as the caller may see it (:func:`_shown`)."""
+        return {"rows": [_shown(ctx, row) for row in reversed(triage_store(ctx).rows())]}
 
     # -- writes -------------------------------------------------------------------------
 

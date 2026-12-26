@@ -62,7 +62,9 @@ class SdkGenie:
         from bricksmith.context import ExecutionContext  # noqa: PLC0415
 
         if profile is None:  # the caller's forwarded token is no context: the no-ambient-client allow-list names it
-            return cls(import_extra("databricks.sdk", "portal").WorkspaceClient(host=host, token=token))
+            sdk = import_extra("databricks.sdk", "portal")
+            # without "pat" the SDK refuses to choose between the token and the credentials an App has of its own
+            return cls(sdk.WorkspaceClient(host=host, token=token, auth_type="pat"))
         return cls(Clients(ExecutionContext("portal", profile=profile)).workspace())
 
     def spaces(self) -> Listing[Space]:
