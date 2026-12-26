@@ -542,7 +542,7 @@ def test_a_saved_plan_in_a_folder_nobody_may_enter_reads_as_unreadable(tmp_path:
     finally:
         folder.chmod(0o755)
     assert found["state"] == DIFFERS
-    assert found["reason"].startswith(f"{runplan.UNREADABLE_RECORD}, and no plan of this project")
+    assert found["reason"].startswith(f"{runplan.UNREADABLE_RECORD} (PermissionError), and no plan of this project")
 
 
 #: An invented secret, in the form a configured address carries one.

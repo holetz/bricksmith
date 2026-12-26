@@ -19,6 +19,7 @@ from bricksmith.portal.panel import PortalContext, check
 from bricksmith.portal.panels.models import PANEL, Models
 from bricksmith.portal.registry import BUILTINS, Registry
 from bricksmith.portal.work import WorkConflictError, WorkError, WriteResult
+from bricksmith.portal.work.refusals import APP_WRITES
 
 SCOPE = "main.churn"
 CHURN = f"{SCOPE}.churn"
@@ -356,7 +357,7 @@ def context_without_token() -> PortalContext:
 def test_on_behalf_of_rows_match_the_local_rows(monkeypatch: pytest.MonkeyPatch) -> None:
     local = panel(None)
     remote = obo_panel(monkeypatch, FakeWorkspace(fake_client()))
-    assert remote.list(obo(), {}) == local.list(context(), {})
+    assert remote.list(obo(), {}) == {**local.list(context(), {}), "writes_off": APP_WRITES}  # only the App says it
     assert remote.detail(obo(), {"name": CHURN}) == local.detail(context(), {"name": CHURN})
     assert remote.summary(obo()) == local.summary(context())
 

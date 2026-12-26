@@ -205,7 +205,11 @@ class Genie(Panel):
         }
 
     def classes(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:  # noqa: ARG002
-        """Return the classes with their meaning, and the decisions."""
+        """Return the classes with their meaning, and the decisions; in a Databricks App ``fix`` is not one."""
+        from bricksmith.portal.work.refusals import writes_off  # noqa: PLC0415 - loaded where used
+
+        if off := writes_off(ctx):  # "fix" captures a spec; the other decisions only write the triage log
+            return {"classes": CLASSES, "decisions": [d for d in DECISIONS if d != "fix"], "writes_off": off}
         return {"classes": CLASSES, "decisions": list(DECISIONS)}
 
     def spaces(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:  # noqa: ARG002
@@ -263,8 +267,9 @@ class Genie(Panel):
 
     def _capture(self, ctx: PortalContext, fields: Mapping[str, str], cls: str) -> str:
         """Capture the spec a ``fix`` asks for through the work source; a refusal stops the triage."""
-        from bricksmith.portal.work.refusals import refuse_write  # noqa: PLC0415 - loaded where used
+        from bricksmith.portal.work.refusals import refuse_in_app, refuse_write  # noqa: PLC0415 - loaded where used
 
+        refuse_in_app(ctx)
         if ctx.extras.get("read_only") or ctx.role == "viewer":
             raise Refused(403, "writes are unavailable here")
         question = " ".join((fields["question"] or fields["message"]).split())

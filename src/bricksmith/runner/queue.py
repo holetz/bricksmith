@@ -40,10 +40,11 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.errors import BricksmithError, PlanError, ValidationError
-from bricksmith.ops.events import WORKER_STARTED, events_of_run
+from bricksmith.ops.events import TASK_FINISHED, WORKER_STARTED, events_of_run
 from bricksmith.plan.model import RUN
 from bricksmith.runner.report import NOT_RUN, RunReport, TaskResult
 from bricksmith.runner.schedule import remaining_paths
@@ -487,6 +488,9 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     ``options['events']`` is a sink, or a :class:`~bricksmith.ops.events.RunEvents` made for this run and for the plan
     the worker runs; one made for another is refused before any claim. Every event of the worker goes through it. An
     event that cannot be built or delivered never fails a claim: it is counted on ``WorkerSummary.sink_failures``.
+    A task the queue ends itself (blocked, lost as a suspect, past its budget or its ceiling) has its ``task_finished``
+    from the worker whose write the store confirmed, and from no other; the event names that worker in ``settled_by``
+    unless it ran the last attempt.
 
     With ``startup`` (the instants a submitter and the entrypoint knew, see :mod:`bricksmith.runner.startup`) the worker
     stamps its first successful claim, emits one ``worker_started`` event with the record through ``options['events']``
@@ -524,9 +528,10 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     timed_out: list[str] = []
     stop = _cost_stop(cost_ceiling, measured_cost, run_id, notifier)
     stamp = _StartupStamp(startup, owner, worker_class, clock, stream)
+    settled = _SettledEvents(stream, entries, owner)
     while True:
         rows = _checked_rows(setup.fingerprint, store, run_id)
-        if _settle_blocked(store, rows, clock()) or settle_lost(store, rows, clock()):
+        if _settle_blocked(store, rows, clock(), settled) or settle_lost(store, rows, clock(), settled):
             continue
         finished = all(r.state in TERMINAL for r in rows if r.task_id in mine)
         why = "" if finished else stop()
@@ -547,18 +552,67 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
             continue
         row, fence = claimed
         stamp.claimed()
-        if budget is not None and budget.task_spent(row):
-            (ran if lease.finish(row, fence, _exhausted(row.task_id, budget)) else lost).append(row.task_id)
-            continue
-        entry = entries[row.task_id]
-        if ceilings is None:
-            result = lease.hold(row, fence, lambda e=entry: execute(e))
-        else:
-            attempt = _bounded(lease, row, fence, lambda e=entry: execute(e), ceilings, cancel)
-            result = _settle_attempt(lease, row, fence, attempt, timed_out, exit_process)
-            if result is None:
-                continue
-        (ran if lease.finish(row, fence, result) else lost).append(row.task_id)
+        result, decided = _outcome(
+            lease, row, fence, partial(execute, entries[row.task_id]),
+            budget=budget, ceilings=ceilings, cancel=cancel, timed_out=timed_out, exit_process=exit_process,
+        )  # fmt: skip
+        if result is not None:
+            stored = lease.finish(row, fence, result, settled if decided else None)
+            (ran if stored else lost).append(row.task_id)
+
+
+def _outcome(  # noqa: PLR0913 - the claim, its task and the settings that bound it
+    lease: _Lease,
+    row: QueueRow,
+    fence: str,
+    run: Callable[[], TaskResult],
+    *,
+    budget: AttemptBudget | None,
+    ceilings: TaskCeilings | None,
+    cancel: Callable[[str], object] | None,
+    timed_out: list[str],
+    exit_process: Callable[[int], object],
+) -> tuple[TaskResult | None, bool]:
+    """Run the claim and return its result to store, and whether the queue decided it: the task logged any other.
+
+    ``None``: the claim was released for the next attempt.
+    """
+    if budget is not None and budget.task_spent(row):
+        return _exhausted(row.task_id, budget), True
+    if ceilings is None:
+        return lease.hold(row, fence, run), False
+    attempt = _bounded(lease, row, fence, run, ceilings, cancel)
+    return _settle_attempt(lease, row, fence, attempt, timed_out, exit_process), attempt.timed_out
+
+
+@dataclass(frozen=True)
+class _SettledEvents:
+    """Logs the end of a task that the queue decided; called only once the store confirmed this worker's write."""
+
+    events: RunEvents | None
+    entries: Mapping[str, PlanEntry]
+    owner: str
+
+    def __call__(self, result: TaskResult) -> None:
+        """Emit the task's ``task_finished``.
+
+        A result with no measured time ran no attempt here: it says who settled it, and carries no duration.
+        """
+        if self.events is None:
+            return
+        fields: dict[str, object] = {"blocked_by": list(result.blocked_by), "reason": result.reason}
+        if not result.seconds:
+            fields["settled_by"] = self.owner
+        self.events.emit(
+            TASK_FINISHED,
+            task_id=result.task_id,
+            attempt=result.attempts,
+            targets=tuple(t.physical for t in self.entries[result.task_id].targets),
+            seconds=result.seconds or None,
+            state=result.state,
+            error=result.error,
+            fields=fields,
+        )
 
 
 @dataclass
@@ -642,15 +696,38 @@ def _checked_rows(fingerprint: str, store: QueueStore, run_id: str) -> list[Queu
     return rows
 
 
-def _settle_blocked(store: QueueStore, rows: Sequence[QueueRow], now: float) -> bool:
-    """Settle as ``blocked`` every pending row with a failed or blocked dependency; tell whether one was found."""
+def _stamped(result: str) -> str:
+    """Return a stored result with a stamp of its own.
+
+    Two workers settle one row with the same state and result, maybe at the same clock reading: only the stamp tells
+    whose write the store holds (:func:`_holds`). A reader of the result ignores it.
+    """
+    return json.dumps({**json.loads(result), "stamp": uuid.uuid4().hex}, sort_keys=True, separators=(",", ":"))
+
+
+def _holds(store: QueueStore, row: QueueRow, result: str) -> bool:
+    """Tell whether the store holds this ``result`` for the row."""
+    mine = _current(store, row)
+    return mine is not None and mine.result == result
+
+
+def _settle_blocked(
+    store: QueueStore, rows: Sequence[QueueRow], now: float, settled: Callable[[TaskResult], None]
+) -> bool:
+    """Settle as ``blocked`` every pending row with a failed or blocked dependency; tell whether one was found.
+
+    ``settled`` is called with the result of each row this worker settled.
+    """
     states = {r.task_id: r.state for r in rows}
     found = False
     for row in rows:
         bad = tuple(d for d in row.depends_on if states.get(d) in (FAILED, BLOCKED))
         if row.state == PENDING and bad:
             blocked = TaskResult(row.task_id, BLOCKED, "dependency did not succeed", blocked_by=bad)
-            store.settle(row, state=BLOCKED, result=_result_json(blocked), now=now)
+            result = _stamped(_result_json(blocked))
+            store.settle(row, state=BLOCKED, result=result, now=now)
+            if _holds(store, row, result):
+                settled(blocked)
             found = True
     return found
 
@@ -674,14 +751,26 @@ def lost_claim(row: QueueRow, *, immediate: bool = False) -> dict[str, object] |
     return None
 
 
-def settle_lost(store: QueueStore, rows: Sequence[QueueRow], now: float) -> bool:
-    """Settle every lost claim that may not be taken over (:func:`lost_claim`); tell whether one was written."""
+def settle_lost(
+    store: QueueStore, rows: Sequence[QueueRow], now: float, settled: Callable[[TaskResult], None] | None = None
+) -> bool:
+    """Settle every lost claim that may not be taken over (:func:`lost_claim`); tell whether one was written.
+
+    ``settled`` is called with the result of each row this call failed, once the store confirmed the write.
+    """
     found = False
     for row in rows:
         changes = lost_claim(row) if row.lost(now) else None
-        if changes is not None:
+        if changes is None:
+            continue
+        found = True
+        if changes["state"] != FAILED:
             store.mark(row, changes=changes, now=now)
-            found = True
+            continue
+        result = _stamped(str(changes["result"]))
+        store.mark(row, changes={**changes, "result": result}, now=now)
+        if settled is not None and _holds(store, row, result):
+            settled(TaskResult.from_dict(json.loads(result)))
     return found
 
 
@@ -766,12 +855,20 @@ class _Lease:
             except Exception:  # noqa: BLE001, S112 - a missed renewal only shortens the lease
                 continue
 
-    def finish(self, row: QueueRow, fence: str, result: TaskResult) -> bool:
-        """Store the result under the fence; tell whether it was stored (``False``: the lease was lost)."""
+    def finish(
+        self, row: QueueRow, fence: str, result: TaskResult, settled: Callable[[TaskResult], None] | None = None
+    ) -> bool:
+        """Store the result under the fence; tell whether it was stored (``False``: the lease was lost).
+
+        ``settled`` is called with the result once it was.
+        """
         state = result.state if result.state in TERMINAL else FAILED
         self.store.finish(row, fence=fence, state=state, result=_result_json(result), now=self.clock())
         mine = _current(self.store, row)
-        return mine is not None and mine.token == fence and mine.state == state
+        stored = mine is not None and mine.token == fence and mine.state == state
+        if stored and settled is not None:
+            settled(result)
+        return stored
 
     def release(self, row: QueueRow, fence: str) -> None:
         """Give the claim up at once: store the row back as waiting under the fence; the next claim is no reclaim."""

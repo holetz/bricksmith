@@ -18,7 +18,6 @@ file has *no run yet*: the panel is ``unset``, so it does not count in the state
 
 from __future__ import annotations
 
-import errno
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -232,6 +231,17 @@ def _unread(problems: list[dict[str, str]], skipped: int) -> str:
     return f"{said} could not be read" if said else ""
 
 
+def _run_log(project: Path) -> RunLog:
+    """Return the project's run log; one that is there and cannot be opened is said, never read as "no run"."""
+    from bricksmith.portal.registry import Unavailable  # noqa: PLC0415 - the registry imports the panels
+
+    try:
+        return read_runs(project / DEFAULT_PATH)
+    except OSError as error:  # its text holds the path
+        msg = f"the run log could not be read ({type(error).__name__})"
+        raise Unavailable(msg) from None
+
+
 class Runs(Panel):
     """The run history from the run log and the trace files."""
 
@@ -259,9 +269,7 @@ class Runs(Panel):
 
     def _history(self, project: Path) -> tuple[list[Entry], list[dict[str, str]], RunLog]:
         """Return the entries and the problems of :meth:`history` with the whole run log behind them."""
-        if (project / DEFAULT_PATH).is_dir():  # it is there and cannot be read, which is not "no run"
-            raise IsADirectoryError(errno.EISDIR, "the run log is a folder", str(DEFAULT_PATH))
-        log = read_runs(project / DEFAULT_PATH)
+        log = _run_log(project)
         records = log.runs
         entries = [
             self._logged(project, r, records[n + 1 :])

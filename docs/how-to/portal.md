@@ -66,12 +66,12 @@ With `--on-behalf-of` the portal authorizes the caller the platform proxy forwar
 maps workspace groups to `viewer`, `operator` and `approver`, and the port comes from `DATABRICKS_APP_PORT`. There is
 no nonce link in this mode.
 
-In this mode the Tasks panel only reads. The portal does not tell the project's launcher who is calling and never
+In this mode no panel writes to the specs. The portal does not tell the project's launcher who is calling and never
 pushes the spec store, so an approval would be recorded as the app's and a restart of the app could lose it. Every
-write of the panel (rank, new task, note and approve) is refused with 403 before the launcher starts, and its screens
-offer none. Approve from a portal on your own machine or with `cq specs`. This refusal covers the Tasks panel only: the
-captures of the [Genie](#genie-panel), Models and Quality panels still reach the launcher in this mode, under the same
-two risks.
+such write is refused with 403 before the launcher starts, and the screens offer none: rank, new task, note and
+approve in the Tasks panel, the `fix` decision of [Genie](#triage-genie-answers), **Open review** in
+[Models](#models-panel) and **Turn gap into spec** in [Quality](#quality-panel). The Genie `backlog` and `discard`
+decisions write only the triage log and stay. Write from a portal on your own machine or with `cq specs`.
 
 ## Steer the specs from the Tasks panel
 
@@ -266,7 +266,8 @@ only when you click it, and you still confirm before saving.
 
 Every triage is appended as one line of JSON to `genie-triage.jsonl` in the user's state directory, never in the
 repository and never rewritten; the latest row of a message is its current triage and earlier rows stay as history. A
-`fix` refused by the work source (a read-only store, a viewer role) appends nothing. `[portal.genie]` accepts
+`fix` refused by the work source (a read-only store, a viewer role) appends nothing.
+[As a Databricks App](#run-it-as-a-databricks-app), `fix` is not offered and the server refuses it. `[portal.genie]` accepts
 `triage_path` (another file), `provider` (an `[ai]` provider name) and `limit` (conversations listed per space). A wrong
 value there makes the panel *not known* with the reason; an empty string is a wrong value, so leave the key out to keep
 its default. The same holds for `claude_home`, `opencode_db` and `opencode_url` in `[portal.sessions]`. The link to a
@@ -454,6 +455,7 @@ monitoring is configured, a filter by state. The side detail of the chosen model
 review events and the alias history that [`bricksmith model`](models.md) records as registry tags. The screen is
 read-only over the registry: it never retrains, promotes or moves an alias. **Open review** captures a spec titled
 "Review model <name>" through the project's quenching launcher, and nothing else changes.
+[As a Databricks App](#run-it-as-a-databricks-app), the button is not offered and the server refuses the request.
 
 ```toml
 [portal]
@@ -483,7 +485,9 @@ where the gaps are, for an auditor. You declare a closed list of dimensions and 
 `uncovered` when nothing serves it. The screen opens with key figures (proven dimensions, dimensions with a gap and,
 when their ledgers hold rows, late deliveries and revised periods), then one table of dimensions, filtered to all or to
 those with a gap, beside the chosen dimension's evidence with its source and observation date. **Turn gap into spec**
-captures a spec through the project's quenching launcher. The screen never runs a check.
+captures a spec through the project's quenching launcher;
+[as a Databricks App](#run-it-as-a-databricks-app), the button is not offered and the server refuses the request. The
+screen never runs a check.
 
 ```toml
 [portal.quality]

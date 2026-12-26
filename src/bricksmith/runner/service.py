@@ -493,11 +493,16 @@ def spark_metrics_of(io: TableIO) -> SparkMetrics:
 
 
 def past_durations(project: Path | str) -> dict[str, float] | None:
-    """Return the task durations estimated from the project's run log, or ``None`` when it holds no success yet."""
+    """Return the task durations estimated from the project's run log; ``None``: no success yet, or not readable."""
     from bricksmith.ops.runlog import DEFAULT_PATH, read_runs  # noqa: PLC0415 - only when a plan is applied
     from bricksmith.runner.schedule import durations_from_runs  # noqa: PLC0415
 
-    return durations_from_runs(read_runs(Path(project) / DEFAULT_PATH)) or None
+    try:
+        log = read_runs(Path(project) / DEFAULT_PATH)
+    except OSError as error:  # the durations only order the tasks: a run does not need them
+        sys.stderr.write(f"the run log could not be read ({type(error).__name__}): the tasks run in plan order\n")
+        return None
+    return durations_from_runs(log) or None
 
 
 def deterministic_conditions(project: Path | str) -> tuple[str, ...]:

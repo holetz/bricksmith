@@ -41,7 +41,7 @@ from statistics import median
 from typing import TYPE_CHECKING, Protocol
 
 from bricksmith.errors import ValidationError
-from bricksmith.ops.events import events_of_run
+from bricksmith.ops.events import LAUNCHER_CYCLE, events_of_run
 from bricksmith.runner.queue import BLOCKED, CLAIMED, FAILED, PENDING, SKIPPED, SUCCEEDED, SUSPECT, TERMINAL
 from bricksmith.runner.schedule import DEFAULT_SECONDS, remaining_paths
 
@@ -573,7 +573,7 @@ def run_launcher(  # noqa: PLR0913 - the run, its pool and how the loop paces it
     ``durations`` are the expected seconds per task (:func:`~bricksmith.runner.schedule.durations_from_runs`). The
     queue must already be frozen (:func:`~bricksmith.runner.queue.freeze_plan`); an empty queue is refused.
     With ``events`` (a sink, or a :class:`~bricksmith.ops.events.RunEvents` made for this run and plan) each cycle is
-    one ``launcher_cycle`` event.
+    one ``launcher_cycle`` event, numbered from 1 in its ``cycle`` field.
     """
     if poll_seconds < 0:
         msg = "poll_seconds must be at least 0"
@@ -605,7 +605,7 @@ def run_launcher(  # noqa: PLR0913 - the run, its pool and how the loop paces it
         started += [pool.start(start.worker_class) for start in last.starts]
         _LOG.info("launcher %s cycle %d: %s", run_id, cycles, last.summary())
         if stream is not None:
-            stream.emit("launcher_cycle", fields=last.to_dict())
+            stream.emit(LAUNCHER_CYCLE, fields={**last.to_dict(), "cycle": cycles})
         wait(poll_seconds)
 
 
