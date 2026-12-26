@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
+import pytest
 from playwright.sync_api import expect
 
 from bricksmith.monitor.settings import Change, propose
@@ -186,3 +187,82 @@ def test_a_settings_table_longer_than_one_read_says_so_and_claims_no_default(
     _fill(form, green="0.05", red="0.08")
     form.get_by_role("button", name="Preview").click()
     expect(session.page.locator("[data-test=settings-preview] [data-test=settings-cut]")).to_be_visible()
+
+
+_CUT = "2026-01-05T00:00:00+00:00"
+_READ = "among the changes that were read"
+
+
+def _open_a_first_value(session: Session, harness: Harness, since: str) -> Any:  # noqa: ANN401 - the form locator
+    """Open the tab where a proposal waits for a value with nothing in effect, the form on that value."""
+    _seed(harness, "model", "churn", ("limits", "psi", {"green": 0.2, "red": 0.35, "reference": None}))
+    harness.settings.table[-1]["state"] = "proposed"
+    harness.settings.since = since
+    form = _open(session, harness, "model/churn")
+    form.locator("[name=kind]").select_option("limits")
+    form.locator("[name=key]").fill("psi")
+    return form
+
+
+@pytest.mark.parametrize(
+    ("since", "words"), [("", "the default"), (_CUT, f"nothing found {_READ}")], ids=["whole", "cut"]
+)
+def test_the_card_says_a_default_is_in_effect_only_after_a_whole_read(
+    session: Session, harness: Harness, since: str, words: str
+) -> None:
+    _open_a_first_value(session, harness, since)
+    sides = session.page.locator("[data-test=proposal-card] .compare > div")
+    expect(sides.first).to_have_text("In effect" + words)
+    expect(sides.last).to_contain_text("reference: the default")  # a proposed value left out keeps its words
+
+
+@pytest.mark.parametrize(
+    ("since", "words"), [("", "the default"), (_CUT, f"nothing found {_READ}")], ids=["whole", "cut"]
+)
+def test_the_preview_says_a_default_is_in_effect_only_after_a_whole_read(
+    session: Session, harness: Harness, since: str, words: str
+) -> None:
+    form = _open_a_first_value(session, harness, since)
+    _fill(form, green="0.05", red="0.08")
+    form.get_by_role("button", name="Preview").click()
+    sides = session.page.locator("[data-test=preview-compare] > div")
+    expect(sides.first).to_have_text("In effect" + words)
+    expect(sides.last).to_contain_text("green: 0.05")
+
+
+@pytest.mark.parametrize(
+    ("since", "words"),
+    [
+        ("", "Nothing in effect for this value: the defaults apply."),
+        (_CUT, f"Nothing in effect was found for this value {_READ}."),
+    ],
+    ids=["whole", "cut"],
+)
+def test_the_form_says_the_defaults_apply_only_after_a_whole_read(
+    session: Session, harness: Harness, since: str, words: str
+) -> None:
+    form = _open_a_first_value(session, harness, since)
+    expect(form.locator("[data-test=editor-current]")).to_have_text(words)
+
+
+def test_a_value_found_reads_the_same_in_a_cut_and_in_a_whole_read(session: Session, harness: Harness) -> None:
+    _seed(harness, "model", "churn", ("limits", "psi", {"green": 0.1, "red": 0.25}))
+    harness.settings.since = "2026-01-01T00:00:00+00:00"
+    form = _open(session, harness, "model/churn")
+    form.locator("[name=kind]").select_option("limits")
+    form.locator("[name=key]").fill("psi")
+    expect(form.locator("[data-test=editor-current]")).to_contain_text('In effect: {"')
+    _fill(form, green="0.05", red="0.08")
+    form.get_by_role("button", name="Preview").click()
+    expect(session.page.locator("[data-test=preview-compare] > div").first).to_contain_text("green: 0.1")
+
+
+def test_a_removal_found_in_a_cut_read_is_still_the_default(session: Session, harness: Harness) -> None:
+    _seed(harness, "stability", "orders", ("rule", "amount-psi", None))
+    harness.settings.since = "2026-01-01T00:00:00+00:00"
+    form = _open(session, harness)
+    form.locator("[name=key]").fill("amount-psi")
+    expect(form.locator("[data-test=editor-current]")).to_contain_text("In effect: null from")
+    _fill(form, metric="psi", column="amount", green="0.1", red="0.25")
+    form.get_by_role("button", name="Preview").click()
+    expect(session.page.locator("[data-test=preview-compare] > div").first).to_have_text("In effectthe default")

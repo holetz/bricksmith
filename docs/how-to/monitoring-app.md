@@ -278,8 +278,10 @@ card. The history is a timeline.
 Reads need only `SELECT` on the table; `GET /api/settings?monitor=<monitor>&name=<entity>` returns the same lists.
 One read takes the newest 10,000 changes, of one entity on its tab and of every entity for an approval and for the
 portal's inbox. When the table holds more, the tab and the preview say from which date the changes were read (`cut` in
-`GET /api/settings`, `settings_cut` in the preview): an older change may still be in effect or waiting. An older proposal
-cannot be approved there, and the project portal counts it as not read. A run of a monitor reads the whole table.
+`GET /api/settings`, `settings_cut` in the preview): an older change may still be in effect or waiting. For a value with
+nothing in effect among them, the card of a proposal, the preview and the form then say that nothing was found among the
+changes that were read, not that the default applies. An older proposal cannot be approved there, and the project portal
+counts it as not read. A run of a monitor reads the whole table.
 Without `--settings-table` the panel is hidden and the routes answer `404`. See
 [decision 0025](../decisions/0025-monitoring-parameters-as-data.md).
 

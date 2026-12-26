@@ -12,11 +12,16 @@ export function Body({ value, against }) {
   return html`{${Object.entries(value).map(([k, v], i) => html`${i ? ", " : ""}${k}: <${Body} value=${v} against=${base[k]} />`)}}`;
 }
 
-// The value in effect beside the proposed one.
-export function Compare({ current, proposed, testid }) {
+// What the texts add when the settings were cut: what was not found may be among the changes left out.
+export const AMONG_READ = " among the changes that were read";
+
+// The value in effect beside the proposed one: `current` is the row in effect, or null when none was found, which means
+// a default only when every change was read (`cut` is null). A row found whose body is null is a removal: the default.
+export function Compare({ current, proposed, cut, testid }) {
+  const held = current ? current.body : null;
   return html`<div class="compare" data-test=${testid}>
-    <div><h5>In effect</h5><code><${Body} value=${current} against=${current} /></code></div>
-    <div class="proposed"><h5>Proposed</h5><code><${Body} value=${proposed} against=${current} /></code></div></div>`;
+    <div><h5>In effect</h5><code>${!current && cut ? html`<span>nothing found${AMONG_READ}</span>` : html`<${Body} value=${held} against=${held} />`}</code></div>
+    <div class="proposed"><h5>Proposed</h5><code><${Body} value=${proposed} against=${held} /></code></div></div>`;
 }
 
 const DIRECTION = { relax: ["yellow", "Relaxes"], tighten: ["green", "Tightens"] };
@@ -118,8 +123,9 @@ function Input({ spec, value, onChange, error }) {
     ${error ? html`<span class="field-error" role="alert" data-test=${"error-" + spec.name}>${error}</span>` : null}</label>`;
 }
 
-// The form: `state` is `{ kind, key, edits, advanced, raw }`; `current` the row in effect for the kind and key.
-export function EditorFields({ kinds, state, change, current, keys, errors, values }) {
+// The form: `state` is `{ kind, key, edits, advanced, raw }`; `current` the row in effect for the kind and key;
+// `cut` says that older changes were not read.
+export function EditorFields({ kinds, state, change, current, cut, keys, errors, values }) {
   const fields = FIELDS[state.kind] || [];
   const keyed = KEYED[state.kind];
   return html`
@@ -133,7 +139,7 @@ export function EditorFields({ kinds, state, change, current, keys, errors, valu
       ${errors.key ? html`<span class="field-error" role="alert" data-test="error-key">${errors.key}</span>` : null}</label>` : null}
     <p class="current" data-test="editor-current">${current
       ? html`In effect: <code>${JSON.stringify(current.body)}</code> from ${show("effective_from", current.effective_from)}`
-      : "Nothing in effect for this value: the defaults apply."}</p>
+      : cut ? `Nothing in effect was found for this value${AMONG_READ}.` : "Nothing in effect for this value: the defaults apply."}</p>
     <button type="button" class="btn" aria-pressed=${state.advanced} data-test="editor-advanced"
       onClick=${() => change({ advanced: !state.advanced })}>Advanced (JSON)</button>
     ${state.advanced

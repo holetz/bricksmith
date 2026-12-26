@@ -49,7 +49,7 @@ export function Preview({ assessed, kind, setting, body, series, theme }) {
   return html`<div class="preview" data-test="settings-preview">
     <p class=${"direction " + assessed.direction} data-test="preview-direction"><${Direction} value=${assessed.direction} /> <strong>Direction: ${assessed.direction}</strong>
       ${relax ? " — needs an approver who is not the author" : assessed.direction === "tighten" ? " — applies at once" : ""}</p>
-    <${Compare} current=${assessed.current ? assessed.current.body : null} proposed=${body} testid="preview-compare" />
+    <${Compare} current=${assessed.current} proposed=${body} cut=${assessed.settings_cut} testid="preview-compare" />
     ${assessed.diff.length ? html`<div class="table-wrap"><table data-test="preview-diff"><thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
       <tbody>${assessed.diff.map((d) => html`<tr><td>${d.field}</td><td>${show(d.before)}</td><td>${show(d.after)}</td></tr>`)}</tbody></table></div>` : html`<p class="hint">No difference from the value in effect.</p>`}
     <${SettingsCut} cut=${assessed.settings_cut} />
