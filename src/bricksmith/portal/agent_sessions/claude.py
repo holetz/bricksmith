@@ -6,6 +6,9 @@ import json
 import os
 import re
 import shlex
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -14,7 +17,8 @@ from bricksmith.portal.agent_sessions.model import Scan, Session, spec_of
 from bricksmith.portal.agent_sessions.scan import under
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
+    from typing import BinaryIO
 
 DEFAULT_HOME = Path.home() / ".claude"
 
@@ -80,19 +84,282 @@ def _in_context(usage: dict[str, Any]) -> int:
     return _used(messages[-1] if messages else usage)
 
 
-def _context(record: dict[str, Any], facts: dict[str, Any]) -> None:
-    """Keep the context the main thread's latest record leaves; a subagent's records have a context of their own."""
-    if record.get("isSidechain") is True:
-        return
-    if record.get("subtype") == "compact_boundary" or record.get("isCompactSummary") is True:
-        facts["context"], facts["context_gap"] = None, COMPACTED
-        return
-    message = record.get("message")
-    if record.get("type") != "assistant" or not isinstance(message, dict) or not isinstance(message.get("usage"), dict):
-        return
-    tokens = _in_context(message["usage"])
-    if tokens:  # a reply Claude Code writes itself (an interrupt, an API error) counts nothing
-        facts["context"], facts["context_gap"] = tokens, ""
+#: How many transcripts have what was found in them kept in memory, and the bytes compared before reading on.
+CACHE_ENTRIES = 10_000
+_GUARD = 4096
+_BLOCK = 65536
+
+
+def _placed(cwd: str, roots: Sequence[Path], *, below: bool) -> str:
+    """Return the folder a session is in when it is inside a root, else an empty string.
+
+    A transcript of the root's own folder that names none is of the root; one from below is resolved and has no default.
+    """
+    directory = _real(cwd) if below else cwd or str(roots[0])
+    return directory if directory and under(directory, roots) else ""
+
+
+def _record(line: bytes) -> object:
+    return json.loads(line.decode("utf-8", errors="replace"))
+
+
+@dataclass
+class _Facts:
+    """What the lines of a transcript say, folded in order."""
+
+    cwd: str = ""
+    branch: str = ""
+    title: str = ""
+    cost: float | None = None
+    last: float = 0.0
+    context: int | None = None
+    context_gap: str = NO_REPLY
+    tokens: int = 0
+    broken: int = 0
+    cut: bool = False  # a line that could not be read follows the last working folder named
+    seen: set[str] = field(default_factory=set)
+    agents: set[str] = field(default_factory=set)
+
+    def copy(self) -> _Facts:
+        return _Facts(**{**vars(self), "seen": set(self.seen), "agents": set(self.agents)})
+
+    def fold(self, line: bytes) -> None:
+        try:
+            record = _record(line)
+        except ValueError:
+            self.broken += 1
+            self.cut = True
+            self.context, self.context_gap = None, UNREADABLE
+            return
+        if isinstance(record, dict):
+            self._note(record)
+            self._context(record)
+
+    def _note(self, record: dict[str, Any]) -> None:
+        kind = record.get("type")
+        if isinstance(record.get("cwd"), str):
+            self.cwd, self.cut = record["cwd"], False
+        if isinstance(record.get("gitBranch"), str) and record["gitBranch"]:
+            self.branch = record["gitBranch"]
+        self.last = max(self.last, _epoch(record.get("timestamp")))
+        if record.get("isSidechain") is True:
+            self.agents.add(str(record.get("agentId") or record.get("sessionId") or ""))
+        if kind == "ai-title" and isinstance(record.get("aiTitle"), str):
+            self.title = record["aiTitle"]
+        elif kind == "cost-state" and isinstance(record.get("totalCostUSD"), int | float):
+            self.cost = float(record["totalCostUSD"])
+        elif kind == "assistant" and isinstance(record.get("message"), dict):
+            message = record["message"]
+            usage = message.get("usage")
+            key = message.get("id")
+            if isinstance(usage, dict) and key not in self.seen:
+                self.seen.add(key)
+                self.tokens += _used(usage)
+
+    def _context(self, record: dict[str, Any]) -> None:
+        """Keep the context the main thread's latest record leaves; a subagent's records have a context of their own."""
+        if record.get("isSidechain") is True:
+            return
+        if record.get("subtype") == "compact_boundary" or record.get("isCompactSummary") is True:
+            self.context, self.context_gap = None, COMPACTED
+            return
+        message = record.get("message")
+        if record.get("type") != "assistant" or not isinstance(message, dict):
+            return
+        if isinstance(message.get("usage"), dict):
+            tokens = _in_context(message["usage"])
+            if tokens:  # a reply Claude Code writes itself (an interrupt, an API error) counts nothing
+                self.context, self.context_gap = tokens, ""
+
+
+@dataclass(frozen=True)
+class _Entry:
+    """What one reading of a transcript found, and the file it was read from (``stamp``); never changed once kept.
+
+    ``first`` and ``last`` are the first and the last working folder named. ``facts`` is all the file says, and is
+    ``None`` for a transcript left out without being read whole. ``done`` is what its complete lines say, ``offset``
+    where they end and ``head`` and ``tail`` the bytes around that, to read on from there.
+    """
+
+    stamp: tuple[int, int, int, int, int]  # device, inode, size, time of the content, time of the file
+    first: str | None
+    last: str = ""
+    broken: bool = False  # a line before the first working folder could not be read
+    cut: bool = False  # and one after the last
+    facts: _Facts | None = None
+    done: _Facts | None = None
+    offset: int = 0
+    head: bytes = b""
+    tail: bytes = b""
+
+
+class _Cache:
+    """The entries by path, bounded, in the order last used. Nothing of it is written to disk."""
+
+    def __init__(self) -> None:
+        self.entries: OrderedDict[str, tuple[int, _Entry]] = OrderedDict()
+        self.reading = 0
+        #: One reading at a time: a second caller then finds what the first one read.
+        self.lock = threading.Lock()
+
+    def get(self, path: str) -> _Entry | None:
+        kept = self.entries.get(path)
+        return kept[1] if kept else None
+
+    def put(self, path: str, entry: _Entry) -> None:
+        """Keep the entry; when full, drop the oldest one unless this reading used it.
+
+        Readings go over the files in one order, so dropping one still in use would leave nothing to find next time.
+        """
+        if path not in self.entries and len(self.entries) >= CACHE_ENTRIES:
+            oldest = next(iter(self.entries))
+            if self.entries[oldest][0] == self.reading:
+                return
+            del self.entries[oldest]
+        self.entries[path] = (self.reading, entry)
+        self.entries.move_to_end(path)
+
+
+_CACHE = _Cache()
+
+
+def _first_folder(handle: BinaryIO) -> tuple[str | None, bool]:
+    """Return the first working folder the transcript names, and whether a line before it could not be read."""
+    broken = False
+    for line in handle:
+        try:
+            record = _record(line)
+        except ValueError:
+            broken = True
+            continue
+        cwd = record.get("cwd") if isinstance(record, dict) else None
+        if _real(cwd):
+            return str(cwd), broken
+    return None, broken
+
+
+def _backwards(handle: BinaryIO) -> Iterator[bytes]:
+    """Yield the file's lines from the last to the first, reading it in blocks from its end."""
+    end = handle.seek(0, os.SEEK_END)
+    held: list[bytes] = []  # the pieces of a line that started before the blocks read so far
+    while end:
+        size = min(_BLOCK, end)
+        end -= size
+        handle.seek(end)
+        pieces = handle.read(size).split(b"\n")
+        if len(pieces) == 1:
+            held.append(pieces[0])
+            continue
+        yield pieces[-1] + b"".join(reversed(held))
+        yield from reversed(pieces[1:-1])
+        held = [pieces[0]]
+    yield b"".join(reversed(held))
+
+
+def _last_folder(handle: BinaryIO) -> tuple[str, bool]:
+    """Return the last working folder the transcript names, and whether a line after it could not be read."""
+    cut = False
+    for number, line in enumerate(_backwards(handle)):
+        if not number and not line:
+            continue  # what follows the last newline is no line
+        try:
+            record = _record(line)
+        except ValueError:
+            cut = True
+            continue
+        if isinstance(record, dict) and isinstance(record.get("cwd"), str):
+            return record["cwd"], cut
+    return "", cut
+
+
+def _grew(handle: BinaryIO, stamp: tuple[int, int, int, int, int], old: _Entry) -> bool:
+    """Return whether the file is the one read, longer, with the same bytes at its start and where reading stopped."""
+    if old.done is None or old.stamp[:2] != stamp[:2] or stamp[2] <= old.stamp[2]:
+        return False
+    handle.seek(0)
+    if handle.read(len(old.head)) != old.head:
+        return False
+    handle.seek(old.offset - len(old.tail))
+    return handle.read(len(old.tail)) == old.tail
+
+
+def _whole(handle: BinaryIO, stamp: tuple[int, int, int, int, int], old: _Entry | None) -> _Entry:
+    """Read the transcript to its end, on from where ``old`` stopped when one is given."""
+    done = old.done.copy() if old is not None and old.done is not None else _Facts()
+    offset = old.offset if old is not None else 0
+    handle.seek(offset)
+    rest = b""
+    for line in handle:
+        if not line.endswith(b"\n"):
+            rest = line  # still being written: it counts now and is read again once the file grows
+            break
+        done.fold(line)
+        offset += len(line)
+    facts = done
+    if rest:
+        facts = done.copy()
+        facts.fold(rest)
+    handle.seek(0)
+    head = handle.read(min(_GUARD, offset))
+    handle.seek(max(0, offset - _GUARD))
+    tail = handle.read(offset - max(0, offset - _GUARD))
+    return _Entry(stamp, None, facts.cwd, cut=facts.cut, facts=facts, done=done, offset=offset, head=head, tail=tail)
+
+
+def _listed(first: str | None, last: str, roots: Sequence[Path], *, below: bool) -> bool:
+    """Return whether the transcript is one of the project's sessions, so all of it is needed.
+
+    It ends inside a root; from below a root it starts inside one too. One of a root's own folder that names no working
+    folder is of that root.
+    """
+    if first is None:
+        return not below
+    return bool(_placed(last, roots, below=below)) and (not below or bool(_placed(first, roots, below=True)))
+
+
+def _unproven(entry: _Entry, roots: Sequence[Path], *, below: bool) -> bool:
+    """Return whether a line that could not be read may be what puts a transcript that is not listed in a root.
+
+    It may be the last folder named when it follows the last one read; from below a root, the first one too when it
+    precedes the first one read. So it is not proved to be of another folder.
+    """
+    ends_inside = bool(_placed(entry.last, roots, below=below))
+    starts_inside = not below or bool(_placed(entry.first or "", roots, below=True))
+    if ends_inside and starts_inside:
+        return False
+    return (ends_inside or entry.cut) and (starts_inside or entry.broken)
+
+
+def _look(file: Path, roots: Sequence[Path], *, below: bool) -> _Entry:
+    """Return where the transcript ran and, when it is one of the project's sessions, all it says.
+
+    An unchanged file is not opened. One that is left out is read no further than its first and last working folders.
+    A failure raises ``OSError`` and keeps nothing.
+    """
+    stat = file.stat()
+    stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    key = str(file)
+    old = _CACHE.get(key)
+    if old is not None and old.stamp == stamp and (old.facts or not _listed(old.first, old.last, roots, below=below)):
+        _CACHE.put(key, old)
+        return old
+    with file.open("rb") as handle:
+        if old is not None and _grew(handle, stamp, old):
+            first, broken = old.first, old.broken
+            if first is None:  # none was named yet: what was appended may name it
+                handle.seek(0)
+                first, broken = _first_folder(handle)
+            entry = replace(_whole(handle, stamp, old), first=first, broken=broken)
+        else:
+            handle.seek(0)
+            first, broken = _first_folder(handle)
+            last, cut = _last_folder(handle) if first is not None else ("", False)
+            if _listed(first, last, roots, below=below):
+                entry = replace(_whole(handle, stamp, None), first=first, broken=broken)
+            else:
+                entry = _Entry(stamp, first, last, broken, cut)
+    _CACHE.put(key, entry)
+    return entry
 
 
 class Claude:
@@ -148,114 +415,70 @@ class Claude:
             result.failed(self.name, error)
             return []
 
-    @staticmethod
-    def _starts_inside(file: Path, roots: Sequence[Path], result: Scan) -> bool:
-        """Return whether the first working folder the transcript names is inside a root.
-
-        Reading stops there, so nothing of another project is kept or counted. A transcript that names none is counted:
-        as skipped when something in it could not be read, else as unplaced.
-        """
-        broken = False
-        try:
-            with file.open(encoding="utf-8", errors="replace") as handle:
-                for line in handle:
-                    try:
-                        record = json.loads(line)
-                    except ValueError:
-                        broken = True
-                        continue
-                    cwd = record.get("cwd") if isinstance(record, dict) else None
-                    folder = _real(cwd)
-                    if folder:
-                        return under(folder, roots)
-        except OSError:
-            broken = True
-        if broken:
-            result.skipped += 1
-        else:
-            result.unplaced += 1
-        return False
-
     def read(self, roots: Sequence[Path]) -> Scan:
-        """Return the sessions that ran in a root or in a folder inside one, each once."""
+        """Return the sessions that ran in a root or in a folder inside one, each once.
+
+        A transcript filed under the project, or one that only starts or only ends in it, and that is not listed is
+        counted as of another folder; as skipped when a line that could not be read may be what puts it in a root.
+        """
+        with _CACHE.lock:
+            _CACHE.reading += 1
+            return self._read(roots)
+
+    def _read(self, roots: Sequence[Path]) -> Scan:
         result = Scan()
         live = self._live(result)
         names = list(dict.fromkeys(encode(root) for root in roots))
-        found = [
-            self._session(file, roots, live, result)
-            for name in names
-            for file in self._files(self.home / "projects" / name, ".jsonl", result)
+        files = [
+            (file, False) for name in names for file in self._files(self.home / "projects" / name, ".jsonl", result)
         ]
-        found += [
-            self._session(file, roots, live, result, below=True)
-            for folder in self._below(names, result)
-            for file in self._files(folder, ".jsonl", result)
-            if self._starts_inside(file, roots, result)
+        files += [
+            (file, True) for folder in self._below(names, result) for file in self._files(folder, ".jsonl", result)
         ]
+        found, other = [], set()
+        for file, below in files:
+            try:
+                entry = _look(file, roots, below=below)
+                if below and entry.first is None:
+                    # nothing says it is of this project, so nothing of it is kept
+                    result.skipped += entry.broken
+                    result.unplaced += not entry.broken
+                else:
+                    session = None
+                    if _listed(entry.first, entry.last, roots, below=below):
+                        session = self._session(file, entry, roots, live, below=below)
+                    if session is not None and entry.facts is not None:
+                        result.skipped += entry.facts.broken
+                        found.append(session)
+                    elif _unproven(entry, roots, below=below):
+                        result.skipped += 1
+                    elif not below or any(_placed(f, roots, below=True) for f in (entry.first or "", entry.last)):
+                        other.add(file.stem)
+            except OSError:
+                result.skipped += 1
         once: dict[str, Session] = {}
-        for session in sorted((s for s in found if s is not None), key=lambda s: s.last_activity):
+        for session in sorted(found, key=lambda s: s.last_activity):
             once[session.id] = session
         result.sessions = list(once.values())
+        result.elsewhere = len(other - once.keys())
         return result
 
     def _session(
-        self, file: Path, roots: Sequence[Path], live: dict[str, str], result: Scan, *, below: bool = False
+        self, file: Path, entry: _Entry, roots: Sequence[Path], live: dict[str, str], *, below: bool
     ) -> Session | None:
-        facts: dict[str, Any] = {"cwd": "", "branch": "", "title": "", "cost": None, "last": 0.0}
-        facts |= {"context": None, "context_gap": NO_REPLY}
-        tokens, seen, agents = 0, set(), set()
-        try:
-            with file.open(encoding="utf-8", errors="replace") as handle:
-                for line in handle:
-                    try:
-                        record = json.loads(line)
-                    except ValueError:
-                        result.skipped += 1
-                        facts["context"], facts["context_gap"] = None, UNREADABLE
-                        continue
-                    if isinstance(record, dict):
-                        tokens += self._note(record, facts, seen, agents)
-                        _context(record, facts)
-        except OSError:
-            result.skipped += 1
+        facts = entry.facts
+        directory = _placed(facts.cwd, roots, below=below) if facts else ""
+        if facts is None or not directory:
             return None
         sid = file.stem
-        # a transcript from below a root never falls back to the first root, and its folder is read resolved
-        directory = _real(facts["cwd"]) if below else facts["cwd"] or str(roots[0])
-        if not directory or not under(directory, roots):
-            return None
         subdir = file.parent / sid / "subagents"
-        count = len(agents) or (len(list(subdir.glob("*.jsonl"))) if subdir.is_dir() else 0)
+        count = len(facts.agents) or (len(list(subdir.glob("*.jsonl"))) if subdir.is_dir() else 0)
         status = live.get(sid)
         state = "ended" if status is None else ("active" if status == "busy" else "idle")
-        last = facts["last"] or file.stat().st_mtime
+        last = facts.last or entry.stamp[3] / 1e9
         return Session(
-            harness="claude", id=sid, title=facts["title"] or sid[:8], directory=directory, branch=facts["branch"],
-            state=state, last_activity=last, subagents=count, tokens=tokens or None, cost=facts["cost"],
-            resume=f"cd {shlex.quote(directory)} && claude --resume {shlex.quote(sid)}", spec=spec_of(facts["branch"]),
-            context=facts["context"], context_gap=facts["context_gap"],
+            harness="claude", id=sid, title=facts.title or sid[:8], directory=directory, branch=facts.branch,
+            state=state, last_activity=last, subagents=count, tokens=facts.tokens or None, cost=facts.cost,
+            resume=f"cd {shlex.quote(directory)} && claude --resume {shlex.quote(sid)}", spec=spec_of(facts.branch),
+            context=facts.context, context_gap=facts.context_gap,
         )  # fmt: skip
-
-    @staticmethod
-    def _note(record: dict[str, Any], facts: dict[str, Any], seen: set[str], agents: set[str]) -> int:
-        """Fold one record into ``facts``; return the tokens it adds."""
-        kind = record.get("type")
-        if isinstance(record.get("cwd"), str):
-            facts["cwd"] = record["cwd"]
-        if isinstance(record.get("gitBranch"), str) and record["gitBranch"]:
-            facts["branch"] = record["gitBranch"]
-        facts["last"] = max(facts["last"], _epoch(record.get("timestamp")))
-        if record.get("isSidechain") is True:
-            agents.add(str(record.get("agentId") or record.get("sessionId") or ""))
-        if kind == "ai-title" and isinstance(record.get("aiTitle"), str):
-            facts["title"] = record["aiTitle"]
-        elif kind == "cost-state" and isinstance(record.get("totalCostUSD"), int | float):
-            facts["cost"] = float(record["totalCostUSD"])
-        elif kind == "assistant" and isinstance(record.get("message"), dict):
-            message = record["message"]
-            usage = message.get("usage")
-            key = message.get("id")
-            if isinstance(usage, dict) and key not in seen:
-                seen.add(key)
-                return _used(usage)
-        return 0

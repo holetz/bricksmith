@@ -260,3 +260,36 @@ def test_the_figures_beside_a_transcript_left_out_are_floors(page: Page) -> None
     assert violations(page.page) == []
     page.shot("sessions-unplaced")
     assert page.console == []
+
+
+@pytest.mark.parametrize("seed_bank", [{**NONE, "elsewhere": 1252}], indirect=True)
+def test_only_transcripts_of_another_folder_is_no_session_and_says_them(page: Page) -> None:
+    page.sign_in("#/sessions")
+    expect(page.page.locator("[data-test=sessions]")).to_have_text(
+        "No agent sessions found for this project. 1252 transcripts of another folder left out."
+    )
+    assert violations(page.page) == []
+    page.shot("sessions-elsewhere-empty")
+    assert page.console == []
+
+
+@pytest.mark.parametrize("seed_bank", [{**NONE, "elsewhere": 1, "unread": UNREAD}], indirect=True)
+def test_transcripts_of_another_folder_beside_a_source_not_read(page: Page) -> None:
+    page.sign_in("#/sessions")
+    screen = page.page.locator("[data-test=sessions]")
+    expect(screen).to_contain_text("No session was read: 1 transcript of another folder left out.")
+    expect(screen).not_to_contain_text("No agent sessions found")
+
+
+@pytest.mark.parametrize("seed_bank", [{"skipped": 0, "elsewhere": 1252}], indirect=True)
+def test_transcripts_of_another_folder_make_no_figure_a_floor(page: Page) -> None:
+    page.sign_in("#/sessions")
+    expect(page.page.locator("[data-test=counts]")).to_have_text(
+        "5 of 5 sessions · 1252 transcripts of another folder left out"
+    )
+    values = page.page.locator("[data-test=figures] .kpi-value")
+    expect(values.first).to_have_text("2")
+    assert "at least" not in " ".join(values.all_inner_texts())
+    assert violations(page.page) == []
+    page.shot("sessions-elsewhere")
+    assert page.console == []

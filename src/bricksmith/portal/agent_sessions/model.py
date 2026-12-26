@@ -2,7 +2,8 @@
 
 A scan tells "none found" from "could not be read": a source that did not answer is named in :attr:`Scan.unread`, and a
 file or a row that could not be read is counted in :attr:`Scan.skipped`, and a transcript that may be of this project
-but names no working folder in :attr:`Scan.unplaced`.
+but names no working folder in :attr:`Scan.unplaced`. A transcript of another folder that is left out is counted in
+:attr:`Scan.elsewhere`: it was read, so no count is short for it.
 """
 
 from __future__ import annotations
@@ -66,11 +67,12 @@ class Unread:
 
 @dataclass
 class Scan:
-    """The sessions found, the sources not read, the files, lines or rows skipped and the transcripts left unplaced."""
+    """The sessions found, what was not read and the transcripts left unplaced or out as of another folder."""
 
     sessions: list[Session] = field(default_factory=list)
     skipped: int = 0
     unplaced: int = 0
+    elsewhere: int = 0
     unread: list[Unread] = field(default_factory=list)
 
     @property
@@ -88,6 +90,7 @@ class Scan:
         self.sessions.extend(other.sessions)
         self.skipped += other.skipped
         self.unplaced += other.unplaced
+        self.elsewhere += other.elsewhere
         self.unread.extend(other.unread)
 
 
