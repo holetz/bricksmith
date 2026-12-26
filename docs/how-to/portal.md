@@ -3,7 +3,7 @@ type: how-to
 title: "Project portal"
 description: "How to serve the project portal locally or as a Databricks App, read its one-line desktop handshake, configure it from bricksmith.toml and add a panel of your own."
 resource: "src/bricksmith/portal/**"
-timestamp: "2026-12-26T09:00:00-03:00"
+timestamp: "2026-12-26T10:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -290,9 +290,19 @@ only when you click it, and you still confirm before saving.
 Every triage is appended as one line of JSON to `genie-triage.jsonl` in the user's state directory, never in the
 repository and never rewritten; the latest row of a message is its current triage and earlier rows stay as history. A
 `fix` refused by the work source (a read-only store, a viewer role) appends nothing.
-[As a Databricks App](#run-it-as-a-databricks-app), `fix` is not offered and the server refuses it. `[portal.genie]` accepts
-`triage_path` (another file), `provider` (an `[ai]` provider name) and `limit` (conversations listed per space). A wrong
-value there makes the panel *not known* with the reason; an empty string is a wrong value, so leave the key out to keep
+[As a Databricks App](#run-it-as-a-databricks-app), `fix` is not offered and the server refuses it.
+
+As a Databricks App, each person reads Genie with their own token, also when a `profile` is set, and the portal keeps no
+client of theirs after the request. All of them write to one triage log, and a text in it can quote a space that another
+person cannot open. So the question, the SQL, the instruction and the note of a row show only to the person who recorded
+it, by the e-mail the platform forwards. Others see the ids, the class, the decision, the author and the time, with words
+that say why the text is hidden, on the screen, in the inbox and in what the assistant reads. A row with no author shows
+its text to nobody there. When you triage a message that another person triaged, the form starts with no text and your
+triage becomes the current one. The log file keeps every text: a portal on your own machine shows them all, and so do the
+commands that read the file.
+
+`[portal.genie]` accepts `triage_path` (another file), `provider` (an `[ai]` provider name) and `limit` (conversations
+listed per space). A wrong value there makes the panel *not known* with the reason; an empty string is a wrong value, so leave the key out to keep
 its default. The same holds for `claude_home`, `opencode_db` and `opencode_url` in `[portal.sessions]`. The link to a
 session keeps the scheme, host, port and path of `opencode_url`; a user, a password or a query in it is left out, and the
 browser asks for the login.
