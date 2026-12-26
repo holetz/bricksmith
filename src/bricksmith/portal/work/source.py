@@ -53,7 +53,7 @@ class WorkUnknownError(WorkRefusedError):
 
     def __init__(self, code: str) -> None:
         """Say that it may have been written; ``code`` names what went wrong."""
-        text = f"It is not known whether this was written ({code}). Look at the board before you send it again."
+        text = f"It is not known whether this was written ({code}). Look at the board before you try again."
         super().__init__(code, text, 504)
 
 

@@ -186,7 +186,8 @@ class QuenchingCliSource:
         self.ttl = ttl
         self._clock = clock
         self._cache: dict[tuple[str, ...], tuple[float, str | None, Any]] = {}
-        self._agent: bool | None = None  # whether an agent runs this process, once the launcher said it
+        self._agent: bool | None = None  # whether an agent runs this process
+        self._agent_asked = False  # the launcher said it, or has no way to
         self._dropped = 0  # how many times the cache was dropped: an answer asked before a drop is not kept
 
     # -- plumbing -----------------------------------------------------------------------
@@ -638,13 +639,14 @@ class QuenchingCliSource:
 
     def agent_run(self) -> bool | None:
         """Ask the launcher whether an agent runs this process; an answer holds for the life of the portal."""
-        if self._agent is None:
+        if not self._agent_asked:
             try:
                 actor = self._read(["roles"], contract=False).get("actor")
-            except WorkError:
-                return None  # an older launcher, or one that failed: not known
+            except WorkError as error:
+                self._agent_asked = error.code == LACKS
+                return None
             agent = actor.get("agent") if isinstance(actor, dict) else None
-            self._agent = agent if isinstance(agent, bool) else None
+            self._agent, self._agent_asked = agent if isinstance(agent, bool) else None, True
         return self._agent
 
     def approve(self, spec_id: str, version: object = None) -> WriteResult:

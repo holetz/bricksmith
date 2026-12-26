@@ -2,7 +2,7 @@
 // note form, the command line and the write helper. The epic and decide views live in epic.js and decide.js.
 import {
   html, useRef, useState, api, useResource, ResourceView, Breadcrumb, Card, Split, Facts, Table, Tabs, Tag, CodeBlock, DecisionStrip,
-  Dialog, Notice, Behind, plural,
+  Dialog, Notice, Behind, plural, press,
 } from "/static/js/kit.js";
 import { Markdown, inline, safeHref } from "./markdown.js";
 
@@ -41,14 +41,26 @@ export function StageTag({ stage }) {
   return html`<${Tag} tone=${STAGE_TONE[word] || "accent"} data-stage=${word}>${capital(word)}<//>`;
 }
 
+// A write whose answer was lost: nobody knows whether it was done.
+export const isLost = (error) => Boolean(error) && (error.status === 504 || error.offline);
+
 export function toNotice(error) {
   const conflict = error && error.status === 409;
-  return { kind: "error", text: (error && error.message) || "The write failed.", test: conflict ? "conflict" : "notice" };
+  return { kind: "error", text: (error && error.message) || "The write failed.", lost: isLost(error), test: conflict ? "conflict" : "notice" };
 }
 
+// The notice of a write. "Not done" is only said of one that is known not to have been done.
+export function WriteNotice({ notice, onClose }) {
+  if (!notice || !notice.lost) return html`<${Notice} notice=${notice} onClose=${onClose} />`;
+  return html`<div class="notice notice-error" role="alert" data-test="notice-lost"><strong>Not known</strong> ${notice.text}
+    <button type="button" class="btn btn-small" onClick=${onClose} aria-label="Dismiss">×</button></div>`;
+}
+
+// `onConfirm` gets the key of this form, made as it opens: the server writes once for each key.
 export function Confirm({ text, action, onConfirm, onClose }) {
   const [busy, setBusy] = useState(false);
-  const go = async () => { setBusy(true); try { await onConfirm(); } finally { setBusy(false); onClose(); } };
+  const [formKey] = useState(press);
+  const go = async () => { setBusy(true); try { await onConfirm(formKey); } finally { setBusy(false); onClose(); } };
   return html`<${Dialog} title="Confirm" onClose=${onClose} test="confirm">
     <p>${text}</p>
     <div class="dialog-actions">
@@ -57,29 +69,32 @@ export function Confirm({ text, action, onConfirm, onClose }) {
     </div><//>`;
 }
 
-// Asks, then stamps the approval of `spec` ({id, title}); `onDone` gets the notice either way.
+// Asks, then stamps the approval of `spec` ({id, title, version}, the text the page showed as the button was pressed);
+// `onDone` gets the notice either way.
 export function ConfirmApproval({ spec, onDone, onClose }) {
-  const approve = async () => {
+  const approve = async (formKey) => {
     try {
-      await write("approve", { spec: spec.id });
+      await write("approve", { spec: spec.id, version: spec.version, form_key: formKey });
       onDone({ kind: "ok", text: `#${spec.id} approved.` });
     } catch (error) {
       onDone(toNotice(error));
     }
   };
-  return html`<${Confirm} text=${`Approve #${spec.id} "${spec.title}"? The store records your approval.`} action="Approve"
+  return html`<${Confirm} text=${`Approve #${spec.id} "${spec.title}"? The store records your approval of the text you read.`} action="Approve"
     onClose=${onClose} onConfirm=${approve} />`;
 }
 
 export function NoteForm({ spec, onDone, field }) {
   const [text, setText] = useState("");
+  const [formKey, setFormKey] = useState(press);
   const [busy, setBusy] = useState(false);
+  const edit = (value) => { setText(value); setFormKey(press()); }; // another text is another note
   const save = async (event) => {
     event.preventDefault();
     setBusy(true);
     try {
-      await write("note", { spec, text });
-      setText("");
+      await write("note", { spec, text, form_key: formKey });
+      edit("");
       onDone({ kind: "ok", text: `Note added to #${spec}.` });
     } catch (error) {
       onDone(toNotice(error));
@@ -88,7 +103,7 @@ export function NoteForm({ spec, onDone, field }) {
     }
   };
   return html`<form class="note-form" onSubmit=${save} data-test="note-form">
-    <label>Note for #${spec}<textarea rows="3" value=${text} onInput=${(e) => setText(e.target.value)} ref=${field}
+    <label>Note for #${spec}<textarea rows="3" value=${text} onInput=${(e) => edit(e.target.value)} ref=${field}
       data-test="note-text" required></textarea></label>
     <button type="submit" class="btn" disabled=${busy || !text.trim()} data-test="note-save">Add note</button></form>`;
 }
@@ -258,10 +273,15 @@ const asksDecision = (s) => Boolean(s.waits && s.waits.kind === "decision");
 function Decision({ spec: s, approve, note }) {
   const noteButton = s.writable ? html`<button type="button" class="btn" onClick=${note} data-test="strip-note">Add a note</button>` : null;
   if (asksApproval(s)) {
+    const readWhole = Boolean(s.version); // a part that was not read cannot be approved
+    const says = s.writes_off ? capital(s.writes_off) : s.approve_how ? s.approve_how
+      : !s.can_approve ? "Someone with the approver role decides."
+        : readWhole ? "The store records your approval of the text on this page."
+          : "Part of it could not be read, so it cannot be approved here yet.";
     return html`<${DecisionStrip} data-test="decision-strip" title="Approve this spec and release it to build?"
-      text=${`Every required section is written. ${s.writes_off ? capital(s.writes_off)
-        : s.can_approve ? "The store records your approval." : "Someone with the approver role decides."}`}
-      actions=${html`${s.can_approve ? html`<button type="button" class="btn primary" data-test="approve" onClick=${approve}>Approve</button>` : null}${noteButton}`} />`;
+      text=${`Every required section is written. ${says}`}
+      actions=${html`${s.can_approve && readWhole ? html`<button type="button" class="btn primary" data-test="approve" onClick=${approve}>Approve</button>` : null}${noteButton}`} />
+      ${s.approve_cli ? html`<${CodeBlock} text=${s.approve_cli} copy data-test="approve-cli" />` : null}`;
   }
   if (asksDecision(s)) {
     return html`<${DecisionStrip} data-test="decision-strip" title="How should this spec go on?"
@@ -272,25 +292,26 @@ function Decision({ spec: s, approve, note }) {
 
 export function SpecView({ id, tick }) {
   const [notice, setNotice] = useState(null);
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState(null); // the spec as it was shown when Approve was pressed
   const [tab, setTab] = useState("overview");
   const field = useRef(null);
   const spec = useResource(read("spec", { id }), tick);
   const s = spec.data;
-  const done = (n) => { setNotice(n); spec.reload(); };
+  // a refusal says the page is behind the store, so it is read past what is kept
+  const done = (n) => { setNotice(n); if (n.kind === "error") spec.again(); else spec.reload(); };
   const crumbs = [{ text: "Tasks" }, { text: "Board", href: viewHref("") },
     ...(s && s.epic ? [{ text: s.epic.title || "#" + s.epic.id, href: viewHref("epic:" + s.epic.id) }] : []), { text: `Task ${id}` }];
   const Body = { overview: Overview, tasks: TasksTab, decisions: DecisionsTab, records: RecordsTab }[tab];
   return html`<${Breadcrumb} items=${crumbs} />
-    <${Notice} notice=${notice} onClose=${() => setNotice(null)} />
+    <${WriteNotice} notice=${notice} onClose=${() => setNotice(null)} />
     <${Behind} resources=${[spec]} />
     <${ResourceView} resource=${spec}>${() => html`<div class="stack tasks-spec" data-test="spec-view">
       <${SpecHeader} spec=${s} />
-      <${Decision} spec=${s} approve=${() => setAsking(true)} note=${() => field.current && field.current.focus()} />
+      <${Decision} spec=${s} approve=${() => setAsking(s)} note=${() => field.current && field.current.focus()} />
       <${Tabs} label="Spec" current=${tab} onPick=${setTab} tabs=${[
         { id: "overview", text: "Overview" }, { id: "tasks", text: "Tasks", count: s.tasks.length },
         { id: "decisions", text: "Decisions", count: s.discoveries_unread ? undefined : s.decisions.length }, { id: "records", text: "Records" }]} />
       <${Split} label="About this spec" detail=${html`<${Side} spec=${s} open=${setTab} done=${done} field=${field} again=${spec.again} />`}>
         <div class="stack" role="tabpanel" aria-label=${capital(tab)}><${Body} spec=${s} open=${setTab} again=${spec.again} /></div><//>
-      ${asking ? html`<${ConfirmApproval} spec=${s} onDone=${done} onClose=${() => setAsking(false)} />` : null}</div>`}<//>`;
+      ${asking ? html`<${ConfirmApproval} spec=${asking} onDone=${done} onClose=${() => setAsking(null)} />` : null}</div>`}<//>`;
 }

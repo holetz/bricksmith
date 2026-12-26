@@ -3,7 +3,9 @@
 Everything comes from a :class:`bricksmith.portal.work.WorkSource`: the project's quenching launcher when it has one,
 else the read-only store branch. The panel never parses the store itself and never holds the truth: a write is one CLI
 verb the store accepts or refuses. A drag on the board changes rank only; the stage stays derived. A rank write carries
-the board ``version`` it was made on, and a board that moved since answers ``409``.
+the board ``version`` it was made on, and a board that moved since answers ``409``. An approval carries the ``version``
+of the text its page showed, so only the page of a spec approves: a list shows no text. Every form carries a
+``form_key``, and a form sent twice is written once.
 """
 
 from __future__ import annotations
@@ -17,9 +19,12 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.app.guards import Refused
 from bricksmith.portal.panel import NOT_READ, Action, InboxItem, Link, Panel, Partial, Summary
 from bricksmith.portal.work import days
+from bricksmith.portal.work.approval import AGENT, COMMAND, text_version
+from bricksmith.portal.work.forms import MAX_KEY, Forms
 from bricksmith.portal.work.health import blocked, epic_health, kind_of, specs_word
 from bricksmith.portal.work.models import Schedule
 from bricksmith.portal.work.refusals import refuse_in_app, refuse_read, refuse_write, writes_off
+from bricksmith.portal.work.source import WorkError, WorkUnknownError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -168,6 +173,7 @@ class Tasks(Panel):
         self._source = source
         self._today = today or days.today
         self._opened: dict[Path, WorkSource] = {}
+        self._forms = Forms()
 
     # -- plumbing -----------------------------------------------------------------------
 
@@ -209,16 +215,20 @@ class Tasks(Panel):
         """Return the store branch's sha, so the read cache refreshes when the store moves."""
         return _store_sha(ctx.project)
 
-    def _rights(self, ctx: PortalContext) -> dict[str, Any]:
+    def _rights(self, ctx: PortalContext, spec_id: str = "<id>") -> dict[str, Any]:
+        """Return what the caller may write; where an agent runs the portal, how a person approves ``spec_id``."""
         from bricksmith.portal.work.gitstore import GitStoreSource  # noqa: PLC0415 - loaded where used
 
         fallback = isinstance(self.work(ctx), GitStoreSource)
         off = writes_off(ctx)
         writable = not off and not ctx.extras.get("read_only") and not fallback and ctx.role != "viewer"
         store = "store branch (read-only)" if fallback else "quenching launcher"
+        approver = writable and ctx.role in (None, "approver")
+        agent = approver and bool(self.work(ctx).agent_run())
         return {
             "writable": writable,
-            "can_approve": writable and ctx.role in (None, "approver"),
+            "can_approve": approver and not agent,
+            **({"approve_how": AGENT, "approve_cli": COMMAND.format(spec=spec_id)} if agent else {}),
             "store": off or store,
             **({"writes_off": off} if off else {}),
         }
@@ -269,9 +279,6 @@ class Tasks(Panel):
                 href=f"#/tasks/spec:{w['spec']}",
                 kind=w["kind"],
                 role="approver" if w["kind"] == "approval" else "viewer",
-                action={"label": "Approve", "write": "approve", "body": {"spec": w["spec"]}}
-                if w["kind"] == "approval" and not writes_off(ctx)
-                else {},
             )
             for w in self._waiting(ctx)
         ]
@@ -371,7 +378,7 @@ class Tasks(Panel):
             "id": summary.id, "title": summary.title, "stage": summary.stage, "phase": summary.phase,
             "complexity": summary.complexity, "assignee": summary.assignee, "claimed": summary.claim,
             "tags": list(summary.tags), "ready": detail.ready, "missing": list(detail.missing),
-            "approved": detail.approved, "waits": waiting, "is_epic": row.is_epic,
+            "approved": detail.approved, "version": text_version(detail), "waits": waiting, "is_epic": row.is_epic,
             "blocked": summary.stage == "blocked" or bool(stuck), "blocked_tasks": stuck,
             "commits_unread": detail.commits_unread, "commit_page": _commit_page(ctx.project),
             "epic": {"id": row.epic, "title": next((s.title for s in everything if s.id == row.epic), "")}
@@ -394,7 +401,7 @@ class Tasks(Panel):
                 "pr": _http(pr.get("url")), "pr_number": str(pr.get("number") or ""),
             },
             "cli": f"{CQ} show {summary.id} --json",
-            **self._rights(ctx),
+            **self._rights(ctx, summary.id),
         })  # fmt: skip
 
     def epics(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
@@ -497,7 +504,33 @@ class Tasks(Panel):
             "note": Action(self.note),
             "approve": Action(self.approve, role="approver"),
         }
-        return {name: Action(_local_only(action.run), action.role) for name, action in actions.items()}
+        return {name: Action(_local_only(self._once(name, a.run)), a.role) for name, a in actions.items()}
+
+    def _once(self, name: str, run: Run) -> Run:
+        """Return ``run`` made to write once for each ``form_key``: the same key again gets the first answer."""
+
+        def keyed(ctx: PortalContext, body: Mapping[str, Any]) -> Any:  # noqa: ANN401 - the panel's JSON
+            key = body.get("form_key")
+            if key is None:
+                return run(ctx, body)
+            if not isinstance(key, str) or not 0 < len(key) <= MAX_KEY:
+                raise Refused(422, f"form_key is a text of 1 to {MAX_KEY} characters")
+
+            def write() -> Any:  # noqa: ANN401 - the panel's JSON
+                try:
+                    return run(ctx, body)
+                except Refused as refused:
+                    if isinstance(refused.__cause__, WorkUnknownError):
+                        raise refused.__cause__ from None
+                    raise
+
+            sent = {k: v for k, v in body.items() if k != "form_key"}
+            try:
+                return self._forms.once((ctx.project, ctx.identity, name, key), sent, write)
+            except WorkError as error:
+                refuse_write(error)
+
+        return keyed
 
     def _writable(self, ctx: PortalContext) -> WorkSource:
         rights = self._rights(ctx)
@@ -524,9 +557,10 @@ class Tasks(Panel):
     def capture(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
         """Create a spec holding only its title and problem."""
         work = self._writable(ctx)
-        title, problem = _text(body, "title", MAX_TITLE), _text(body, "problem", MAX_TEXT)
+        title = _text(body, "title", MAX_TITLE)
+        _text(body, "problem", MAX_TEXT)
         try:
-            done = work.capture(" ".join(title.split()), problem)
+            done = work.capture(" ".join(title.split()), str(body["problem"]))  # an indented first line is code
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
             refuse_write(error)
         return {"ok": done.ok, "spec": done.spec_id}
@@ -542,11 +576,11 @@ class Tasks(Panel):
         return {"ok": done.ok, "spec": done.spec_id}
 
     def approve(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
-        """Stamp the human approval of ``spec`` (the store refuses one that is not ready)."""
+        """Stamp the human approval of ``spec`` over the text of ``version``, the one its page showed."""
         work = self._writable(ctx)
         spec_id = _spec_ref(body.get("spec"), "spec")
         try:
-            done = work.approve(spec_id)
+            done = work.approve(spec_id, body.get("version"))
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
             refuse_write(error)
         return {"ok": done.ok, "spec": done.spec_id}

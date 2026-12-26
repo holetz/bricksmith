@@ -69,6 +69,8 @@ class FakeWork:
         self.calls: list[tuple[str, Any]] = []
         self.next_id = 17
         self.fail_with: Exception | None = None
+        self.agent: bool | None = None
+        self.approved_text: object = None
 
     def specs(self) -> list[SpecSummary]:
         return list(self.rows)
@@ -145,8 +147,12 @@ class FakeWork:
         self.rows.append(SpecSummary(spec_id, title, stage="captured"))
         return WriteResult(ok=True, spec_id=spec_id)
 
-    def approve(self, spec_id: str) -> WriteResult:
+    def agent_run(self) -> bool | None:
+        return self.agent
+
+    def approve(self, spec_id: str, version: object = None) -> WriteResult:
         self._write("approve", spec_id)
+        self.approved_text = version
         self.rows = [replace(s, stage="approved", records=(*s.records, "spec:approved")) if s.id == spec_id else s
                      for s in self.rows]  # fmt: skip
         return WriteResult(ok=True, spec_id=spec_id)
@@ -336,10 +342,7 @@ def test_decide_summary_and_inbox_list_what_waits_for_a_person(tmp_path: Path, p
         ("approval-12", "#/tasks/spec:12", "approval"), ("decision-14", "#/tasks/spec:14", "decision"),
     ]  # fmt: skip
     assert inbox[0].title == "#12 Spec view: ready and not approved"
-    assert (inbox[0].role, dict(inbox[0].action)) == (
-        "approver",
-        {"label": "Approve", "write": "approve", "body": {"spec": "12"}},
-    )
+    assert (inbox[0].role, dict(inbox[0].action)) == ("approver", {})  # Home shows no text, so it opens the spec
     assert (inbox[1].role, dict(inbox[1].action)) == ("viewer", {})
 
 

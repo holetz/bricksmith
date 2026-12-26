@@ -161,7 +161,10 @@ def test_the_local_portal_keeps_its_offers(tmp_path: Path) -> None:
     board = client.get("/api/panels/tasks/board", headers=headers).json()
     assert board["writable"]
     assert "writes_off" not in board
-    assert any(item["action"] for item in client.get("/api/inbox", headers=headers).json()["items"])
+    spec = client.get("/api/panels/tasks/spec?id=12", headers=headers).json()
+    assert (spec["can_approve"], sorted(spec["version"])) == (True, ["sections", "title"])
+    items = client.get("/api/inbox", headers=headers).json()["items"]  # Home shows no text: its item opens the spec
+    assert [(i["href"], i["action"]) for i in items if i["kind"] == "approval"] == [("#/tasks/spec:12", {})]
 
 
 def _triage(decision: str) -> dict[str, str]:
