@@ -160,13 +160,19 @@ def check(
 
 
 def others(
-    stored: Iterable[Mapping[str, Any]], mine: Mapping[str, Any], seen: Mapping[str, Any] | None, entity: str
+    stored: Iterable[Mapping[str, Any]],
+    mine: Mapping[str, Any],
+    seen: Mapping[str, Any] | None,
+    entity: str,
+    there: Iterable[Mapping[str, Any]] = (),
 ) -> dict[str, Any] | None:
     """Return the decisions on the alert of ``mine`` that its check did not see, or ``None`` when there is none.
 
     ``stored`` is read after ``mine`` was appended and ``seen`` is the latest decision the check read. Two processes can
     both pass the check before either appends; each one appends first and reads after, so at least the later of the two
-    finds the other's row. Every row from the time of ``seen`` on is looked at, because the latest can be ``mine``.
+    finds the other's row. Every row from the time of ``seen`` on is looked at, because the latest can be ``mine``. A
+    row of ``there``, the history read when the write was checked, that the fold ranks before ``seen`` was stored before
+    this write was made: it is not one of them.
     ``counts`` is the decision the next run folds, by the rule of the fold (:func:`latest_actions`: the time, then the
     id), and ``yours`` says whether it is ``mine``.
     """
@@ -174,6 +180,8 @@ def others(
     rows = [r for r in stored if str(r.get("alert_id") or "") == alert_id and str(r.get(entity) or "") == name]
     known = {str(r.get("action_id") or "") for r in (mine, seen or {})}
     since = order_key(seen)[:2] if seen else None
+    if seen:
+        known |= {str(r.get("action_id") or "") for r in there if order_key(r) < order_key(seen)}
     found = {
         str(r.get("action_id") or ""): dict(r)
         for r in rows

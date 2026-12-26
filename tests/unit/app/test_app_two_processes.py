@@ -21,6 +21,7 @@ from bricksmith.monitor.actions import latest_actions
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.model.ops import ModelOperations
 from bricksmith.monitor.model.tables import SCHEMAS as MODEL_SCHEMAS
+from bricksmith.monitor.operations import SERIES_LIMIT
 from bricksmith.monitor.stability.ops import Operations
 from bricksmith.monitor.stability.tables import SCHEMAS
 
@@ -134,6 +135,40 @@ def test_a_row_of_the_second_the_check_saw_is_told_too(shared: Store) -> None:
         reply = decide(process(shared, "2026-02-01T12:00:05+00:00"), ANA, "analysis", alert, seen=seen)
         (told,) = reply.json()["others"]
         assert ([d["author"] for d in told["decisions"]], told["yours"]) == ([second], True)
+
+
+@pytest.mark.parametrize("kind", ["stability", "model"])
+def test_an_old_decision_of_the_second_that_lost_is_no_news_and_a_new_rival_is_told_alone(
+    shared: Store, kind: str
+) -> None:
+    alerts = ("beds-1", "beds-2")
+    shared.before_insert = lambda: decide(process(shared), BO, "analysis", *alerts, kind=kind)
+    decide(process(shared), ANA, "analysis", *alerts, kind=kind)  # both pass the check in one second
+    table = "stability_actions" if kind == "stability" else "model_monitoring_actions"
+    held = latest_actions(shared.rows(table), "beds", "dataset" if kind == "stability" else "model")
+    later = "2026-05-01T12:00:00+00:00"
+    seen = held["beds-1"]["action_id"]
+    reply = decide(process(shared, later), "cy@garden.example", "analysis", "beds-1", seen=seen, kind=kind).json()
+    assert reply["actions"]
+    assert "others" not in reply
+
+    rival, seen2 = process(shared, "2026-05-01T12:00:01+00:00"), held["beds-2"]["action_id"]
+    shared.before_insert = lambda: decide(rival, "di@garden.example", "analysis", "beds-2", seen=seen2, kind=kind)
+    reply = decide(process(shared, later), "eve@garden.example", "analysis", "beds-2", seen=seen2, kind=kind).json()
+    (told,) = reply["others"]
+    assert [d["author"] for d in told["decisions"]] == ["di@garden.example"]
+
+
+def test_a_history_that_cannot_be_read_at_the_check_writes_nothing(shared: Store) -> None:
+    seen = decide(process(shared), ANA, "analysis").json()["actions"][0]["action_id"]
+    shared.refuse = lambda statement: f"LIMIT {SERIES_LIMIT + 1}" in statement
+    reply = decide(process(shared), BO, "analysis", seen=seen)
+    assert reply.status_code == 400
+    assert (
+        "nothing was written, the history of decisions could not be read: the statement failed" in reply.json()["error"]
+    )
+    assert SECRET not in reply.text
+    assert len(shared.rows()) == 1
 
 
 def test_of_two_real_threads_in_two_apps_at_least_one_is_told_every_time(shared: Store) -> None:
