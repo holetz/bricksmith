@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from bricksmith._http import OPENER, REDIRECT_CODES, redirect_note
+from bricksmith._jsonl import new_line
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -47,7 +48,7 @@ class FileAdapter:
         with self._lock:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             with self._path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(payload, sort_keys=True) + "\n")
+                handle.write(new_line(self._path) + json.dumps(payload, sort_keys=True) + "\n")
 
 
 class WebhookAdapter:

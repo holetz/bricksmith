@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from bricksmith._jsonl import new_line
 from bricksmith.errors import ValidationError
 
 if TYPE_CHECKING:
@@ -89,6 +90,6 @@ class Triage:
         if fresh:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8", newline="\n") as handle:
-                for entry in fresh.values():
-                    handle.write(json.dumps(entry.to_dict(), sort_keys=True, ensure_ascii=False) + "\n")
+                lines = [json.dumps(e.to_dict(), sort_keys=True, ensure_ascii=False) + "\n" for e in fresh.values()]
+                handle.write(new_line(self.path) + "".join(lines))
         return len(fresh)

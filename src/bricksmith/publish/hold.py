@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+from bricksmith._jsonl import new_line
 from bricksmith.errors import AuthorizationError, PlanError
 from bricksmith.publish.plan import Destination
 
@@ -263,4 +264,4 @@ class FileNotifier:
     def send(self, notice: Notice) -> None:
         """Append the notice."""
         with self.path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(notice.to_dict(), sort_keys=True) + "\n")
+            handle.write(new_line(self.path) + json.dumps(notice.to_dict(), sort_keys=True) + "\n")

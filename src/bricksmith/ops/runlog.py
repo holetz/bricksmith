@@ -32,6 +32,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+from bricksmith._jsonl import new_line
 from bricksmith.errors import ConfigError
 from bricksmith.ops.events import (
     LAUNCHER_CYCLE,
@@ -117,7 +118,7 @@ class RunLogSink:
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8") as stream:
-                stream.write(line)
+                stream.write(new_line(self.path) + line)
             if self.delta is not None:
                 self.delta.write(event)
 
