@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import ConfigError
+from bricksmith.quality.days import day_of
+from bricksmith.quality.days import today as local_today
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -46,15 +48,18 @@ def _fail(message: str) -> ConfigError:
 
 
 def _day(value: object) -> dt.date | None:
-    """Return ``value`` as a date (a date, a datetime or an ISO string), or ``None`` when it is not one."""
+    """Return ``value`` as a date (a date, a datetime or an ISO string), or ``None`` when it is not one.
+
+    An instant with an offset is the local day it falls on.
+    """
     if isinstance(value, dt.datetime):
-        return value.date()
+        return day_of(value)
     if isinstance(value, dt.date):
         return value
     if not isinstance(value, str):
         return None
     try:
-        return dt.datetime.fromisoformat(value).date()
+        return day_of(dt.datetime.fromisoformat(value))
     except ValueError:
         return None
 
@@ -284,7 +289,7 @@ def record_revision(  # noqa: PLR0913 - the ledger, the row's fields and the pre
 
     A ledger that exists but is not a JSON list is refused rather than overwritten.
     """
-    row = Revision(table.strip(), period.strip(), float(value), at or dt.datetime.now(dt.UTC).date(), version)
+    row = Revision(table.strip(), period.strip(), float(value), at or local_today(), version)
     if _revision(row.to_dict()) is None:
         raise ConfigError(f"a revision needs a table, a period and a finite value, got {row.to_dict()!r}")
     if apply:
@@ -330,9 +335,9 @@ class DeliveryState:
 
 
 def _when(stamp: float) -> dt.date | None:
-    """Return the UTC date of an epoch ``stamp``, or ``None`` when it is not a representable time."""
+    """Return the local day of an epoch ``stamp``, or ``None`` when it is not a representable time."""
     try:
-        return dt.datetime.fromtimestamp(stamp, dt.UTC).date()
+        return dt.datetime.fromtimestamp(stamp, dt.UTC).astimezone().date()
     except (OverflowError, OSError, ValueError):
         return None
 
@@ -352,7 +357,7 @@ def deliveries(
     """
     from bricksmith.runner.milestones import resolve  # noqa: PLC0415 - the runner package is heavy; load where used
 
-    day = today or dt.datetime.now(dt.UTC).date()
+    day = today or local_today()
     by_period: dict[str, list[MilestoneEntry]] = {}
     for entry in entries:
         by_period.setdefault(entry.period, []).append(entry)  # a declaration with no time is folded, never dated
