@@ -40,8 +40,9 @@ extra panel. The board read the 37 open specs of this repository and the extra p
 - **The portal keeps running as a Databricks App.** The owner needs it. bricksmith stays the host there: it resolves the
   caller and the role, as [0027](0027-monitoring-app-authorization-and-lakebase-route.md) says, and gives them to the core
   on each request. The Databricks panels work as they do locally.
-- **The work screens are read-only in the App.** The author of a write, the push of the store and access control are not
-  designed for a remote person. Docker is out of scope.
+- **People approve and rank specs from the App, as themselves.** The owner needs it. A write there carries the caller as
+  its author, is denied unless the caller's role allows it, and is confirmed only after the store branch was pushed. Until
+  that path exists the work screens are read-only in the App. Docker is out of scope.
 
 ## Alternatives considered
 
@@ -64,8 +65,10 @@ extra panel. The board read the 37 open specs of this repository and the extra p
 - The App needs what it does not have today: a bundle function that declares it, quenching in its source, and a source
   for the specs, because a bundle uploads the files git tracks and not the store branch. The old shell is not deleted
   before the App works on the new core.
-- Open until the migration is developed: where the App reads the specs from, and where the assistant drawer, the desktop
-  handshake and the operator and approver roles live.
+- The App holds a credential that can push the store branch, and an approved spec may be built by an agent. So the
+  credential is limited to that branch, and only the `approver` role approves.
+- Whether an App can use git at all was not checked when this was decided; spec 699 proves it before the App is designed.
+- Open until the migration is developed: where the assistant drawer and the desktop handshake live.
 - Independently of all this, the Tasks panel becomes read-only in the Databricks App mode
   ([spec 696](https://github.com/holetz/bricksmith/blob/quenching/specs/696.md)): reading the code shows that a write
   there does not name the caller to the store and is not pushed.
