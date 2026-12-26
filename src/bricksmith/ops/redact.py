@@ -21,9 +21,9 @@ _ORDINARY_STR = (
     r"|ICT(?:LY|NESS|ER|EST)?)(?![A-Za-z])))"
 )
 _SENSITIVE_KEY = re.compile(
-    r"pass|pwd|secret|token|api[ _-]?key|credential|authorization|auth|private[ _-]?key|cookie|dsn"
-    r"|(?:access|account|encryption|signing)[._ -]?key"
-    rf"|conn(?:ection)?[._ -]?(?:string|str{_ORDINARY_STR}(?-i:(?![a-z]))|strs(?-i:(?![a-z])))"
+    r"pass|pwd|secret|token|api(?:[_-]| {1,2})?key|credential|authorization|auth|private(?:[_-]| {1,2})?key|cookie|dsn"
+    r"|(?:access|account|encryption|signing)(?:[._-]| {1,2})?key"
+    rf"|conn(?:ection)?(?:[._-]| {{1,2}})?(?:string|str{_ORDINARY_STR}(?-i:(?![a-z]))|strs(?-i:(?![a-z])))"
     # "sas" only as a word of its own (snake, kebab or camel), never inside one such as "disaster"
     r"|(?-i:(?<![A-Za-z])[Ss][Aa][Ss](?![a-z])|(?<=[a-z])S(?:as|AS)(?![a-z]))",
     re.IGNORECASE,
@@ -65,16 +65,17 @@ _KEYWORD = (
     rf"|{_CONNECTION_WORD}|{_SAS_WORD})(?-i:(?![a-z]))"
 )
 _SEP = r"[ \t]*(?:=>|:=|==|=|:)[ \t]*"
+_INDEX = r"(?:\[\d{1,4}\])?"  # ``access_keys[0]``
 _HEADER = re.compile(
     rf"(?P<qk>\\?[\"'`])(?=[\w .-]{{0,64}}?{_KEYWORD})[\w .-]{{1,64}}(?P=qk){_SEP}"
-    rf"|(?<![\w.-])(?=[\w.-]*?{_KEYWORD})[\w.-]+[\"'`]?{_SEP}",
+    rf"|(?<![\w.-])(?=[\w.-]*?{_KEYWORD})[\w.-]+{_INDEX}[\"'`]?{_SEP}",
     re.IGNORECASE,
 )
 # The plural and the two-word spellings, masked in a second sweep over the already masked text: in one sweep a new
 # name could take the next name as its value (``access key: password: x``) and leave the real secret visible.
 _SPACED_WORD = (
-    rf"(?:{_WORD_START}(?:(?:api|private|access|account|encryption|signing) keys?|secrets? keys?)"
-    rf"|conn(?:ection)? {_STR_WORD})(?-i:(?![a-z]))"
+    rf"(?:{_WORD_START}(?:(?:api|private|access|account|encryption|signing) {{1,2}}keys?|secrets? {{1,2}}keys?)"
+    rf"|conn(?:ection)? {{1,2}}{_STR_WORD})(?-i:(?![a-z]))"
 )
 _PLURAL_WORD = (
     rf"{_WORD_START}(?:(?:api|private)[_-]?|(?:access|account|encryption|signing)[._-]?|(?:secrets?|token)[_-]?)"
@@ -83,11 +84,11 @@ _PLURAL_WORD = (
 _MORE_WORD = rf"(?:{_PLURAL_WORD}|{_SPACED_WORD})"
 _MORE_HEADER = re.compile(
     rf"(?P<qk>\\?[\"'`])(?=[\w .-]{{0,64}}?{_MORE_WORD})[\w .-]{{1,64}}(?P=qk){_SEP}"
-    rf"|(?<![\w.-])(?=[\w.-]*?{_PLURAL_WORD})[\w.-]+[\"'`]?{_SEP}"
-    rf"|(?<![\w.-])[\w.-]*?{_SPACED_WORD}[\w.-]*[\"'`]?{_SEP}",
+    rf"|(?<![\w.-])(?=[\w.-]*?{_PLURAL_WORD})[\w.-]+{_INDEX}[\"'`]?{_SEP}"
+    rf"|(?<![\w.-])[\w.-]*?{_SPACED_WORD}[\w.-]*{_INDEX}[\"'`]?{_SEP}",
     re.IGNORECASE,
 )
-_MORE_CONNECTION = re.compile(rf"conn(?:ection)?[._ -]?{_STR_WORD}", re.IGNORECASE)
+_MORE_CONNECTION = re.compile(rf"conn(?:ection)?(?:[._-]| {{1,2}})?{_STR_WORD}", re.IGNORECASE)
 _BLOCK = re.compile(r"[|>](?:[1-9][+-]?|[+-][1-9]?)?[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)")
 _PREFIX = re.compile(r"[bBrRuUfF]{1,2}(?=[\"'`])")
 _UNQUOTED = re.compile(r"[^\s,;'\"&)]+")
@@ -113,6 +114,26 @@ _URL_TOKEN = re.compile(
     r"(?<=://)(?<!(?i:abfs)://)(?<!(?i:abfss)://)(?<!(?i:wasb)://)(?<!(?i:wasbs)://)"
     r"(?![a-z]{1,4}@)[^/\s:?#;,\"'`<>\\]+(?=@)"
 )
+# A key given to a flag with a space (``--access-keys <value>``). A plain word after it, a placeholder or a variable
+# is help text, not a key.
+_KEY_FLAG = re.compile(
+    r"(?i)(--(?:[a-z0-9]+[_-])*?(?:access|account|encryption|signing|api|private|secret)[_-]?keys?[ \t]+)"
+    r"(?-i:(?!-|=|:|<|\$[\w{(]|[A-Za-z][a-z]*[.,:;!?)]?(?:\s|$)))"
+    r"(\"[^\"\r\n]*\"|'[^'\r\n]*'|[^\s,;'\"&)]+)"
+)
+# The next line of a connection text written under its name: a first setting that ends in ";".
+_NEXT_LINE = re.compile(r"(\r?\n[ \t]*)[\"'`]?[A-Za-z][\w .]{0,39}=[^;\r\n]*;[^\r\n]*")
+_GLUE = re.compile(r"[;,&]+")
+# ``=`` with nothing but ``=`` behind it is the padding of a key, not the start of a setting.
+_EQUALS = r"=(?!=*(?:[\s;,&\"']|$))"
+_NEXT_SETTING = re.compile(rf"[\w.-]+[ \t]*(?:{_EQUALS}|:(?!//))")
+_NEXT_IN_LINE = re.compile(rf"[;,&][ \t]*(?=[\w.-]+[ \t]*(?:{_EQUALS}|:))")
+_NOT_A_VALUE = re.compile(r"[=:\[\]{}]|Row\(")  # a later part with one of these is not more of the same value
+_ENV_HEAD = re.compile(r"[ \t]*(?:export[ \t]+)?")
+_ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]*=")
+# Where a part of an address after ``;`` or ``#`` names a secret. Bounded, so that a long text stays linear.
+_ADDRESS = re.compile(r"(?<![\w+.-])[A-Za-z][\w+.-]{0,30}:/[^\s\"'`<>\\]*")
+_PART = re.compile(r"(?<=[;#&])([\w.-]{1,64})=(?!<redacted>)([^;&#]+)")
 _BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}")
 
 
@@ -261,6 +282,47 @@ def _ordinary(header: str) -> bool:
     return bool(_CONNECTION.search(header)) and not _SENSITIVE_KEY.search(header)
 
 
+def _starts_setting(text: str, at: int) -> bool:
+    """Whether another setting starts at ``at``, under a plain name or under one of the secret names."""
+    return any(header.match(text, at) for header in (_NEXT_SETTING, _HEADER, _MORE_HEADER))
+
+
+def _value_end(text: str, header_start: int, header: str, end: int) -> int:
+    """Return where the value of an ordinary secret name ends, when it goes on past ``;``, ``,`` or ``&``.
+
+    ``MY_TOKEN=ab;cd`` is one value. It stops before another setting (``a=1;token=x;b=2``), and the query of an address
+    keeps its parameters. An environment line (``NAME=value`` at the start, capitals) holds its spaces too.
+    """
+    if header_start > 0 and text[header_start - 1] in "?&":
+        return end
+    line_start = text.rfind("\n", 0, header_start) + 1
+    if _ENV_NAME.fullmatch(header) and _ENV_HEAD.fullmatch(text, line_start, header_start):
+        line_end = _first_line_end(text, end)
+        setting = _NEXT_IN_LINE.search(text, end, line_end)
+        return setting.start() if setting else len(text[:line_end].rstrip())
+    while glue := _GLUE.match(text, end):
+        value = _UNQUOTED.match(text, glue.end())
+        if value is None or _NOT_A_VALUE.search(value.group().rstrip("=")) or _starts_setting(text, glue.end()):
+            break
+        end = value.end()
+    return end
+
+
+def _mask_parts(match: re.Match[str]) -> str:
+    """Mask ``name=value`` after ``;`` or ``#`` in an address when the name is a secret's (or ``sig``)."""
+    address = match.group()
+    start = min((i for i in (address.find(";"), address.find("#")) if i >= 0), default=-1)
+    if start < 0:
+        return address
+
+    def part(found: re.Match[str]) -> str:
+        name = found.group(1).lower()
+        secret = name == "sig" or (sensitive_key(name) and not (name.startswith("author") and "authoriz" not in name))
+        return f"{found.group(1)}={REDACTED}" if secret else found.group()
+
+    return address[:start] + _PART.sub(part, address[start:])
+
+
 def _mask_assignments(text: str, header: re.Pattern[str] = _HEADER, connection: re.Pattern[str] = _CONNECTION) -> str:
     """Mask the value of every sensitive-looking ``key SEP value`` in one left-to-right sweep."""
     out: list[str] = []
@@ -278,7 +340,11 @@ def _mask_assignments(text: str, header: re.Pattern[str] = _HEADER, connection: 
             replacement = quoted
         elif connection.search(match.group()):  # its parts are split by ";": the whole line is the value
             end = _REST_OF_LINE.match(text, i).end()  # pyright: ignore[reportOptionalMemberAccess] - matches empty
-            replacement = (REDACTED, end) if end > i else None
+            if end > i:
+                replacement = (REDACTED, end)
+            else:
+                below = _NEXT_LINE.match(text, i)
+                replacement = (below.group(1) + REDACTED, below.end()) if below else None
         elif _after_semicolon(text, match.start()):
             bare = _SEMICOLON_VALUE.match(text, i)
             replacement = (REDACTED, bare.end()) if bare else None
@@ -287,7 +353,7 @@ def _mask_assignments(text: str, header: re.Pattern[str] = _HEADER, connection: 
             replacement = (REDACTED, closed if closed >= 0 else _unclosed_end(text, i, match.start()))
         else:
             bare = _UNQUOTED.match(text, i)
-            replacement = (REDACTED, bare.end()) if bare else None
+            replacement = (REDACTED, _value_end(text, match.start(), match.group(), bare.end())) if bare else None
         if replacement is None:
             continue
         out += (text[pos:i], replacement[0])
@@ -356,6 +422,8 @@ def redact_text(text: str, secrets: Iterable[str] = (), limit: int = MAX_TEXT) -
         out = pattern.sub(replacement, out)
     out = _URL_TOKEN.sub(REDACTED, out)  # after ``Row(...)``, whose closing parenthesis a userinfo could hold
     out = _mask_assignments(out, _MORE_HEADER, _MORE_CONNECTION)
+    out = _ADDRESS.sub(_mask_parts, out)
+    out = _KEY_FLAG.sub(rf"\1{REDACTED}", out)  # last: the word after a flag may be the name of the next setting
     if cut or len(out) > limit:
         out = out[: max(limit - 1, 0)] + "…"
     return out
