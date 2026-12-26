@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from bricksmith.clients import import_extra
 from bricksmith.errors import MissingExtraError, ValidationError
 from bricksmith.ops.redact import redact_text, sensitive_key
+from bricksmith.portal.shown import clean
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -335,7 +336,7 @@ class JobsSource:
             "state": run_state(run),
             "life_cycle": _word(getattr(state, "life_cycle_state", None)),
             "result": _word(getattr(state, "result_state", None)),
-            "message": str(getattr(state, "state_message", "") or ""),
+            "message": clean(str(getattr(state, "state_message", "") or "")),
             "started": _when(getattr(run, "start_time", None)),
             "ended": _when(getattr(run, "end_time", None)),
             "trigger": _word(getattr(run, "trigger", None)).lower(),

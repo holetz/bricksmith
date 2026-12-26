@@ -47,6 +47,7 @@ from bricksmith.portal.registry import Registry, Unavailable
 from bricksmith.portal.session import LocalSession, Session
 from bricksmith.portal.shown import clean
 from bricksmith.portal.summaries import Summaries
+from bricksmith.sdk_log import mask_sdk_log
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -335,6 +336,7 @@ def create_portal(  # noqa: PLR0913 - one keyword per setting of the portal
     if session is None and not on_behalf_of:
         msg = "a local portal needs a session; a Databricks App portal sets on_behalf_of"
         raise ValueError(msg)
+    mask_sdk_log()
     portal = Portal(
         registry, project=project, config=config, on_behalf_of=on_behalf_of, access=access, read_only=read_only,
         cache=cache,

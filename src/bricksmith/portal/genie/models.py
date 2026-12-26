@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from bricksmith.portal.shown import clean
+
 #: The stored feedback words; anything else is ``none``.
 RATINGS = ("positive", "negative", "none")
 
@@ -108,7 +110,7 @@ class Message:
             answer,
             sql,
             _text(pick(raw, "status", default="")),
-            _text(pick(error, "error", "message", default=error) if error is not None else ""),
+            clean(_text(pick(error, "error", "message", default=error) if error is not None else "")),
             rating,
             _text(pick(raw, "created_timestamp", "created_at", default="")),
         )
