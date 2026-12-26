@@ -27,7 +27,7 @@ from bricksmith.portal.session import Session, link
 from bricksmith.runner import InMemoryTableIO
 from bricksmith.runner.execute import run_plan
 from tests.fixtures.local_server import Served
-from tests.fixtures.portal_browser import Page, new_context
+from tests.fixtures.portal_browser import Page, fail_until_asked, new_context
 from tests.unit.portal.test_portal_costs import DAILY, FakeSql
 from tests.unit.portal.test_portal_jobsource import NOW, NS, job, run
 from tests.unit.portal.test_portal_jobsource import Jobs as FakeJobs
@@ -541,13 +541,15 @@ def test_a_refresh_that_fails_says_the_figures_are_old(page: Page, route: str, r
     page.sign_in(route)
     table = page.page.locator("[data-test=jobs-table], [data-test=tasks]")
     expect(table).to_be_visible()
-    page.page.route(f"**/api/panels/{read}", lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    release = fail_until_asked(
+        page.page, f"**/api/panels/{read}", lambda r: r.fulfill(status=503, json={"error": "source down"})
+    )
     page.page.click("[data-test=refresh]")
     behind = page.page.locator("[data-test=behind]")
     expect(behind).to_contain_text("may be out of date")
     expect(table).to_be_visible()
     page.shot(f"behind-{read.replace('/', '-')}")
-    page.page.unroute(f"**/api/panels/{read}")
+    release()
     behind.locator("button").click()
     expect(behind).to_have_count(0)
 
@@ -1069,10 +1071,10 @@ def test_a_press_whose_run_read_fails_leaves_no_lookup_to_the_periodic_refresh(
     expect(behind).to_have_count(0)
     expect(path).to_contain_text("the periodic refresh does not look for the plan of a run")
     assert asked == []
-    page.page.route("**/api/panels/runs/run?*", lost)
+    release = fail_until_asked(page.page, "**/api/panels/runs/run?*", lost)
     page.page.click("[data-test=refresh]")
     expect(behind).to_be_visible()
-    page.page.unroute("**/api/panels/runs/run?*")
+    release()
     behind.locator("button").click()  # the notice's own button is a person asking too
     expect(path).to_have_text(f"◆ Critical path: {SOAK} → {WEIGH}")
 
