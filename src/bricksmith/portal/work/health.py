@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -57,20 +57,22 @@ def span(node: ScheduleNode) -> Span | None:
 def blocked(member: EpicMember) -> bool:
     """Tell whether a member is stuck: a blocked task of its own, or a member it waits on.
 
-    A dropped member is out of the work and one not known is not judged, so neither is stuck.
+    A dropped member is out of the work, one not known is not judged and an unmerged one is delivered and waits only
+    for its pull request, so none of them is stuck.
     """
-    if member.status == "dropped" or member.status in NOT_KNOWN:
+    if member.status in ("dropped", "unmerged", *NOT_KNOWN):
         return False
     return "blocked" in (member.stage, member.status) or bool(member.waiting_on)
 
 
 def kind_of(member: EpicMember) -> str:
-    """Return ``dropped`` or one of ``KINDS``: a member counts once, done before blocked before in progress.
+    """Return ``dropped``, ``unmerged`` or one of ``KINDS``: a member counts once, done before blocked before building.
 
     The launcher sends ``done``, ``dropped`` (archived without delivery), ``blocked``, ``waiting``, ``in-progress``,
-    ``ready``, ``not-ready``, ``unmerged`` (delivered, its PR not merged: still open) and the ``NOT_KNOWN`` ones.
+    ``ready``, ``not-ready``, ``unmerged`` (delivered, its PR not merged: neither done nor not started) and the
+    ``NOT_KNOWN`` ones.
     """
-    if member.status in ("done", "dropped"):
+    if member.status in ("done", "dropped", "unmerged"):
         return str(member.status)
     if member.status in NOT_KNOWN:
         return "unread"
@@ -79,14 +81,23 @@ def kind_of(member: EpicMember) -> str:
     return "building" if member.stage in BUILDING else "open"
 
 
-def counts_of(members: Sequence[EpicMember]) -> dict[str, int]:
-    """Return how many members are of each kind, and in all; the dropped ones are counted apart, outside ``total``."""
+def counts_of(members: Sequence[EpicMember]) -> dict[str, Any]:
+    """Return how many members are of each kind, and in all; the dropped ones are counted apart, outside ``total``.
+
+    ``unmerged`` is there only when there is one. ``unchecked`` counts the members whose blocked tasks were not read,
+    and ``unsure`` says how many of them are among the building and the open ones: they may be blocked instead.
+    """
     kinds = [kind_of(m) for m in members]
     dropped = kinds.count("dropped")
     pairs = zip(members, kinds, strict=True)
-    unchecked = sum(1 for m, kind in pairs if m.tasks_unread and kind in ("open", "building"))
-    found = {**{k: kinds.count(k) for k in KINDS}, "total": len(members) - dropped, "dropped": dropped}
-    return {**found, "unchecked": unchecked} if unchecked else found
+    missed = [kind for m, kind in pairs if m.tasks_unread and kind in ("open", "building", "unmerged")]
+    found: dict[str, Any] = {**{k: kinds.count(k) for k in KINDS}, "total": len(members) - dropped, "dropped": dropped}
+    if unmerged := kinds.count("unmerged"):
+        found["unmerged"] = unmerged
+    if missed:
+        unsure = {k: missed.count(k) for k in ("building", "open")}
+        found |= {"unchecked": len(missed), "unsure": unsure}
+    return found
 
 
 def specs_word(n: int) -> str:
@@ -147,17 +158,18 @@ def _lateness(dates: Dates, today: str) -> str:
     return ""
 
 
-def past_target(counts: Mapping[str, int], dates: Dates, today: date) -> bool:
+def past_target(counts: Mapping[str, Any], dates: Dates, today: date) -> bool:
     """Tell whether an epic is past its target, whatever its word: it ends after it, or is unfinished past it."""
     finished = bool(counts["total"]) and counts["done"] == counts["total"]
     return bool(_overrun(dates)) or bool(dates.target and dates.target < today.isoformat() and not finished)
 
 
-def health(counts: Mapping[str, int], slipping: Sequence[int], dates: Dates, today: date) -> dict[str, str]:
+def health(counts: Mapping[str, Any], slipping: Sequence[int], dates: Dates, today: date) -> dict[str, str]:
     """Return an epic's state in one word, its tone and the reason; ``slipping`` holds each spec's days."""
     total, stuck, unread = counts["total"], counts["blocked"], counts.get("unread", 0)
     late = _lateness(dates, today.isoformat())
     floor = "at least " if unread or counts.get("unchecked") else ""  # a member not read may be blocked too
+    slips_floor = "at least " if unread else ""  # its slip is not known; unread tasks change no date
     if not total:
         none = "every spec it lists was dropped" if counts.get("dropped") else "it lists no specs"
         key, tone, label, reasons = "empty", "neutral", "No specs", [none, late]
@@ -167,7 +179,7 @@ def health(counts: Mapping[str, int], slipping: Sequence[int], dates: Dates, tod
     elif slipping:
         key, tone, label = "slipping", "critical", "Slipping"
         reasons = [
-            f"{specs_word(len(slipping))} slipping, up to {max(slipping)} days",
+            f"{slips_floor}{specs_word(len(slipping))} slipping, up to {max(slipping)} days",
             f"{floor}{stuck} blocked" if stuck else "",
             late,
         ]

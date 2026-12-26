@@ -544,7 +544,8 @@ def test_a_blocked_count_in_the_reason_is_a_floor_when_a_member_was_not_read(
     counts |= {"unchecked": unchecked} if unchecked else {}
     dates = Dates("2026-01-05", "2026-03-01")
     assert health(counts, [], dates, TODAY)["reason"] == f"{floor}1 of 4 specs blocked"
-    assert health(counts, [3], dates, TODAY)["reason"] == f"1 spec slipping, up to 3 days; {floor}1 blocked"
+    slipping = "at least " if unread else ""  # unread tasks change no date
+    assert health(counts, [3], dates, TODAY)["reason"] == f"{slipping}1 spec slipping, up to 3 days; {floor}1 blocked"
 
 
 def test_the_epic_verdict_decides_a_bar_before_the_archive_does(portal_portfolio_ctx: PortalContext) -> None:
@@ -564,6 +565,60 @@ def test_the_epic_verdict_decides_a_bar_before_the_archive_does(portal_portfolio
             return replace(found, members=members)
 
     data = panel_over(Archived(nodes=nodes)).gantt(portal_portfolio_ctx, {})
-    assert {b["id"]: b["state"] for b in data["bars"]} == {"11": "open", "12": "dropped", "13": "done", "14": "done"}
+    assert {b["id"]: b["state"] for b in data["bars"]} == {
+        "11": "unmerged",
+        "12": "dropped",
+        "13": "done",
+        "14": "done",
+    }
     (group,) = data["groups"]
-    assert (group["counts"]["done"], group["counts"]["open"], group["counts"]["dropped"]) == (1, 1, 1)
+    assert (group["counts"]["done"], group["counts"]["unmerged"], group["counts"]["dropped"]) == (1, 1, 1)
+
+
+def test_a_slipping_count_is_a_floor_when_a_spec_was_not_read() -> None:
+    counts = {"done": 0, "building": 1, "open": 1, "blocked": 1, "unread": 1, "total": 4, "dropped": 0}
+    reason = health(counts, [3], Dates("2026-01-05", "2026-03-01"), TODAY)["reason"]
+    assert reason.startswith("at least 1 spec slipping, up to 3 days; ")
+
+
+def test_an_unmerged_member_has_its_own_word_on_its_bar_and_in_the_counts(
+    portal_portfolio_ctx: PortalContext,
+) -> None:
+    nodes = (ScheduleNode("11", start="2026-01-05", end="2026-01-20", phase="archive", title="Board"),)
+
+    class Waiting(FakeWork):
+        def epic(self, spec_id: str) -> Epic:
+            found = super().epic(spec_id)
+            member = EpicMember("S1", "Board", spec="11", group=1, status="unmerged", stage="archive",
+                                waiting_on=("S0",))  # fmt: skip
+            return replace(found, members=(member,))
+
+    panel = panel_over(Waiting(nodes=nodes))
+    data = panel.gantt(portal_portfolio_ctx, {})
+    assert [b["state"] for b in data["bars"]] == ["unmerged"]
+    row = panel.portfolio(portal_portfolio_ctx, {})["rows"][0]
+    for counts in (data["groups"][0]["counts"], row["counts"], row["waves"][0]):
+        assert (counts["unmerged"], counts["done"], counts["open"], counts["blocked"]) == (1, 0, 0, 0)
+    assert row["mix"] == {"not merged": 1}
+    assert row["at_risk"] == []
+    assert row["next"] is None  # it still waits for S0
+
+
+def test_a_gantt_whose_only_gap_is_an_unmerged_member_s_tasks_is_partial(portal_portfolio_ctx: PortalContext) -> None:
+    class Gap(FakeWork):
+        reason = ""
+
+        def epic(self, spec_id: str) -> Epic:
+            found = super().epic(spec_id)
+            member = EpicMember(
+                "S4", "Shipped", spec="14", status="unmerged", stage="archive", tasks_unread=self.reason
+            )
+            return replace(found, members=(member,))
+
+    nodes = (ScheduleNode("14", start="2026-01-05", end="2026-01-20", phase="archive", title="Done thing"),)
+    work = Gap(nodes=nodes)
+    assert not isinstance(panel_over(work).gantt(portal_portfolio_ctx, {"epic": "10"}), Partial)
+    work.reason = "work-timeout: launcher exceeded 30s"
+    gantt = panel_over(work).gantt(portal_portfolio_ctx, {"epic": "10"})
+    assert isinstance(gantt, Partial)  # asked again, not kept as whole
+    assert gantt["tasks_unread"] == work.reason

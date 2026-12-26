@@ -3,7 +3,7 @@ type: how-to
 title: "Project portal"
 description: "How to serve the project portal locally or as a Databricks App, read its one-line desktop handshake, configure it from bricksmith.toml and add a panel of your own."
 resource: "src/bricksmith/portal/**"
-timestamp: "2026-12-24T22:40:00-03:00"
+timestamp: "2026-12-26T09:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -150,11 +150,14 @@ deliveries that carry a creation day; below 5 of them there is no median. The tw
 (`cq specs activity --since <instant> --kind archive` and `cq specs list --phase all --full`). A cut activity read, or an
 archived spec whose outcome cannot be read, makes the count a floor (*at least*).
 
-A count of done or blocked specs is written *at least* while a spec that could change it was not read (its state, or for
-*blocked* its tasks, or the epic itself); where none was found among those read, a dash or *not known* takes its place.
-This holds on Portfolio, the Gantt and the epic page. On the Gantt, the bar of a spec that an epic lists takes that
-epic's verdict, so an archived spec whose pull request is not merged is not *Done*; a spec that no epic lists is *Done*
-once archived.
+A count of specs (done, blocked, slipping, in progress, not started or ready to start) is written *at least* while a
+spec that could change it was not read (its state, its tasks where they could move it, or the epic itself); where none
+was found among those read, a dash or *not known* takes its place. This holds on Portfolio, the Gantt and the epic page,
+and in the label a screen reader reads on each bar. The share of done specs on the Gantt is then rounded down. *Ready to
+start* is the work source's figure; where it counts more specs than the page can tell are ready, the page counts the
+specs itself, *at least*. On the Gantt, the bar of a spec that an epic lists takes that epic's verdict: an archived spec
+whose pull request is not merged reads **Not merged**, on its bar and in the counts, and is neither done nor blocked.
+A spec that no epic lists is *Done* once archived. A wave with no specs reads *no specs*.
 
 A row shows the team, owner and target quarter that the epic has, and nothing where it has none. Its next step is the
 first open spec of the epic that waits for nothing. The team and owner filters appear when at least two values exist,

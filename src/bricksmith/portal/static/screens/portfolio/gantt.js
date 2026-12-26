@@ -12,8 +12,8 @@ const PER_DAY = { week: 7, month: 3 };
 const SIZE = { head: 54, epic: 44, spec: 38, tall: 52, pad: 8 }; // portfolio.css draws the name column with the same heights
 const UNDATED = 60; // the specs without a date listed at once; the rest unfold
 const ONE_LINE = 24; // the longest status that fits one line of the narrowest name column
-const STATES = { done: "Done", building: "In progress", open: "Not started", blocked: "Blocked", dropped: "Dropped", unread: "Not read" };
-const ASIDE = ["dropped", "unread"];  // in the legend only when a bar is one
+const STATES = { done: "Done", building: "In progress", open: "Not started", blocked: "Blocked", unmerged: "Not merged", dropped: "Dropped", unread: "Not read" };
+const ASIDE = ["unmerged", "dropped", "unread"];  // in the legend only when a bar is one
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const parse = (iso) => Date.parse(iso + "T00:00:00Z");
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -104,7 +104,8 @@ function EpicBar({ row, x, chart }) {
   const c = group.counts;
   const share = c && c.total ? c.done / c.total : 0;
   // with a spec not read the share is a floor, and a floor of none is not said
-  const percent = c && c.total ? atLeast(Math.round(share * 100), c.unread) : null;
+  // a floor is rounded down: it never says more than was read, nor 100% with a spec not read
+  const percent = c && c.total ? atLeast((c.unread ? Math.floor : Math.round)((c.done * 100) / c.total), c.unread) : null;
   const words = percent === null ? "" : `${percent}% done`;
   const x1 = span ? x(parse(span.start)) : 0;
   const w = span ? Math.max(6, x(parse(span.end) + DAY) - x1) : 0;
@@ -189,12 +190,14 @@ const names = (list, why) => (list.length
 function Figures({ data }) {
   const late = data.bars.filter((b) => b.slip_days && !["done", "dropped"].includes(b.state));
   const blocked = data.bars.filter((b) => b.state === "blocked");
+  // the slip of a spec not read is not known, so the count of those that slip is a floor
+  const unseen = data.groups.some((g) => g.counts.unread) || data.bars.some((b) => b.state === "unread") ? "a spec was not read" : "";
   // what a spec of an unread epic or a spec not read waits on is not known, nor which spec of unread tasks is blocked
   const counts = data.groups.map((g) => g.counts);
   const why = [data.unreadable.length ? "an epic could not be read" : "", counts.some((c) => c.unread) ? "a spec was not read" : "",
     data.tasks_unread || counts.some((c) => c.unchecked) ? "tasks were not all read" : ""].filter(Boolean).join(" and ");
   return html`<${KpiRow} data-test="gantt-figures">
-    <${Kpi} label="Slipping specs on the calendar" value=${late.length} tone=${late.length ? "critical" : undefined} text=${names(late)} />
+    <${Kpi} label="Slipping specs on the calendar" value=${atLeast(late.length, unseen) ?? "—"} tone=${late.length ? "critical" : undefined} text=${names(late, unseen && `not known while ${unseen}`)} />
     <${Kpi} label="Blocked specs on the calendar" value=${atLeast(blocked.length, why) ?? "—"} tone=${blocked.length ? "critical" : undefined} text=${names(blocked, why && `not known while ${why}`)} />
     <${Kpi} label="Open specs without dates" value=${data.undated.length} text="listed below, not on the calendar" /><//>`;
 }

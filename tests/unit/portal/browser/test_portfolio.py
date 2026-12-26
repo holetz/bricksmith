@@ -79,7 +79,7 @@ def test_the_portfolio_counts_specs_and_a_row_opens_its_waves_and_risk(page: Pag
     page.page.wait_for_selector("[data-test=portfolio-view] [data-epic='10']")
     figures = page.page.locator("[data-test=pf-figures]")
     expect(figures).to_contain_text("1 of 4", use_inner_text=True)
-    expect(figures).to_contain_text("1 blocked · 1 slipping", use_inner_text=True)
+    expect(figures).to_contain_text("1 blocked · at least 1 slipping", use_inner_text=True)
     row = page.page.locator("[data-epic='10']")
     expect(row.locator("[data-test=epic-progress]")).to_have_text("1/4 done · 1 blocked", use_inner_text=True)
     expect(row.locator("[data-test=epic-health]")).to_have_attribute("data-health", "slipping")
@@ -616,7 +616,7 @@ def test_a_floor_of_no_done_spec_is_a_dash_and_never_zero(portfolio_over: Callab
     page.sign_in("#/portfolio")
     figures = page.page.locator("[data-test=pf-figures]")
     expect(figures.locator(".kpi", has_text="Specs done").locator(".kpi-value")).to_have_text("—")
-    expect(page.page.locator("[data-test=epic-progress]")).to_contain_text("—/4 done", use_inner_text=True)
+    expect(page.page.locator("[data-test=epic-progress]")).to_contain_text("done: not known, of 4", use_inner_text=True)
     page.shot("portfolio-floor-none-done")
     _themes(page)
     page.page.goto(f"{page.portal.url}/#/portfolio/gantt")
@@ -628,4 +628,64 @@ def test_a_floor_of_no_done_spec_is_a_dash_and_never_zero(portfolio_over: Callab
     )
     assert cut == []
     page.shot("gantt-floor-none-done")
+    assert page.console == []
+
+
+class Thirds(FakeWork):
+    """One epic of three: two done and the third as ``third``."""
+
+    def __init__(self, third: str, nodes: tuple[ScheduleNode, ...] = NODES) -> None:
+        super().__init__(nodes=nodes)
+        self.third = third
+
+    def epics(self) -> list[SpecSummary]:
+        return [s for s in super().epics() if s.id == "10"]
+
+    def epic(self, spec_id: str) -> Epic:
+        found = super().epic(spec_id)
+        first, second, third, _ = found.members
+        members = (
+            replace(first, status="done", waiting_on=()),
+            replace(second, status="done", stage="archive", waiting_on=()),
+            replace(third, status=self.third, stage="archive", waiting_on=()),
+        )
+        return replace(found, members=members)
+
+
+def test_a_share_with_a_spec_not_read_is_rounded_down(portfolio_over: Callable[..., Page]) -> None:
+    page = portfolio_over(Thirds("unverified"), date(2026, 1, 15))
+    page.sign_in("#/portfolio/gantt")
+    expect(page.page.locator("[data-group-bar='10']")).to_contain_text("at least 66% done")
+    bar = page.page.locator("[data-test=gantt-figures] .kpi", has_text="Slipping specs")
+    expect(bar).to_contain_text("not known while a spec was not read")  # none is known to slip, not "0"
+    _themes(page)
+    page.shot("gantt-share-rounded-down")
+    assert page.console == []
+
+
+def test_an_unmerged_spec_says_not_merged_on_its_bar_and_in_the_counts(portfolio_over: Callable[..., Page]) -> None:
+    page = portfolio_over(Thirds("unmerged"), date(2026, 1, 15))
+    page.sign_in("#/portfolio")
+    row = page.page.locator("[data-epic='10']")
+    expect(row.locator("[data-test=epic-progress]")).to_contain_text("2/3 done · 1 not merged", use_inner_text=True)
+    expect(row.locator(".segbar")).to_have_attribute("aria-label", "2 done, 1 not merged")
+    expect(page.page.locator(".pf-legend")).to_contain_text("Specs not merged")
+    row.locator("button[aria-expanded]").click()
+    expect(row.locator("[data-test=stage-mix]")).to_contain_text("not merged 1")
+    _themes(page)
+    page.shot("portfolio-not-merged")
+    page.page.goto(f"{page.portal.url}/#/portfolio/gantt")
+    bar = page.page.locator("[data-bar='13']")
+    expect(bar).to_have_attribute("data-state", "unmerged")
+    expect(bar).to_contain_text("Not merged")
+    _themes(page)
+    page.shot("gantt-not-merged")
+    assert page.console == []
+
+
+def test_the_bar_label_of_a_row_says_the_floor_its_text_says(portfolio_over: Callable[..., Page]) -> None:
+    page = portfolio_over(Partly(unread=False, unchecked=True), date(2026, 1, 15))
+    page.sign_in("#/portfolio")
+    bar = page.page.locator("[data-epic='10'] .segbar")
+    expect(bar).to_have_attribute("aria-label", re.compile(r"at least 1 blocked"))
     assert page.console == []

@@ -772,3 +772,72 @@ def test_the_epic_counts_of_done_and_blocked_are_floors_when_a_spec_was_not_read
     expect(page.page.locator(".page-head, main").first).to_contain_text("at least 1 of")
     page.shot(f"tasks-epic-floor-{int(unread)}{int(unchecked)}")
     assert page.console == []
+
+
+def test_an_empty_wave_says_no_specs_and_is_not_done(page: Page) -> None:
+    work = _work(page)
+    real = work.epic
+
+    def empty(ref: str) -> Any:  # noqa: ANN401 - the fake's epic
+        found = real(ref)
+        return replace(found, groups=(*found.groups, "Later"))
+
+    work.epic = empty  # type: ignore[method-assign]
+    page.sign_in("#/tasks/epic%3A10")
+    wave = page.page.locator("tbody[data-wave='3'] tr.wave")
+    expect(wave).to_contain_text("no specs", use_inner_text=True)
+    expect(wave).not_to_contain_text("all done")
+    expect(wave).not_to_contain_text("0 of 0")
+    expect(wave.locator(".segbar")).to_have_attribute("aria-label", "no specs")
+    expect(page.page.locator("[data-test=progress]")).to_contain_text("0 of 3")
+    page.shot("tasks-epic-empty-wave")
+    assert page.console == []
+
+
+@pytest.mark.parametrize("case", ["unread", "unchecked", "none-ready", "unmerged"])
+def test_the_epic_says_what_it_does_not_know_of_the_other_counts(page: Page, case: str) -> None:
+    work = _work(page)
+    real = work.epic
+    reason = "work-timeout: launcher exceeded 30s"
+
+    def other(ref: str) -> Any:  # noqa: ANN401 - the fake's epic
+        found = real(ref)
+        first, second, third = found.members[:3]
+        first = replace(first, group=1, status="open", stage="executing", waiting_on=())
+        second = replace(second, group=1, status="open", stage="ready", waiting_on=())
+        third = replace(third, group=1, status="open", stage="ready", waiting_on=(), after=())
+        if case == "unread":
+            second, third = replace(second, status="dropped"), replace(third, status="unverified")
+        elif case == "unchecked":
+            third = replace(third, tasks_unread=reason)
+        elif case == "none-ready":
+            first, second, third = (replace(m, tasks_unread=reason) for m in (first, second, third))
+        else:
+            third = replace(third, status="unmerged", stage="archive")
+        return replace(found, members=(first, second, third), progress=replace(found.progress, ready=3))
+
+    work.epic = other  # type: ignore[method-assign]
+    page.sign_in("#/tasks/epic%3A10")
+    wave = page.page.locator("tbody[data-wave='1'] tr.wave")
+    waves = page.page.locator("[data-test=progress] .kpi", has_text="Waves done")
+    words = {
+        "unread": (["at least 1 building", "1 not read", "1 dropped"], "at least 1 ready to start"),
+        "unchecked": (["1 building", "at least 1 not started", "tasks of 1 not read"], "at least 2 ready to start"),
+        "none-ready": (["building: not known", "not started: not known"], "ready to start: not known"),
+        "unmerged": (["1 building", "1 not started", "1 not merged"], "at least 2 ready to start"),
+    }
+    said, ready = words[case]
+    for text in said:
+        expect(wave).to_contain_text(text)
+    expect(waves).to_contain_text(ready)
+    label = wave.locator(".segbar")
+    for text in said:
+        if "tasks of" not in text and "dropped" not in text:
+            expect(label).to_have_attribute("aria-label", re.compile(re.escape(text)))
+    if case == "unmerged":
+        expect(page.page.locator("[data-test=members] tr.member [data-test=member-state]").nth(2)).to_have_text(
+            "Not merged"
+        )
+        expect(page.page.locator("[data-test=epic-graph]")).to_contain_text("not merged")
+    page.shot(f"tasks-epic-counts-{case}")
+    assert page.console == []

@@ -283,12 +283,13 @@ export function Progress({ done, total, tone = "accent", label = "Progress", uni
 }
 
 // A bar of proportional parts: [[tone, count, word]]. The words and counts are its name, so colour never stands alone.
-export function SegBar({ parts, height = 8 }) {
+// A part is [tone, count, word, said]: ``said`` replaces the count and word of the label where the screen says more.
+export function SegBar({ parts, height = 8, empty = "nothing yet" }) {
   const shown = parts.filter(([, n]) => n > 0);
   const total = shown.reduce((sum, [, n]) => sum + n, 0);
   let x = 0;
   return html`<svg class="segbar" role="img" width="100%" height=${height}
-      aria-label=${shown.map(([tone, n, word]) => `${n} ${word || tone}`).join(", ") || "nothing yet"}>
+      aria-label=${parts.map(([tone, n, word, said]) => said ?? (n > 0 ? `${n} ${word || tone}` : "")).filter(Boolean).join(", ") || empty}>
     ${shown.map(([tone, n]) => { const at = x; x += (n / total) * 100; return html`<rect class=${"fill-" + tone} x=${at + "%"} width=${(n / total) * 100 + "%"} height=${height} />`; })}</svg>`;
 }
 
@@ -525,6 +526,12 @@ export function Unread({ items, what = "source", retry }) {
 export function atLeast(n, partial) {
   if (!partial) return n;
   return n ? `at least ${n}` : null;
+}
+
+// The words of a count in a bar's label: a floor says so, and a floor of none is not known.
+export function said(n, partial, word) {
+  if (!partial) return undefined;
+  return n ? `at least ${n} ${word}` : `${word}: not known`;
 }
 
 const LATE = "the last read failed";
