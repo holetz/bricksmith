@@ -117,8 +117,8 @@ Writes go through the store's own CLI verbs, and the store accepts or refuses th
 - **Approve**: available on a ready spec, and needs the `approver` role.
 
 Rank, new task and note need `operator`. Under `--read-only`, for a viewer, over the store branch or
-[as a Databricks App](#run-it-as-a-databricks-app), the write controls are hidden and the server refuses the writes. Writes stay pending in the store exactly as the CLI leaves them; the
-portal never pushes them.
+[as a Databricks App](#run-it-as-a-databricks-app), the write controls are hidden and the server refuses the writes.
+Writes stay pending in the store exactly as the CLI leaves them; the portal never pushes them.
 
 ## See the portfolio and the Gantt
 

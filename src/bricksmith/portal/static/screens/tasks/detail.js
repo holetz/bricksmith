@@ -264,7 +264,7 @@ function Decision({ spec: s, approve, note }) {
       actions=${html`${s.can_approve ? html`<button type="button" class="btn primary" data-test="approve" onClick=${approve}>Approve</button>` : null}${noteButton}`} />`;
   }
   if (asksDecision(s)) {
-    return html`<${DecisionStrip} data-test="decision-strip" title="How should this spec go on?" 
+    return html`<${DecisionStrip} data-test="decision-strip" title="How should this spec go on?"
       text=${[capital(s.waits.reason) + ".", s.writes_off && capital(s.writes_off)].filter(Boolean).join(" ")} actions=${noteButton} />`;
   }
   return null;
