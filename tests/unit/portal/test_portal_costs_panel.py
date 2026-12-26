@@ -200,6 +200,7 @@ def test_a_money_limit_with_nothing_priced_is_not_measured(  # noqa: PLR0913, PL
     _budget(portal_costs_panel_project, body)
     summary = portal_costs_panel_panel.summary(_ctx(portal_costs_panel_project))
     assert (summary.state, text in summary.text) == (state, True), summary.text
+    assert summary.partial == ("cost" in body)
     if "cost" in body:
         assert "within budget" not in summary.text.replace("DBU within budget", "")
 
@@ -241,10 +242,37 @@ def test_without_a_job_the_summary_says_nothing_was_read(
     monkeypatch.setattr(Jobs, "list", lambda *_a, **_k: [])
     _budget(portal_costs_panel_project, "max_monthly_cost = 30")
     summary = portal_costs_panel_panel.summary(_ctx(portal_costs_panel_project))
-    assert (summary.state, summary.text) == (
+    assert (summary.state, summary.text, summary.partial) == (
         "ok",
         "no job of this project was found, so no spend or budget was read",
+        True,
     )
+    (portal_costs_panel_project / "bricksmith.toml").unlink()
+    assert not portal_costs_panel_panel.summary(_ctx(portal_costs_panel_project)).partial
+
+
+@pytest.mark.parametrize("body", ["", "max_monthly_cost = 10000", "max_monthly_dbus = 10000"])
+@pytest.mark.parametrize("count", [2, 51], ids=["whole", "capped"])
+def test_the_summary_is_partial_only_while_a_declared_budget_cannot_be_measured(
+    portal_costs_panel_project: Path, count: int, body: str
+) -> None:
+    if body:
+        _budget(portal_costs_panel_project, body)
+    summary = _many(count, FakeSql(DAILY, FAILED)).summary(_ctx(portal_costs_panel_project))
+    assert summary.partial == bool(body and count > 50)
+
+
+@pytest.mark.parametrize("body", ["", "max_monthly_cost = 30", "max_monthly_cost = 30\nmax_monthly_dbus = 40"])
+def test_the_panel_list_carries_the_floor_of_an_unmeasured_budget(
+    portal_costs_panel_panel: Costs, portal_costs_panel_sql: FakeSql, portal_costs_panel_project: Path, body: str
+) -> None:
+    portal_costs_panel_sql.daily, portal_costs_panel_sql.failed = UNPRICED, []
+    if body:
+        _budget(portal_costs_panel_project, body)
+    registry = Registry([portal_costs_panel_panel])
+    aggregate = registry.aggregate(_ctx(portal_costs_panel_project))
+    (row,) = [r for r in aggregate["panels"] if r["id"] == "costs"]
+    assert (row["partial"], row["unread"], row["waiting"]) == (bool(body), False, int("dbus" in body))
 
 
 def test_a_forecast_over_the_limit_is_attention_before_the_month_is_over(

@@ -12,7 +12,7 @@ instead of keeping the warehouse busy.
 A read costs warehouse time, so an overview is kept for :data:`CACHE_SECONDS` per profile, warehouse, project and
 window: the tray's polling and the screen share it, and the screen's refresh button reads past it (``?fresh=1``). The
 summary is ``attention`` while month-to-date is over a declared budget or its forecast exceeds one (one inbox item),
-else ``ok``.
+else ``ok``. It is ``partial`` while a declared budget cannot be measured.
 """
 
 from __future__ import annotations
@@ -177,15 +177,19 @@ class Costs(Panel):
         """``attention`` while the month is over a declared budget or forecast to exceed it.
 
         Else ``unknown`` while a declared budget cannot be read as within its limit, because jobs or money are left
-        out or nothing has a price, and ``ok`` otherwise. A total that leaves something out says ``at least``.
+        out or nothing has a price, and ``ok`` otherwise. A total that leaves something out says ``at least``. While a
+        declared budget cannot be measured, what waits is a floor (``partial``).
         """
         found = self.overview(ctx)
         if not found["jobs"]:
-            return Summary("ok", 0, "no job of this project was found, so no spend or budget was read", self.source)
+            limits = load_ops_config(ctx.project).budgets
+            declared = limits.max_monthly_dbus is not None or limits.max_monthly_cost is not None
+            text = "no job of this project was found, so no spend or budget was read"
+            return Summary("ok", 0, text, self.source, partial=declared)
         budget = found["budget"]
-        spent = _spent(found)
+        spent, partial = _spent(found), _unmeasured(found)
         if budget["state"] in ("over", "forecast"):
-            return Summary("attention", 1, f"{budget['alerts'][0]} ({spent})", self.source)
+            return Summary("attention", 1, f"{budget['alerts'][0]} ({spent})", self.source, partial=partial)
         if "cost" in budget["limits"] and not found["money_measured"]:
             state, declared = "unknown", _unmeasured_money(found)
         elif budget["state"] == "partial":
@@ -194,7 +198,8 @@ class Costs(Panel):
         else:
             state, declared = "ok", "within budget" if budget["state"] == "ok" else "no budget declared"
         wasted = _failed_runs(found)
-        return Summary(state, 0, f"{spent} in the last {found['days']} days, {declared}{wasted}", self.source)
+        text = f"{spent} in the last {found['days']} days, {declared}{wasted}"
+        return Summary(state, 0, text, self.source, partial=partial)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         """One item while the budget is over or forecast to be."""
@@ -228,6 +233,14 @@ def _amount(cost: float, price: str, currencies: list[str], currency: str, *, fl
     if price == "none":
         return f"priced in {', '.join(currencies)}" if currencies else "no list price"
     return f"{_floor(floor or price == 'part')}{cost:,.2f} {currency}"
+
+
+def _unmeasured(found: Mapping[str, Any]) -> bool:
+    """Tell whether a declared limit cannot be measured: only part of its spend is known, or none of it is priced."""
+    limits = found["budget"]["limits"]
+    return any(limit["state"] == "partial" for limit in limits.values()) or (
+        "cost" in limits and not found["money_measured"]
+    )
 
 
 def _unmeasured_money(found: Mapping[str, Any]) -> str:
