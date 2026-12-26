@@ -306,13 +306,17 @@ class FakeSettings(SettingsOperations):
 
     def in_force(self, monitor: str, entity: str, on: str) -> SeriesRead:
         """Return the rows in effect, cut where ``since`` says."""
-        return SeriesRead(super().in_force(monitor, entity, on).points, self.since)
+        return self._started(super().in_force(monitor, entity, on))
 
     def open_proposals(
         self, monitor: str | None = None, entity: str | None = None, *, change_id: str | None = None
     ) -> SeriesRead:
         """Return the open proposals, cut where ``since`` says."""
-        return SeriesRead(super().open_proposals(monitor, entity, change_id=change_id).points, self.since)
+        return self._started(super().open_proposals(monitor, entity, change_id=change_id))
+
+    def _started(self, read: SeriesRead) -> SeriesRead:
+        """Return ``read`` cut where a test says, else as the real bound left it."""
+        return SeriesRead(read.points, self.since) if self.since else read
 
 
 class Harness(Served):

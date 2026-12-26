@@ -56,11 +56,36 @@ export const FIELDS = {
 
 export const KEYED = { rule: "rule id", limits: "metric" };
 
+// The keys of a value the form shows no field for: a proposal keeps them from the value in effect.
+const SCALE = ["kind", "center", "reference"];
+const HIDDEN = {
+  rule: [...SCALE.map((k) => "limits." + k), "dataset", "segment", "valid_from", "valid_to", "version",
+    "informational_segments", "controlled_segments"],
+  limits: SCALE,
+  notify: ["on", "min_severity", "digest", "top", "remind_after", "material_change"],
+};
+
+const paths = (value, prefix = "") => value && typeof value === "object" && !Array.isArray(value)
+  ? Object.entries(value).flatMap(([k, v]) => paths(v, prefix ? prefix + "." + k : k)) : [prefix];
+
+// The hidden keys that `body` would take away from the value in effect: the ones `held` has, or with `held` undefined
+// (the value in effect is not known) every one it may have. A removal takes the whole value, so it names none.
+export function goneKeys(kind, body, held) {
+  if (body === null || body === undefined) return [];
+  const kept = new Set(paths(body));
+  const had = held === undefined ? null : new Set(paths(held));
+  return (HIDDEN[kind] || []).filter((k) => !kept.has(k) && (!had || had.has(k)));
+}
+
 const text = (v) => (v === undefined || v === null ? "" : String(v));
+
+// Whether a notify value sends anything: a mapping does unless its list of transitions is empty.
+const notifies = (body) => (typeof body === "object" ? !(Array.isArray(body.on) && !body.on.length) : body !== false);
 
 // The field values of a stored body.
 export function valuesOf(kind, body) {
-  if (body === null || typeof body !== "object") return kind === "notify" && typeof body === "boolean" ? { enabled: String(body) } : {};
+  if (kind === "notify" && body !== null && body !== undefined) return { enabled: String(notifies(body)) };
+  if (body === null || typeof body !== "object") return {};
   if (kind === "rule") {
     const lim = body.limits || {};
     return { metric: text(body.metric), column: text(body.column), green: text(lim.green), red: text(lim.red), direction: text(lim.direction) };
@@ -96,7 +121,10 @@ export function bodyOf(kind, key, values, base) {
     return body;
   }
   if (kind === "owner") return given({ ...old, owner: values.owner, domain: values.domain, criticality: values.criticality });
-  if (kind === "notify") return typeof old === "object" && values.enabled === "" ? old : values.enabled !== "false";
+  if (kind === "notify") {
+    const wanted = values.enabled !== "false";
+    return base && typeof base === "object" && notifies(base) === wanted ? base : wanted;
+  }
   return old;
 }
 
@@ -107,6 +135,10 @@ export function fieldOf(kind, message) {
   const found = names.find((n) => new RegExp("\\b" + n.replace("_", "[_ ]") + "\\b").test(words));
   if (found) return found;
   return KEYED[kind] && /\b(id|key)\b/.test(words) ? "key" : "body";
+}
+
+export function Keys({ names }) {
+  return names.map((name, i) => html`${i ? ", " : ""}<code>${name}</code>`);
 }
 
 function Input({ spec, value, onChange, error, empty }) {
@@ -124,8 +156,8 @@ function Input({ spec, value, onChange, error, empty }) {
 }
 
 // The form: `state` is `{ kind, key, edits, advanced, raw }`; `current` the row in effect for the kind and key;
-// `cut` says that older changes were not read.
-export function EditorFields({ kinds, state, change, current, cut, keys, errors, values }) {
+// `cut` says that older changes were not read; `gone` the hidden keys this form would drop when that hides the value.
+export function EditorFields({ kinds, state, change, current, cut, gone, keys, errors, values }) {
   const fields = FIELDS[state.kind] || [];
   const keyed = KEYED[state.kind];
   return html`
@@ -140,6 +172,9 @@ export function EditorFields({ kinds, state, change, current, cut, keys, errors,
     <p class="current" data-test="editor-current">${current
       ? html`In effect: <code>${JSON.stringify(current.body)}</code> from ${show("effective_from", current.effective_from)}`
       : cut ? `Nothing in effect was found for this value${AMONG_READ}.` : "Nothing in effect for this value: the defaults apply."}</p>
+    ${!current && cut && (!keyed || state.key.trim()) ? html`<p class="hint" data-test="editor-unknown">The value in effect is not known, so
+      this form does not start from it: what you leave empty is left out of the proposal.${gone.length ? html` If that value has any of
+      these keys, the proposal drops them unless you write them in Advanced (JSON): <${Keys} names=${gone} />.` : ""}</p>` : null}
     <button type="button" class="btn" aria-pressed=${state.advanced} data-test="editor-advanced"
       onClick=${() => change({ advanced: !state.advanced })}>Advanced (JSON)</button>
     ${state.advanced

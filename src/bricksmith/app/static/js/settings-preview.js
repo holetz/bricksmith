@@ -6,7 +6,7 @@ import { scaled } from "./readings.js";
 import { ChartFrame } from "./charts/core.js";
 import { columnsFor, seriesOption, seriesRows, SERIES_COLUMNS } from "./charts/series-chart.js";
 import { label } from "./format.js";
-import { AMONG_READ, Compare, Direction } from "./settings-form.js";
+import { AMONG_READ, Compare, Direction, Keys, goneKeys } from "./settings-form.js";
 
 const show = (v) => (v === null || v === undefined ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v));
 const where = (a) => [a.column, a.metric, a.segment].filter(Boolean).join(" · ") || "all";
@@ -48,6 +48,7 @@ export function Preview({ assessed, kind, setting, body, series, theme }) {
   const changed = preview.changed ?? changes.length;
   // The settings were cut and the value in effect was not among them: no sentence may take it for a default or an equal.
   const lost = Boolean(assessed.settings_cut) && !assessed.current;
+  const gone = goneKeys(kind, body, lost ? undefined : assessed.current ? assessed.current.body : null);
   const covered = lost && kind === "rule"; // the replay matched the results by the proposed rule alone
   const note = !preview.supported ? preview.note : covered && body === null
     ? `What the removal would do to the colours and the alerts is not known: no rule in effect was found${AMONG_READ}.` : "";
@@ -59,6 +60,9 @@ export function Preview({ assessed, kind, setting, body, series, theme }) {
       <tbody>${assessed.diff.map((d) => html`<tr><td>${d.field}</td><td>${show(d.before)}</td><td>${show(d.after)}</td></tr>`)}</tbody></table></div>` : html`<p class="hint">${lost
         ? `Nothing in effect was found${AMONG_READ}, so the difference is not known.` : "No difference from the value in effect."}</p>`}
     <${SettingsCut} cut=${assessed.settings_cut} />
+    ${gone.length ? html`<p class="hint" data-test="preview-gone">${lost
+      ? "The value in effect is not known. If it has any of these keys, this change drops them: "
+      : "This change drops these keys of the value in effect, which the form does not show: "}<${Keys} names=${gone} />.</p>` : null}
     ${note ? html`<p class="hint" data-test="preview-note">${note}</p>` : html`
       <${CutNote} cut=${assessed.cut} />
       ${covered ? html`<p class="hint" data-test="preview-only-covered">Only the results the proposed rule covers were replayed: no rule in effect was found${AMONG_READ}.</p>` : null}
