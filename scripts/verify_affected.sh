@@ -11,7 +11,7 @@ BASE="${BRICKSMITH_VERIFY_BASE:-origin/main}"
 
 # The most test files one run takes, a browser test file (a "browser" folder) counted as BROWSER_FILE_WEIGHT of them.
 # An agent's command is stopped at 600 s, so the tests have to end in under 8 minutes (480 s). Measured on this
-# machine: the 12 slowest browser files of 36 took under 480 s, and 177 other files took 528 s under load, 3 s each.
+# machine: the 12 slowest browser files of 36 took 472 s, and 177 files (one a browser one) took 528 s under load.
 # So 150 admits at most 12 browser files, or 150 others. See "Measured" in docs/project/worker-gate.md before raising.
 MAX_TEST_FILES=150
 BROWSER_FILE_WEIGHT=12

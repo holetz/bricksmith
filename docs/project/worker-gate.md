@@ -54,12 +54,14 @@ fallback rules and the printed reason need.
 The limit comes from two serial runs on the 12-core worker host, neither at rest:
 
 - 94 affected files (the diff of spec 672), load falling from 16 to 5: 2102 tests passed in 712 s. Its 36 browser files
-  took 644 s (about 18 s each), the other 58 took 61 s, and the 10 slowest files took 425 s.
-- 177 affected files, none of them a browser one (the diff of spec 691), load 24 to 28: 5009 tests passed in 528 s,
+  took 644 s (about 18 s each), the other 58 took 61 s, and the 12 slowest browser files took 472 s.
+- 177 affected files, one of them a browser file that took 6 s (the diff of spec 691), load 24 to 28: 5009 tests passed in 528 s,
   about 3 s each.
 
 A limit of 150, a browser file counted as 12, admits at most 12 browser files or 150 others. Lint and types run before
 the tests, inside the same command ceiling.
+
+Measured when the gate was first written, before there was a limit:
 
 - On this spec's own branch (three changed files), `scripts/verify_affected.sh` selected 6 test files, ran 73 tests and took 2m15s wall clock (`/usr/bin/time -v scripts/verify_affected.sh`, exit 0). The full suite takes 8–22 minutes on the same host.
 - The selection depends on the change: a one-line change in `src/bricksmith/tasks/sqltext.py` selects 263 of 564 test files, one in `src/bricksmith/monitor/cli.py` selects 141, and one in `src/bricksmith/runner/milestones.py` selects everything because a test conftest imports it (`bricksmith tasks affected --base origin/main --json`, keys `everything` and `tests`).
