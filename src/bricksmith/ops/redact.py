@@ -788,7 +788,7 @@ def _cookie_spans(text: str) -> list[tuple[int, int, str]]:
 
 
 def _mask_auth_keys(text: str) -> str:
-    """Mask the value of ``authKey``, in any spelling."""
+    """Mask the value of each name that ``_AUTH_HEADER`` finds."""
     return _extend_values(_mask_assignments(text, _AUTH_HEADER, _CONNECTION), _AUTH_HEADER, _CONNECTION)
 
 
@@ -799,9 +799,12 @@ def _last_stage(seen: str, text: str, cut: int) -> tuple[str, int]:
     Following ``cut`` keeps out of sight what lies past the limit, however much shorter the text gets.
     """
     if _AUTH_SIGN.search(text):
-        until = len(_mask_auth_keys(text[:cut]))
+        # A value may close past the cut, and what follows it is not to come into view: only what the text up to the cut
+        # gives on its own stays before the cut.
+        before = _mask_auth_keys(text[:cut])
         text = _mask_auth_keys(text)
-        cut = min(until, len(text))
+        cut = next((i for i, (one, two) in enumerate(zip(before, text, strict=False)) if one != two), len(before))
+        cut = min(cut, len(text))
     text, cut = _hide(text, _key_spans(seen, text), cut)
     text, cut = _hide(text, _rest_spans(seen, text), cut)
     text, cut = _hide(text, _flag_spans(text), cut)

@@ -226,6 +226,21 @@ def test_what_is_past_the_limit_stays_out_of_sight() -> None:
     assert len(redact_text("--token a1 " * 45)) <= 500
 
 
+@pytest.mark.parametrize("name", ["authKey", "cookie"])  # the older rules leave both alone
+@pytest.mark.parametrize(("opener", "closer"), [("[", "]"), ("(", ")"), ("{", "}"), ('"', '"'), ("'", "'")])
+@pytest.mark.parametrize("eol", ["\n", "\r\n", " "])
+def test_a_value_that_closes_past_the_limit_pulls_nothing_into_view(
+    name: str, opener: str, closer: str, eol: str
+) -> None:
+    text = f"{name}={opener}a,{eol}{'x' * 600}{closer} TAIL-9"
+    assert "TAIL-9" in redact_text(text, limit=5000)
+    for limit in (1, 9, 12, 20, 30, 300, 500, 600):
+        out = redact_text(text, limit=limit)
+        assert len(out) <= limit
+        assert "TAIL" not in out
+        assert not out.rstrip("…").endswith(" T")
+
+
 @pytest.mark.parametrize(
     "unit",
     [
