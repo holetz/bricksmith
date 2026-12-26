@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-import time
+import threading
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -26,9 +26,10 @@ from bricksmith.portal.work.cli import QuenchingCliSource
 from tests.unit.portal.test_portal_costs import DAILY, FakeSql
 from tests.unit.portal.test_portal_costs_panel import Jobs
 from tests.unit.portal.test_portal_registry import Point
-from tests.unit.portal.test_portal_summaries import settle
+from tests.unit.portal.test_portal_summaries import HANG, settle
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 TOKEN = "r" * 40
@@ -75,6 +76,27 @@ def _get(client: TestClient, path: str, again: str = "") -> Any:  # noqa: ANN401
     return reply.json()
 
 
+def _refreshes(client: TestClient) -> Callable[[], None]:
+    """Keep each background refresh of a summary from now on; return what waits for every one of them to end.
+
+    With the wait of `_client`, a request answers after its summaries' jobs, so each refresh is spawned by then.
+    """
+    running: list[threading.Thread] = []
+
+    def spawn(job: Callable[[], None]) -> None:
+        running.append(threading.Thread(target=job, daemon=True))
+        running[-1].start()
+
+    cast("Any", client.app).state.portal.summaries.cache._spawn = spawn  # noqa: SLF001
+
+    def ended() -> None:
+        for thread in running:
+            thread.join(HANG)
+            assert not thread.is_alive()
+
+    return ended
+
+
 def test_read_again_bypasses_the_cache_once_and_the_periodic_refresh_does_not(tmp_path: Path) -> None:
     client = _client(tmp_path, Counting())
     rows = "/api/panels/count/rows"
@@ -111,6 +133,7 @@ def test_read_again_goes_past_the_costs_panels_own_cache(tmp_path: Path) -> None
 
 def test_read_again_computes_the_summaries_again(tmp_path: Path) -> None:
     client = _client(tmp_path, Counting())
+    refreshed = _refreshes(client)
 
     def text(again: str = "") -> tuple[str, bool]:
         [panel] = _get(client, "/api/panels", again)["panels"]
@@ -119,9 +142,7 @@ def test_read_again_computes_the_summaries_again(tmp_path: Path) -> None:
     assert text() == ("summary 1", False)
     assert text() == ("summary 1", False)
     assert text("press-1") in {("summary 1", True), ("summary 2", False)}  # the one held, marked, or the new one
-    for _ in range(200):
-        if text() == ("summary 2", False):
-            break
+    refreshed()
     assert text() == ("summary 2", False)
 
 
@@ -176,24 +197,20 @@ def test_read_again_goes_past_the_cache_of_the_spec_launcher(
     monkeypatch.setattr(f"{panel.__module__}._store_sha", lambda _project: "sha")
     source = Launcher(tmp_path)
     client = _client(tmp_path, panel(source))
-    _get(client, path)
-    for _ in range(200):  # the panel list may answer before its summary ends
-        if "rank --json" in source.ran:
-            break
-        time.sleep(0.01)
-    first = len(source.ran)
-    assert first
-    _get(client, path)
-    assert len(source.ran) == first  # the periodic refresh stays on the cache
-    _get(client, path, "press-1")
-    for _ in range(200):
-        if len(source.ran) > first:
-            break
-        time.sleep(0.01)
-    assert len(source.ran) > first
-    after = len(source.ran)
-    _get(client, path, "press-1")
-    assert len(source.ran) == after  # one press, one read
+    refreshed = _refreshes(client)
+
+    def ran(again: str = "") -> list[str]:
+        """What the launcher ran for one request, the summaries' background refresh included."""
+        before = len(source.ran)
+        _get(client, path, again)
+        refreshed()
+        return sorted(source.ran[before:])
+
+    first = ran()
+    assert "rank --json" in first
+    assert ran() == []  # the periodic refresh stays on the cache
+    assert ran("press-1") == first, source.ran  # one whole reading
+    assert ran("press-1") == [], source.ran  # one press, one read
 
 
 class Orchard(Launcher):
