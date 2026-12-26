@@ -18,7 +18,7 @@ from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
 from bricksmith.portal.work import Deliveries, Delivery, Epic, GitStoreSource, ScheduleNode, SpecSummary, WorkError
-from tests.fixtures.portal_browser import Page, new_context
+from tests.fixtures.portal_browser import Page, fail_until_asked, new_context
 from tests.fixtures.portal_clock import BEHIND, clock_at
 from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.harness import TOKEN, Harness
@@ -315,13 +315,15 @@ def test_a_refresh_that_fails_says_that_the_figures_are_old(page: Page, view: st
     page.sign_in(f"#/portfolio{view}")
     expect(page.page.locator("[data-test=pf-source]")).to_be_visible()
     expect(page.page.locator("[data-test=behind]")).to_have_count(0)
-    page.page.route(f"**/api/panels/portfolio/{read}*", lambda r: r.fulfill(status=503, body='{"error": "no answer"}'))
+    release = fail_until_asked(
+        page.page, f"**/api/panels/portfolio/{read}*", lambda r: r.fulfill(status=503, body='{"error": "no answer"}')
+    )
     page.page.click("[data-test=refresh]")
     behind = page.page.locator("[data-test=behind]")
     expect(behind).to_contain_text("may be out of date. no answer")
     expect(page.page.locator("[data-test=pf-source]")).to_be_visible()  # what was read stays
     page.shot(f"{read}-old")
-    page.page.unroute(f"**/api/panels/portfolio/{read}*")
+    release()
     behind.locator("button").click()
     expect(behind).to_have_count(0)
 

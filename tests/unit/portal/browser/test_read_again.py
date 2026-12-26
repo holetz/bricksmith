@@ -15,6 +15,7 @@ from bricksmith.portal.panel import Panel, PortalContext, Summary
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
+from tests.fixtures.portal_browser import fail_until_asked
 from tests.unit.portal.browser.harness import TOKEN, Harness, Point
 
 if TYPE_CHECKING:
@@ -138,11 +139,11 @@ def test_the_button_of_the_notice_reads_the_source_again(page: Page) -> None:
     rows = page.page.locator("[data-test=rows] b")
     expect(rows).to_have_text("1")
     failure = '{"error": "the read failed"}'
-    page.page.route("**/first/rows", lambda route: route.fulfill(status=503, body=failure))
+    release = fail_until_asked(page.page, "**/first/rows", lambda route: route.fulfill(status=503, body=failure))
     page.page.evaluate(PERIODIC)
     behind = page.page.locator("[data-test=behind]")
     expect(behind).to_be_visible()
-    page.page.unroute("**/first/rows")
+    release()
     behind.locator("button").click()
     expect(rows).to_have_text("2")
     expect(behind).to_have_count(0)

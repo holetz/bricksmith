@@ -13,6 +13,7 @@ from bricksmith.portal.panels.genie import Genie
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
+from tests.fixtures.portal_browser import fail_until_asked
 from tests.unit.portal.browser.harness import TOKEN, Harness, Point
 from tests.unit.portal.test_portal_genie import FakeApi, FakeWork
 
@@ -190,13 +191,17 @@ def test_a_failed_or_empty_genie_read_shows_no_count(
     page: Page, view: str, read: str, empty: dict[str, object], text: str
 ) -> None:
     pattern = f"**/api/panels/genie/{read}"
-    page.page.route(pattern, lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    release = fail_until_asked(
+        page.page,
+        pattern,
+        lambda r: r.fulfill(status=503, json={"error": "source down"}),
+        then=lambda r: r.fulfill(json=empty),
+    )
     page.sign_in(view)
     screen = page.page.locator("[data-test=genie]")
     expect(screen.locator("[data-test=error]")).to_contain_text("source down", use_inner_text=True)
     expect(screen.locator("[data-test=figures], [data-test=filter]")).to_have_count(0)
-    page.page.unroute(pattern)
-    page.page.route(pattern, lambda r: r.fulfill(json=empty))
+    release()
     screen.locator("[data-test=error] button").click()
     expect(screen).to_contain_text(text, use_inner_text=True)
     expect(screen.locator("[data-test=figures], [data-test=filter]")).to_have_count(0)
