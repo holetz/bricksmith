@@ -89,6 +89,8 @@ empty message says what the read behind it proved, and no more.
   the command that reads the same source: a command prints it to the one who ran it.
 - A run's own record (its message, its failed views) keeps the text of its error, through `redact_text`: the owner of the
   job reads it to repair the job.
+- A text written by the source and shown on purpose is masked with `redact_text`, whole: a run's state message, the
+  error of a Genie message, the records of the Databricks SDK's logger under a server (`bricksmith.sdk_log`).
 - **A helper shared with a command quotes the error only for the command.** The portal calls `diagnose_run` with
   `quote_errors=False`, so a task output that could not be read is named by the type of the error.
 - A text the package writes itself, such as the field a write got wrong, is shown as it is.

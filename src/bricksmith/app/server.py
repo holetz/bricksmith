@@ -50,6 +50,7 @@ from bricksmith.monitor.actions import RESOLUTIONS, action_row, latest_actions
 from bricksmith.monitor.errors import MonitorError, StatementError
 from bricksmith.monitor.operations import read_failure
 from bricksmith.monitor.stability.marks import selector_of
+from bricksmith.sdk_log import mask_sdk_log
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -583,6 +584,7 @@ def create_app(  # noqa: PLR0913 - one keyword per setting of the app
     from fastapi.staticfiles import StaticFiles  # noqa: PLC0415
     from starlette.exceptions import HTTPException  # noqa: PLC0415
 
+    mask_sdk_log()
     work = Workspace(
         ops_for, job_id=job_id, on_behalf_of=on_behalf_of, access=access, policy=policy, clock=clock, cache=cache,
         lakebase=lakebase,
