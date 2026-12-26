@@ -61,22 +61,45 @@ class TriageStore:
         return row
 
     def rows(self) -> list[dict[str, Any]]:
-        """Return every row, oldest first; a damaged line is skipped."""
-        if not self.path.is_file():
-            return []
-        found: list[dict[str, Any]] = []
-        for line in self.path.read_text(encoding="utf-8").splitlines():
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(row, dict):
-                found.append(row)
-        return found
+        """Return every row that reads, oldest first (:meth:`read` also counts the lines that do not)."""
+        return self.read()[0]
+
+    def read(self) -> tuple[list[dict[str, Any]], int]:
+        """Return the rows, oldest first, and how many lines could not be read; the file is never changed.
+
+        A line ends at a newline alone: a text holds U+2028 and the like as they are. A half line that a writer has not
+        finished counts as not read. No file yet is an empty log; one that cannot be opened raises :class:`OSError`.
+        """
+        try:
+            with _LOCK, self.path.open("rb") as handle:
+                data = handle.read()
+        except FileNotFoundError:
+            return [], 0
+        found = [_row(line) for line in data.split(b"\n") if line.strip()]
+        rows = [row for row in found if row is not None]
+        return rows, len(found) - len(rows)
 
     def latest(self) -> dict[tuple[str, str], dict[str, Any]]:
         """Return the newest row of each ``(space, message)``."""
-        return {(str(r.get("space")), str(r.get("message"))): r for r in self.rows()}
+        return latest_rows(self.rows())
+
+
+def latest_rows(rows: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
+    """Return the newest of ``rows`` for each ``(space, message)``."""
+    return {(row["space"], row["message"]): row for row in rows}
+
+
+def _row(line: bytes) -> dict[str, Any] | None:
+    """Return the row of ``line``, or ``None``: damaged, not UTF-8, not an object, or of a later format."""
+    try:
+        row = json.loads(line.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(row, dict) or not all(
+        isinstance(row.get(k), str) for k in ("space", "message", "class", "decision")
+    ):
+        return None
+    return row if row["class"] in CLASSES and row["decision"] in DECISIONS else None
 
 
 def make_row(  # noqa: PLR0913 - the fields of one row
