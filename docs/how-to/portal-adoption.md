@@ -86,7 +86,7 @@ of redefining it:
 | --- | --- |
 | `.agents/quenching/bin/cq`, or `QUENCHING_CQ` | the Tasks panel's primary source (`--json` verbs); without either it reads the `quenching` store branch, read-only |
 | `shared.git` (protected branches, branch and subject patterns) | untouched: the portal writes only through the store's own verbs, which apply the same patterns and hooks, and it never pushes |
-| dispatch bodies and who may decide | stay the project's: the portal only asks the store; under a Databricks App map workspace groups to the portal's `viewer`, `operator` and `approver` roles with `--role-group` (approve needs `approver`; rank, capture and notes need `operator`) |
+| dispatch bodies and who may decide | stay the project's: the portal only asks the store; approve needs `approver`; rank, capture and notes need `operator` (under a Databricks App the Tasks panel only reads) |
 
 Rank, capture, note and approve stay pending in the store exactly as the command line leaves them. Keep the hooks
 installed (`cq deploy --write` after a quenching upgrade) so the portal's writes obey the same gates as anyone's.
@@ -98,6 +98,8 @@ installed (`cq deploy --write` after a quenching upgrade) so the portal's writes
 3. Add one project panel for the front people ask about most; keep the rest in their current tools.
 4. Feed the trace so the Runs timeline covers the project's own executor.
 5. Give the team the [desktop app](desktop.md) for warnings in the tray.
-6. As a team habit, move to a shared [Databricks App](portal.md#run-it-as-a-databricks-app) with role groups.
+6. To let the team reach the portal without running it, move to a shared
+   [Databricks App](portal.md#run-it-as-a-databricks-app) with role groups. Keep approvals on a local portal or `cq specs`:
+   the Tasks panel only reads there.
 
 Each step is reversible by removing its line from `bricksmith.toml` or its entry point from the package.

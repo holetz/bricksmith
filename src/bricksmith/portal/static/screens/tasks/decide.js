@@ -15,6 +15,7 @@ export function DecideView({ panel, tick }) {
     <${ResourceView} resource=${decide} isEmpty=${(d) => !d.items.length}
       empty=${decide.data && decide.data.tasks_unread ? "No spec that was read waits for a decision."
         : decide.error ? "Nothing waited for a decision at the last read that answered." : "Nothing waits for a decision."}>${(d) => html`<div class="stack" data-test="decide-view">
+      ${d.writes_off ? html`<p class="note" data-test="writes-off">${d.writes_off[0].toUpperCase() + d.writes_off.slice(1)}</p>` : null}
       <ul class="card card-flush decide-list">${d.items.map((item) => html`<li class="decide-item" data-spec=${item.spec} data-kind=${item.kind} key=${item.spec}>
         <div class="decide-row"><${Tag} tone=${item.kind === "approval" ? "accent" : "critical"}>${item.kind === "approval" ? "Approval" : "Decision"}<//>
           <code>${item.spec}</code>
