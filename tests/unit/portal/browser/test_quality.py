@@ -216,3 +216,26 @@ def test_a_refresh_that_fails_says_the_figures_are_old(page: Page) -> None:
     page.page.click("[data-test=refresh]")
     expect(page.page.locator("[data-test=behind]")).to_contain_text("may be out of date")
     expect(page.page.locator("[data-test=grid-row]")).to_have_count(3)
+
+
+def test_ledger_rows_that_cannot_be_read_are_named_on_the_grid(page: Page, quality_portal: QualityHarness) -> None:
+    rows = [
+        {"ref": "no_nulls", "status": "pass", "at": "2026-12-04"},
+        {"ref": "no_nulls", "status": "fail", "at": "4 Dec"},
+        {"ref": "sales_fresh", "status": "pass", "at": "2026-12-04"},
+        {"status": "pass"},
+    ]
+    (quality_portal.project / "ledger.json").write_text(json.dumps(rows))
+    page.sign_in("#/quality")
+    expect(page.page.locator("[data-test=ledger-rows-unread]")).to_have_text("2 rows could not be read")
+    expect(page.page.locator("[data-test=grid]")).to_contain_text("ledger.json · 2 rows could not be read")
+    first = page.page.locator("[data-test=grid-row]").first
+    expect(first).to_have_attribute("data-state", "unread")
+    counts = page.page.locator("[data-test=counts]")
+    expect(counts).to_contain_text("every evidence passes in the rows that were read")
+    expect(counts).to_contain_text("at least 1")
+    expect(page.page.locator("[data-test=evidence]").first).to_contain_text(
+        "1 row of the outcomes ledger for it could not be read"
+    )
+    page.shot("quality-ledger-rows-unread")
+    assert page.console == []

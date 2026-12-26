@@ -99,7 +99,8 @@ class Quality(Panel):
         found = _declaration(ctx)
         return found if isinstance(found, str) else None
 
-    def _evaluate(self, ctx: PortalContext) -> tuple[dimensions.Declaration, list[dimensions.DimensionState]]:
+    def _evaluate(self, ctx: PortalContext) -> tuple[dimensions.Declaration, list[dimensions.DimensionState], int]:
+        """Return the declaration, every dimension's state and how many rows of the ledger could not be read."""
         found = _declaration(ctx)
         if isinstance(found, str):
             raise Refused(422, found)
@@ -112,7 +113,7 @@ class Quality(Panel):
                 return dimensions.Observation(dimensions.UNREAD, source=found.ledger)
             return probe(item)
 
-        return found, dimensions.evaluate(found, observe, today)
+        return found, dimensions.evaluate(found, observe, today), 0 if unread else probe.unreadable
 
     def _measures(
         self, ctx: PortalContext
@@ -152,13 +153,16 @@ class Quality(Panel):
     def summary(self, ctx: PortalContext) -> Summary:
         """Critical when evidence fails; attention for stale, missing, overdue, uncovered or an uncaused delay.
 
-        With none of those, ``unknown`` when a declared file could not be read. Deliveries nobody could measure are
+        With none of those, ``unknown`` when a declared file, or a row of the outcomes ledger, could not be read.
+        Deliveries nobody could measure are
         named; a project that declares no milestones file for them asked for no measure, so its state stays.
         """
-        decl, rows = self._evaluate(ctx)
+        decl, rows, bad_rows = self._evaluate(ctx)
         measured, _report, delivered, unmeasured = self._measures(ctx)
         files = [("outcomes ledger", decl.ledger), ("revision ledger", measured.revisions)]
         unread = [f"the {what} {why}" for what, ref in files if (why := self._unreadable(ctx, ref))]
+        if bad_rows:
+            unread.append(f"{bad_rows} {'row' if bad_rows == 1 else 'rows'} of the outcomes ledger could not be read")
         failing = sum(e.state == dimensions.FAILING for r in rows for e in r.evidence)
         gaps = sum(len(r.gaps) for r in rows)
         uncovered = sum(r.state == dimensions.UNCOVERED for r in rows)
@@ -168,12 +172,14 @@ class Quality(Panel):
         if state == "ok" and (unread or (unmeasured and measured.milestones)):
             state = "unknown"
         unknown = sum(e.state == dimensions.UNREAD for r in rows for e in r.evidence)
-        counts = [f"{gaps} evidence gaps"] if gaps or not unknown else []
+        partial = bool(unknown or bad_rows)  # what was not read may hold a gap
+        counts = [f"{gaps} evidence gaps"] if gaps or not partial else []
         counts += [f"{unknown} evidence not read"] if unknown else []
         known = f"{proven} of {len(rows)} dimensions proven"
         if unknown:  # the evidence that was not read may be a pass or a gap: a count is a floor and none is left out
             known = f"at least {known}" if proven else f"{len(rows)} dimensions"
-            counts = [f"at least {counts[0]}", *counts[1:]] if gaps else counts
+        if partial and gaps:
+            counts = [f"at least {counts[0]}", *counts[1:]]
         text = f"{known}: {', '.join([*counts, f'{uncovered} uncovered'])}"
         if unmeasured:
             text += f"; {len(delivered)} deliveries not measured: {unmeasured}"
@@ -189,7 +195,7 @@ class Quality(Panel):
 
     def grid(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
         """Return the dimensions with their evidence, the gaps, where the ledger is expected and both measures."""
-        decl, rows = self._evaluate(ctx)
+        decl, rows, bad_rows = self._evaluate(ctx)
         measured, report, delivered, unmeasured = self._measures(ctx)
         blank = {"state": "unmeasured", "delay_days": 0, "uncaused": False} if unmeasured else {}
         gaps = [e.payload() for r in rows for e in r.gaps]
@@ -199,6 +205,7 @@ class Quality(Panel):
             "uncovered": [r.name for r in rows if r.state == dimensions.UNCOVERED],
             "ledger": decl.ledger,
             "ledger_unread": self._unreadable(ctx, decl.ledger),
+            "ledger_rows_unread": bad_rows,
             "deadlines": {k: v.isoformat() for k, v in sorted(decl.deadlines.items())},
             "revisions": {
                 **report.payload(),
@@ -238,7 +245,7 @@ class Quality(Panel):
         if ctx.extras.get("read_only") or ctx.role == "viewer":
             raise Refused(403, "writes are unavailable here")
         evidence, dimension = body.get("evidence"), body.get("dimension")
-        _decl, rows = self._evaluate(ctx)
+        _decl, rows, _bad_rows = self._evaluate(ctx)
         if isinstance(evidence, str) and evidence:
             found = next(((r, e) for r in rows for e in r.evidence if clean(e.evidence.id) == clean(evidence)), None)
             if found is None or not found[1].gap:
